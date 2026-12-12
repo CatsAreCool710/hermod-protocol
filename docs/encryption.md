@@ -258,6 +258,11 @@ Replays are refused:
   started over, and refuses to join those.
 - Invitations carry a signed time. One older than the room already shared
   with that contact, or than the 30 days the inbox keeps notes, is ignored.
+- Invitations name the conversation's hub, the domain of the server that
+  hosts its room, inside what is signed, so no server on the way can
+  point the reader at another. For a conversation between two people the
+  hub is the sender's server, and an invitation that says otherwise is
+  not opened; for a channel it is the channel's server.
 - The saved lists carry a counter, and each device keeps its last copy. If
   the server hands back an older copy, or none, the device uses its own and
   saves it again.

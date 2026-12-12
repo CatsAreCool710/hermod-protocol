@@ -244,14 +244,18 @@ impl AccountSecret {
 
     /// Writes an invitation from this account (`from`) to `to`, whose keys
     /// are `their_keys`, to the room with key `room_key`, sealed so that only
-    /// `to`'s devices can read it and nobody can tell who sent it. With
+    /// `to`'s devices can read it and nobody can tell who sent it. `hub` is
+    /// the domain of the server that hosts the room: `from`'s for a
+    /// conversation between two people, the channel's for a channel. With
     /// `profile`, it also gives `to` this account's profile key.
+    #[allow(clippy::too_many_arguments)]
     pub fn invite(
         &self,
         from: &str,
         to: &str,
         their_keys: &IdentityInfo,
         room_key: &[u8; 32],
+        hub: &str,
         channel: Option<&str>,
         profile: Option<&ProfileShare>,
     ) -> anyhow::Result<Vec<u8>> {
@@ -262,7 +266,7 @@ impl AccountSecret {
         let signature = self
             .identity()
             .sign(&Invite::signed_message(
-                from, to, time, room_key, channel, profile,
+                from, to, time, room_key, hub, channel, profile,
             ))
             .to_bytes()
             .to_vec();
@@ -272,6 +276,7 @@ impl AccountSecret {
             time,
             identity: self.identity_info(),
             room_key: to_b64(room_key),
+            hub: hub.to_ascii_lowercase(),
             channel: channel.map(str::to_string),
             profile: profile.cloned(),
             signature: to_b64(&signature),
@@ -283,10 +288,11 @@ impl AccountSecret {
     }
 
     /// Opens an invitation from the inbox, for this account (`me`). Checks
-    /// that it was meant for us and that the identity key it carries
-    /// signed it. Whether that key really is the sender's (`from`) is for
-    /// the caller to check, against the directory or the key it knows for
-    /// that contact.
+    /// that it was meant for us, that the identity key it carries signed
+    /// it, and that it names a hub: for a conversation between two
+    /// people, the sender's own server. Whether that key really is the
+    /// sender's (`from`) is for the caller to check, against the directory
+    /// or the key it knows for that contact.
     pub fn open_invite(&self, me: &str, sealed: &[u8]) -> anyhow::Result<Invite> {
         let plain = Zeroizing::new(
             self.inbox()
@@ -307,6 +313,7 @@ impl AccountSecret {
                     &invite.to,
                     invite.time,
                     &*room_key,
+                    &invite.hub,
                     invite.channel.as_deref(),
                     invite.profile.as_ref(),
                 ),
@@ -314,6 +321,19 @@ impl AccountSecret {
             )
         {
             bail!("an invitation whose signature does not check out");
+        }
+        // The hub is a domain as domains are written, so two devices never
+        // read one invitation as naming two servers.
+        if heimdall_proto::validate_domain(&invite.hub).ok().as_deref() != Some(&*invite.hub) {
+            bail!("an invitation whose hub is not a domain");
+        }
+        // Whoever adds first hosts the conversation: an invitation to talk
+        // cannot send its reader to a third server.
+        let from = address_form(&invite.from);
+        if invite.channel.is_none()
+            && heimdall_proto::split_address(&from).1 != Some(invite.hub.as_str())
+        {
+            bail!("an invitation to talk on a server that is not its sender's");
         }
         Ok(invite)
     }
@@ -332,6 +352,11 @@ pub struct Invite {
     /// The sender's published keys, as they say.
     pub identity: IdentityInfo,
     room_key: String,
+    /// The domain of the server that hosts the room, its hub: the
+    /// sender's for a conversation between two people, the channel's for
+    /// a channel. Signed, so no server on the way can point the reader at
+    /// another.
+    pub hub: String,
     /// For an invite-only channel: its name. The room key is then the
     /// channel's; otherwise it is a contact conversation's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -349,6 +374,7 @@ impl Invite {
         to: &str,
         time: u64,
         room_key: &[u8],
+        hub: &str,
         channel: Option<&str>,
         profile: Option<&ProfileShare>,
     ) -> Vec<u8> {
@@ -357,6 +383,7 @@ impl Invite {
         // is never taken for one to a channel; an empty profile is none.
         let (from, to) = (address_form(from), address_form(to));
         let time = time.to_be_bytes();
+        let hub = hub.to_ascii_lowercase();
         let profile = profile.map(ProfileShare::signed_bytes).unwrap_or_default();
         signed(
             "invitation",
@@ -365,6 +392,7 @@ impl Invite {
                 to.as_bytes(),
                 &time,
                 room_key,
+                hub.as_bytes(),
                 channel.unwrap_or_default().as_bytes(),
                 &profile,
             ],
@@ -383,6 +411,7 @@ impl std::fmt::Debug for Invite {
             .field("to", &self.to)
             .field("time", &self.time)
             .field("identity", &self.identity)
+            .field("hub", &self.hub)
             .field("channel", &self.channel)
             .field("profile", &self.profile)
             .finish_non_exhaustive()
@@ -556,6 +585,7 @@ mod tests {
                 "sam@a.example",
                 &sam.identity_info(),
                 &room,
+                "a.example",
                 None,
                 None,
             )
@@ -576,6 +606,7 @@ mod tests {
                 "sam@a.example",
                 &sam.identity_info(),
                 &room,
+                "a.example",
                 Some("Book club"),
                 None,
             )
@@ -593,6 +624,7 @@ mod tests {
                 "sam@a.example",
                 &sam.identity_info(),
                 &room,
+                "a.example",
                 None,
                 Some(&share),
             )
@@ -601,6 +633,62 @@ mod tests {
         assert_eq!(invite.profile, Some(share.clone()));
         let shown = format!("{invite:?}");
         assert!(shown.contains("version: 4"), "{shown}");
+    }
+
+    #[test]
+    fn an_invitation_names_the_server_that_hosts_the_room() {
+        let kim = AccountSecret::generate();
+        let sam = AccountSecret::generate();
+        let room = random32();
+        let invite = |to_talk: bool, hub: &str| {
+            kim.invite(
+                "Kim@A.example",
+                "sam@b.example",
+                &sam.identity_info(),
+                &room,
+                hub,
+                (!to_talk).then_some("Book club"),
+                None,
+            )
+            .unwrap()
+        };
+        // To talk: whoever adds first hosts, so the hub is the sender's
+        // server, however the address is spelled.
+        let opened = sam.open_invite("sam@b.example", &invite(true, "A.Example"));
+        assert_eq!(opened.unwrap().hub, "a.example");
+        // Never the reader's, nor a third server's.
+        for elsewhere in ["b.example", "c.example"] {
+            let error = sam
+                .open_invite("sam@b.example", &invite(true, elsewhere))
+                .unwrap_err();
+            assert!(error.to_string().contains("not its sender's"), "{error}");
+        }
+        // A channel is where it is, whoever invites to it.
+        let opened = sam.open_invite("sam@b.example", &invite(false, "c.example"));
+        assert_eq!(opened.unwrap().hub, "c.example");
+        // And a hub is a domain.
+        for bad in ["", "not a domain", "a.example/x"] {
+            assert!(
+                sam.open_invite("sam@b.example", &invite(false, bad))
+                    .is_err(),
+                "{bad}"
+            );
+        }
+
+        // The hub is signed: changed on the way, the invitation is void.
+        let mut changed: Invite =
+            serde_json::from_slice(&sam.inbox().unseal(&invite(false, "c.example")).unwrap())
+                .unwrap();
+        changed.hub = "d.example".into();
+        let sealed = BoxPublic::from_slice(&sam.identity_info().inbox_key)
+            .unwrap()
+            .seal(
+                &mut rand::rngs::OsRng,
+                &serde_json::to_vec(&changed).unwrap(),
+            )
+            .unwrap();
+        let error = sam.open_invite("sam@b.example", &sealed).unwrap_err();
+        assert!(error.to_string().contains("signature"), "{error}");
     }
 
     #[test]
@@ -614,6 +702,7 @@ mod tests {
                 "sam@a.example",
                 &sam.identity_info(),
                 &room,
+                "a.example",
                 None,
                 Some(&ProfileShare::generate(1)),
             )
@@ -644,6 +733,7 @@ mod tests {
                 "sam@a.example",
                 time,
                 &room,
+                "a.example",
                 None,
                 None,
             ))
@@ -654,6 +744,7 @@ mod tests {
             time,
             identity: kim.identity_info(),
             room_key: to_b64(&room),
+            hub: "a.example".into(),
             channel: Some("Lobby".into()),
             profile: None,
             signature: to_b64(&signature),

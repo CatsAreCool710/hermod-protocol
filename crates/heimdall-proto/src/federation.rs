@@ -194,6 +194,96 @@ pub struct Pong {
     pub key: String,
 }
 
+/// Most names one [`DirectoryQuery`] may ask about.
+pub const MAX_DIRECTORY_BATCH: usize = 32;
+
+/// The body of `POST /s2s/1/directory`: one server asks another about
+/// accounts on it, for people of its own who look them up. It does not
+/// say who asks.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DirectoryQuery {
+    /// Names on the answering server, without its domain. At most
+    /// [`MAX_DIRECTORY_BATCH`].
+    pub names: Vec<String>,
+}
+
+/// The answer to a [`DirectoryQuery`]: one entry for each name, in the
+/// order asked.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DirectoryAnswer {
+    pub entries: Vec<RemoteAccount>,
+}
+
+/// What a server publishes of one of its accounts: what
+/// [`crate::RoomEvent::DirectoryEntry`] carries. Devices check all of it
+/// themselves, exactly as for an account on their own server; neither
+/// server can forge the signatures in it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RemoteAccount {
+    /// The name as the account spells it, without the domain; as asked,
+    /// if there is no such account.
+    pub name: String,
+    /// None if there is no such account, or it is disabled.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub identity: Option<crate::IdentityInfo>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub devices: Vec<crate::DeviceCert>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device_list: Option<crate::SignedDeviceList>,
+    /// The account's sealed profile, if it published one.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "serde_with::As::<Option<crate::B64>>"
+    )]
+    pub profile: Option<Vec<u8>>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub bot: bool,
+}
+
+/// The body of `POST /s2s/1/channel`: whether the answering server has a
+/// public channel by this name.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChannelQuery {
+    /// The channel's name, without the domain.
+    pub name: String,
+}
+
+/// The answer to a [`ChannelQuery`]: the channel's name as it is spelled,
+/// or none if there is no such public channel.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChannelAnswer {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+}
+
+/// The body of `POST /s2s/1/inbox`: a sealed note for the inbox of an
+/// account on the answering server, such as an invitation. The
+/// answering server cannot open it. It is told who left it, as a server
+/// knows which of its own accounts leaves a note for which, to hold each
+/// sender to its limits and to the receiver's block list. Its `Debug`
+/// leaves the note out.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Note {
+    /// The receiver's name on the answering server, without its domain.
+    pub to: String,
+    /// The sender's address, on the sending server.
+    pub from: String,
+    /// The sealed note, at most [`crate::MAX_NOTE`] bytes.
+    #[serde(with = "serde_with::As::<crate::B64>")]
+    pub data: Vec<u8>,
+}
+
+impl std::fmt::Debug for Note {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Note")
+            .field("to", &self.to)
+            .field("from", &self.from)
+            .field("data", &self.data.len())
+            .finish()
+    }
+}
+
 /// Why a server-to-server request was refused, in the body of a response
 /// that is not a success. `reason` is one short phrase an operator can
 /// act on, such as `unknown key`, `too old` or `seen before`.
@@ -226,6 +316,9 @@ pub mod refusal {
     pub const BAD_DIGEST: &str = "content-digest does not match the body";
     /// Status 403: the receiving server does not federate with the sender.
     pub const NOT_FEDERATING: &str = "this server does not talk to yours";
+    /// Status 404 to a note: there is no such account, or its inbox is
+    /// full.
+    pub const NO_SUCH_INBOX: &str = "no inbox takes that";
 }
 
 #[cfg(test)]
@@ -257,6 +350,44 @@ mod tests {
         assert!(is_test_domain("a.test"));
         assert!(!is_test_domain("test.example.org"));
         assert!(!is_test_domain("contest"));
+    }
+
+    #[test]
+    fn lookups_and_notes_read_back() {
+        let answer = DirectoryAnswer {
+            entries: vec![RemoteAccount {
+                name: "nobody".into(),
+                identity: None,
+                devices: Vec::new(),
+                device_list: None,
+                profile: None,
+                bot: false,
+            }],
+        };
+        let json = serde_json::to_string(&answer).unwrap();
+        // An account that is not there is its name and nothing else.
+        assert_eq!(json, r#"{"entries":[{"name":"nobody"}]}"#);
+        assert_eq!(
+            serde_json::from_str::<DirectoryAnswer>(&json).unwrap(),
+            answer
+        );
+        let note = Note {
+            to: "kim".into(),
+            from: "sam@example.org".into(),
+            data: vec![1, 2, 3],
+        };
+        let json = serde_json::to_string(&note).unwrap();
+        assert_eq!(
+            json,
+            r#"{"to":"kim","from":"sam@example.org","data":"AQID"}"#
+        );
+        // Logs show how big a note is, never what it holds.
+        assert!(format!("{note:?}").ends_with("data: 3 }"));
+        assert_eq!(serde_json::from_str::<Note>(&json).unwrap(), note);
+        assert_eq!(
+            serde_json::to_string(&ChannelAnswer { name: None }).unwrap(),
+            "{}"
+        );
     }
 
     #[test]

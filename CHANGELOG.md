@@ -7,6 +7,7 @@ What changed in each release of the Heimdall protocol, the wire protocol and end
 ### Breaking changes
 
 - Before version 1.0, messages and encryption can change between releases while `PROTOCOL_VERSION` stays 1, with nothing kept for older peers. A server and the apps that use it must be built against the same release. A mismatch the version does not catch fails when a message does not decode.
+- Invitations name the conversation's hub, the server that hosts it, inside what is signed. An invitation written before this does not open, and older apps do not open new ones.
 
 ### Added
 
@@ -26,3 +27,5 @@ What changed in each release of the Heimdall protocol, the wire protocol and end
 - Bot marks that admins approve, announcements, restarts planned ahead, and the server's time in the welcome.
 - heimdall-build, which names each server or app build by its version, commit and protocol.
 - Federation, off by default: the discovery document's `federation` object with a server's signing keys, signed requests between servers (RFC 9421), and a signed ping.
+- Across servers: looking up accounts and public channels on another server, with the reason when it cannot be asked, and leaving sealed notes such as invitations there, with the sender named.
+- Blocking a person or everyone on another server, so the account's server drops their notes.

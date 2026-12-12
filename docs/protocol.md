@@ -187,7 +187,7 @@ These are the groups of messages in `ClientMessage` (client to server) and
 | Login and sign-up | `login_start`, `login_finish`, `login_code`, `token_login`, `signup_start`, `signup_finish`; answered by `login_challenge`, `second_factor_needed`, `signup_challenge`, `signup_pending`, `welcome` or `error`. |
 | Password and login security | Changing the password (`change_password_start` and `_finish`), second factors and approving a browser's login (`security`), the devices that stay logged in (`list_devices`, `forget_device`), a one-time login for another device, as a phone scans from the desktop (`login_link`, answered with `login_token`), ending this connection's own login and nothing else (`end_login`). |
 | Keys and devices | Publishing the account's identity key, device certificates and signed device list (`set_identity`, `set_device`, `set_device_list`); linking a new device with a code (`link_start`, `link_fetch`, `link_answer`); the sealed recovery copy (`recovery_put`, `recovery_get`). |
-| The vault and inbox | The account's lists and settings, sealed with its key (`vault_get`, `vault_put`, with version checks); sealed notes left by others, such as contact invitations (`inbox`, `inbox_ack`). |
+| The vault and inbox | The account's lists and settings, sealed with its key (`vault_get`, `vault_put`, with version checks); sealed notes left by others, such as contact invitations (`inbox`, `inbox_ack`); the people and servers whose notes the account does not take (`block`, answered with `blocked`). |
 | Rooms | Everything about conversations, wrapped in `room` requests and events (below). |
 | Echo | The built-in test contact, `Echo`, which plays a turn back (`echo_start`, `echo_end`). |
 | Push | UnifiedPush or Web Push subscriptions for phones that are not connected (`push_subscribe`, `push_unsubscribe`). |
@@ -222,8 +222,9 @@ turn.
   (public or invite-only, with their first signed rules so they start
   with them), signed rules and admin lists, kicks, bans,
   moving a channel to a new key, and channels' sealed welcome messages.
-- **Contacts.** Looking up an account's keys and devices, and closing a
-  contact conversation.
+- **Contacts.** Looking up an account's keys and devices, on the device's
+  own server or through it on another ([Federation](federation.md)), and
+  closing a contact conversation.
 - **Push watches** on a room, under a random name.
 
 How the encryption inside rooms works is in

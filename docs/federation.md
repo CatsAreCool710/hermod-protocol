@@ -95,3 +95,79 @@ All are `POST`, with a JSON body, under `endpoint`.
 |------|------|--------|--------------|
 | `/ping` | `Ping` | `Pong` | Proves the two servers accept each other's signatures. |
 | `/keys-changed` | none | none | The sender's keys changed: fetch its discovery document again. Signed with a key the new document lists. |
+| `/directory` | `DirectoryQuery` | `DirectoryAnswer` | What the receiver publishes of up to 32 of its accounts: keys, device certificates, the signed device list, the sealed profile. |
+| `/channel` | `ChannelQuery` | `ChannelAnswer` | Whether the receiver has a public channel by that name, and how it is spelled. |
+| `/inbox` | `Note` | `{}` | Leaves a sealed note, such as an invitation, in the inbox of one of the receiver's accounts. |
+
+## Looking up accounts and channels
+
+A device asks its own server about `kim@example.net` with the usual
+`directory` request; its server asks `example.net` with `/directory` and
+answers with the usual `directory_entry`, whose `name` is then
+`Kim@example.net`, the name as the account spells it with its domain.
+
+- The request names accounts on the receiver, without the domain, and
+  does not say who asks. The receiver learns that someone on the sender
+  looked those names up.
+- The answer has one entry for each name, in the order asked. A name
+  with no account, or a disabled one, gets an entry with only the name,
+  as asked. The receiver does the same work for it as for an account
+  that exists.
+- The asking server keeps each answer for up to 5 minutes and asks
+  again after that. It may send several names in one request.
+- The asking server remembers, for each account, the identity key and
+  the highest device list version it has passed on. If a later answer
+  carries an older list under the same key, it keeps handing out the
+  newer one it has.
+- Devices check everything themselves, exactly as for an account on
+  their own server: the identity key against the one they trusted, each
+  device certificate against the identity key, each device against the
+  newest signed device list. Neither server can forge those.
+
+When the asking server cannot ask, its `directory_entry` has no identity
+and a `problem`:
+
+| `problem` | Meaning |
+|-----------|---------|
+| `not_federating` | The device's own server does not talk to that server: federation is off, or the server is blocked or not on the allow list. |
+| `refused` | The other server does not talk to the device's server. |
+| `unreachable` | The other server could not be reached or gave an answer that could not be read. Try again later. |
+
+`channel_find` with `General@example.net` works the same way through
+`/channel`. The answering `channel` event names the channel
+`General@example.net`, or carries the same `problem`.
+
+## Notes across servers
+
+A device leaves a sealed note for `kim@example.net` with the usual
+`deliver` request. Its server holds the sender to its own limits, then
+sends `/inbox` to `example.net`:
+
+```json
+{ "to": "kim", "from": "sam@example.org", "data": "..." }
+```
+
+- `data` is the sealed note, base64url, at most 4096 bytes. Neither
+  server can open it.
+- `from` is the sender's address. Its domain must be the signing
+  server's; anything else is refused with status 400. The receiver
+  needs the sender to hold each one to its limits and to the block list
+  of the account the note is for.
+- The receiver refuses with status 404 and `no inbox takes that` when
+  there is no such account or its inbox is full.
+- A note from someone the account blocks, or from a server it blocks, is
+  answered like one that was left, and dropped. The sender is not told.
+- The sending server answers its device with `delivered`, or with an
+  error that says why the note did not go.
+
+An account blocks a person or a whole server with `block`:
+
+```json
+{ "type": "block", "who": { "person": "kim@example.net" }, "blocked": true }
+{ "type": "block", "who": { "domain": "example.net" }, "blocked": true }
+```
+
+The server answers every device of the account with `blocked`, the two
+lists in full. It sends the same after login when either list has
+entries. An account may block up to 500 people and servers, and not its
+own server. Blocks apply to notes from the account's own server too.

@@ -18,7 +18,9 @@ talk. This page says what the server keeps and sees, and why.
 | Each account's vault: one encrypted blob | Contacts, channels, verification, status, display name, profile key and each conversation's Mute notifications, Mute voice, volume, pin and read-aloud settings, readable only by the account's own devices. |
 | Each account's profile: one sealed blob | The display name and status message, sealed with the account's profile key, which only its contacts and the members of its conversations get. The server hands it out with the account's keys but cannot open it; it sees when it changes, and its size rounded up to 512 bytes. |
 | Each account's recovery copy: the account secret sealed with the recovery key | To get back in without another device. The server cannot open it. |
-| Each account's inbox: sealed notes | Contact requests and channel invites. The server sees who sent them, not what they say. |
+| Each account's inbox: sealed notes | Contact requests and channel invites. The server sees who sent them, not what they say. For a note from another server it keeps that server's domain with the note, so the notes can go when its operator blocks that server. |
+| Each account's block list: addresses and domains | The people and servers the account takes no notes from. The server drops their notes; they are not told. |
+| Where federation is on: what other servers publish of the accounts looked up on them | The identity key, device certificates, signed device list and sealed profile of each account on another server that someone here looked up, so an older device list is never handed out. Not who looked. Deleted 30 days after the last lookup. |
 | Channel names, and for each channel: the signed lists of its staff (owners, admins and moderators: their addresses and identity keys) and the signed rules | The public channel directory and its moderation. The rules list banned addresses; the staff lists say who has which role and which staff member signed each change. |
 | In memory only, while connected: which accounts have which rooms open | To pass conversations on, and keep banned accounts out of channels. Never stored or logged; gone when they disconnect. |
 | Rooms: an id, an encrypted MLS group, its encrypted commits, whether it can be closed | A conversation. Stored without its members' names. |
@@ -131,6 +133,13 @@ relay such as Tor. What is said stays end-to-end encrypted either way.
 - The invitation is sealed to their inbox key (`crypto_box` sealed box) and
   signed with your identity key. The server sees who left a note for whom,
   not what it says.
+- A contact may be on another server, where both servers have federation
+  on. Your server asks theirs for their keys, without saying who asks, and
+  passes your invitation on with your address. Their server sees that you
+  left a note for them, as yours does. The invitation names the server
+  that hosts the conversation, yours, inside what you sign.
+- You can block a person, or everyone on another server. Your server then
+  drops their notes. It keeps the list to do so. They are not told.
 - When they add you back, they join the room. Once both have, you can talk.
   If both of you add each other at the same moment, the room with the
   smaller id wins on both sides.
@@ -286,7 +295,10 @@ the account's devices, since the inbox is the account's own.
   a passkey was last used. Not their password.
 - Who is in which conversation while connected, so who talks with whom,
   and when and for how long someone talks. Who leaves an invite or contact request for
-  whom.
+  whom, on this server or from another. Whom each account blocks.
+- Where federation is on: which accounts on other servers its own people
+  look up, and which of its accounts and public channels each other
+  server asks about, but not who there asked.
 - Public channels' names, rules and staff (their addresses and identity
   keys, and which staff member signed each change of rules or staff), and who
   is in them.

@@ -929,6 +929,12 @@ pub enum ClientMessage {
         #[serde(with = "serde_with::As::<crate::B64>")]
         data: Vec<u8>,
     },
+    /// Stop taking notes, such as invitations and contact requests, from
+    /// one person or from everyone on another server (`blocked` true), or
+    /// take them again. The server drops their notes without telling
+    /// them. At most [`MAX_BLOCKED`] entries. Answered with `Blocked`, to
+    /// every device of the account.
+    Block { who: BlockTarget, blocked: bool },
     /// Ask to have the account marked as a bot (`bot` true), for a
     /// program built on Heimdall such as a bridge or a voice model:
     /// `about` tells the admins what it does and who runs it (at most
@@ -1166,6 +1172,15 @@ pub enum ServerMessage {
     },
     /// Answer to `SetProfile`: the sealed profile is kept.
     ProfileSaved,
+    /// Whom the account takes no notes from ([`ClientMessage::Block`]):
+    /// after login if there is anyone, and whenever it changes. Addresses
+    /// are `name@domain`, as [`address_key`] spells them.
+    Blocked {
+        #[serde(default)]
+        people: Vec<String>,
+        #[serde(default)]
+        domains: Vec<String>,
+    },
     /// Whether the account is marked as a bot, and whether it asked to
     /// be and waits for an admin: after login, after `BotRequest`, and
     /// when an admin decides.
@@ -1430,6 +1445,11 @@ impl std::fmt::Debug for ClientMessage {
                 .debug_struct("SetProfile")
                 .field("data", &data.len())
                 .finish(),
+            ClientMessage::Block { who, blocked } => f
+                .debug_struct("Block")
+                .field("who", who)
+                .field("blocked", blocked)
+                .finish(),
             // What was reported stays out of logs: only its size.
             ClientMessage::Report {
                 about,
@@ -1589,6 +1609,11 @@ impl std::fmt::Debug for ServerMessage {
             }
             ServerMessage::Keep { keep } => f.debug_struct("Keep").field("keep", keep).finish(),
             ServerMessage::ProfileSaved => f.write_str("ProfileSaved"),
+            ServerMessage::Blocked { people, domains } => f
+                .debug_struct("Blocked")
+                .field("people", people)
+                .field("domains", domains)
+                .finish(),
             ServerMessage::BotState { bot, pending } => f
                 .debug_struct("BotState")
                 .field("bot", bot)
@@ -1962,6 +1987,36 @@ pub enum RoomRequest {
     Unwatch { room: String, watch: String },
 }
 
+/// Most people and servers one account may block
+/// ([`ClientMessage::Block`]).
+pub const MAX_BLOCKED: usize = 500;
+
+/// Whom an account blocks ([`ClientMessage::Block`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BlockTarget {
+    /// One person, by address: `name@domain`, or a bare name on the
+    /// account's own server.
+    Person(String),
+    /// Everyone on another server, by its domain.
+    Domain(String),
+}
+
+/// Why a server could not ask another server about one of its accounts
+/// or channels ([`RoomEvent::DirectoryEntry`], [`RoomEvent::Channel`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LookupProblem {
+    /// The asker's own server does not talk to that server: federation
+    /// is off there, or the server is blocked or not on its allow list.
+    NotFederating,
+    /// The other server does not talk to the asker's.
+    Refused,
+    /// The other server could not be reached, or did not answer in a way
+    /// that makes sense. Worth trying again later.
+    Unreachable,
+}
+
 /// Events about rooms, sent in [`ServerMessage::Room`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -1972,7 +2027,8 @@ pub enum RoomEvent {
         challenge: Vec<u8>,
     },
     /// Answer to `Directory`. `identity` is `None` if there is no such
-    /// account (or it is disabled).
+    /// account (or it is disabled), or if the account is on another
+    /// server that could not be asked: `problem` then says why.
     DirectoryEntry {
         name: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1994,15 +2050,22 @@ pub enum RoomEvent {
         /// person.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         bot: bool,
+        /// Why nothing is known of an account on another server.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        problem: Option<LookupProblem>,
     },
     /// Answer to `ChannelFind` and `ChannelCreate`: `name` is the channel as
     /// stored, `None` if there is none (or, for create, it was taken).
+    /// For a channel on another server that could not be asked,
+    /// `problem` says why.
     Channel {
         query: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         name: Option<String>,
         #[serde(default)]
         created: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        problem: Option<LookupProblem>,
     },
     /// The note was left.
     Delivered { to: String },
@@ -3896,6 +3959,39 @@ mod tests {
     }
 
     #[test]
+    fn blocking_names_a_person_or_a_server() {
+        let block = ClientMessage::Block {
+            who: BlockTarget::Person("kim@example.net".into()),
+            blocked: true,
+        };
+        assert_eq!(
+            block.to_json(),
+            r#"{"type":"block","who":{"person":"kim@example.net"},"blocked":true}"#
+        );
+        assert_eq!(ClientMessage::from_json(&block.to_json()).unwrap(), block);
+        let all = ClientMessage::Block {
+            who: BlockTarget::Domain("example.net".into()),
+            blocked: false,
+        };
+        assert_eq!(ClientMessage::from_json(&all.to_json()).unwrap(), all);
+        let list = ServerMessage::Blocked {
+            people: vec!["kim@example.net".into()],
+            domains: vec![],
+        };
+        assert_eq!(ServerMessage::from_json(&list.to_json()).unwrap(), list);
+        // A channel on a server that could not be asked says why.
+        let channel = RoomEvent::Channel {
+            query: "General@example.net".into(),
+            name: None,
+            created: false,
+            problem: Some(LookupProblem::Unreachable),
+        };
+        let json = serde_json::to_string(&channel).unwrap();
+        assert!(json.contains(r#""problem":"unreachable""#), "{json}");
+        assert_eq!(serde_json::from_str::<RoomEvent>(&json).unwrap(), channel);
+    }
+
+    #[test]
     fn profiles_visibility_and_invisible() {
         let set = ClientMessage::SetProfile { data: vec![7; 40] };
         assert_eq!(ClientMessage::from_json(&set.to_json()).unwrap(), set);
@@ -3910,6 +4006,7 @@ mod tests {
             device_list: None,
             profile: Some(vec![1, 2, 3]),
             bot: false,
+            problem: None,
         };
         let wrapped = ServerMessage::Room { event: entry };
         assert_eq!(
@@ -3925,10 +4022,25 @@ mod tests {
                 device_list: None,
                 profile: None,
                 bot: false,
+                problem: None,
             },
         };
         assert!(!bare.to_json().contains("profile"));
         assert!(!bare.to_json().contains("bot"));
+        assert!(!bare.to_json().contains("problem"));
+        // An account on a server that could not be asked says why.
+        let unknown = RoomEvent::DirectoryEntry {
+            name: "kim@example.net".into(),
+            identity: None,
+            devices: vec![],
+            device_list: None,
+            profile: None,
+            bot: false,
+            problem: Some(LookupProblem::NotFederating),
+        };
+        let json = serde_json::to_string(&unknown).unwrap();
+        assert!(json.contains(r#""problem":"not_federating""#), "{json}");
+        assert_eq!(serde_json::from_str::<RoomEvent>(&json).unwrap(), unknown);
         let hide = ClientMessage::Room {
             request: RoomRequest::Visibility { hidden: true },
         };
