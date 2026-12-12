@@ -1646,8 +1646,9 @@ pub enum ServerMessage {
         keep: Retention,
     },
     /// Whether this account is local to its server: sent after
-    /// `Welcome`, and to every connection of the account when it
-    /// changes. While `on`, other servers get the answer for an account
+    /// `Welcome` when it is, and to every connection of the account
+    /// when it changes. A connection that was not sent it has an
+    /// account that is not local. While `on`, other servers get the answer for an account
     /// that does not exist when they ask about it or leave it a note,
     /// and the server refuses the account's own requests that would
     /// reach another server or a channel other servers can reach

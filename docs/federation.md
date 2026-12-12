@@ -163,7 +163,9 @@ lives on its server only (see "Channels on one server only").
 An account can be local to its server: its owner sets it
 (`set_local_account`), or the server's admins do, or the server starts
 new accounts that way. The server tells the account's devices with
-`local_account`, after `welcome` and when it changes.
+`local_account`: after `welcome` at each login while the account is
+local, and when it changes. A device that is not told has an account
+that is not local.
 
 While an account is local:
 
