@@ -20,6 +20,7 @@ What changed in each release of the Heimdall protocol, the wire protocol and end
 
 ### Added
 
+- `ChannelInfo`, a channel in an app's list, says the name the channel has on the public list (`listed`), how many requests to join wait for its admins (`asking`) and whether its rules take none (`no_join_requests`).
 - A server's public list of channels: `channel_list` and its answer, with each public channel's name. An owner puts an invite-only channel on it with `list_channel` (name and description, signed) and takes it off with `unlist_channel`; members are told with `channel_listed`. `channel_find` marks such a name `invite_only`.
 - Requests to join a listed invite-only channel: `ask_to_join`, answered with `asked`; `join_requests` for the channel's admins; `answer_join_request`; the sealed `JoinDeclined` note (`seal_join_declined`, `open_join_declined`); and `Policy::no_join_requests`, with which a channel's admins take none.
 - Join tickets for invite-only channels: `JoinTicket`, `create_ticket`, `list_tickets`, `revoke_ticket`, `revoke_tickets`, the `ticket` of `open`, and the answers `ticket_created`, `tickets`, `tickets_revoked` and `ticket_refused`. A ticket can end after a time and after a number of uses, and can have a label. The server that hosts the channel keeps only its hash.

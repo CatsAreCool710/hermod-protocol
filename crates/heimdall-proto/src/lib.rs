@@ -286,6 +286,18 @@ pub struct ChannelInfo {
     /// to send one.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub no_reports: bool,
+    /// The name an invite-only channel has on its server's public list,
+    /// if its owner put it there ([`Listing`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub listed: Option<String>,
+    /// How many requests to join the channel wait for an answer: told
+    /// to its admins and owners only, and 0 for everyone else.
+    #[serde(default)]
+    pub asking: u32,
+    /// The channel's rules say it takes no requests to join
+    /// ([`moderation::Policy::no_join_requests`]).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_join_requests: bool,
 }
 
 impl ChannelInfo {
