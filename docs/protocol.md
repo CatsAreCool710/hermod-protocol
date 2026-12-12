@@ -16,7 +16,8 @@ Everyone has an address, `name@domain`, such as `kim@example.org`. The
 domain is the one in the server's config (`[server] domain`); the server
 does not have to run on that host. A bare name means "on my own server"
 where a person types it. It is never written into a channel's signed
-rules: a ban names a whole address, or a whole server as `@example.org`.
+rules: a ban names a whole address, or a whole server as `@example.org`,
+and a channel's list of servers names domains.
 
 - Account names are 1 to 32 characters, compared with the PRECIS username
   profiles (RFC 8265): letters and digits of any script and the usual

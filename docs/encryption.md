@@ -591,7 +591,8 @@ share.
   to the admins who stay. A channel has at most 64 admins; the server
   keeps the newest 128 rosters.
 - **Rules**: the longest turn, banned addresses and servers (a server is
-  written `@example.net`), how long history is kept,
+  written `@example.net`), the only servers whose people may be in the
+  channel if its staff list any, how long history is kept,
   the welcome message's hash, the least and most voice quality members
   send at (kept to by their apps, as the server cannot see the audio),
   and whether the channel is invite-only. The

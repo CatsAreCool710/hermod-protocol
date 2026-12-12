@@ -9,6 +9,7 @@ What changed in each release of the Heimdall protocol, the wire protocol and end
 - Before version 1.0, messages and encryption can change between releases while `PROTOCOL_VERSION` stays 1, with nothing kept for older peers. A server and the apps that use it must be built against the same release. A mismatch the version does not catch fails when a message does not decode.
 - Invitations name the conversation's hub, the server that hosts it, inside what is signed. An invitation written before this does not open, and older apps do not open new ones.
 - Audio between servers goes on the voice link and never on the live link, which is closed for a binary frame. A server from before this cannot talk across servers with a newer one.
+- A channel's rules may list the only servers whose people may be in the channel (`servers`). Apps and servers from before this do not keep anyone out by the list.
 - A channel's rules may ban a whole server, written `@example.net`. Apps and servers from before this do not keep such a ban. Servers refuse rules that ban a bare name: a ban names a whole address.
 
 ### Added

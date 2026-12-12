@@ -32,6 +32,11 @@
 //! they hear nothing more, and holds audio while such a member is in it.
 //! A ban names a whole address, or a whole server as `@domain`
 //! ([`ban_covers`]); a bare name is not a ban ([`valid_ban`]).
+//!
+//! The rules may also list the only servers whose people may be in the
+//! channel ([`Policy::servers`]). Someone on a server that is not listed
+//! is kept out exactly as someone banned is, by every server and every
+//! member ([`Policy::allows`]).
 
 use serde::{Deserialize, Serialize};
 
@@ -55,6 +60,12 @@ pub struct Policy {
     /// Banned addresses.
     #[serde(default)]
     pub banned: Vec<String>,
+    /// The only servers whose people may be in the channel, as domains;
+    /// empty for any server. A list that is not empty names the server
+    /// that hosts the channel too: its own people are held to the list
+    /// like everyone else. At most [`MAX_SERVERS`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub servers: Vec<String>,
     /// How much of the channel's history is kept, below the server's
     /// limits; `None` for the server's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -171,16 +182,54 @@ impl Policy {
         self.quality.map_or(wanted, |r| r.keep(wanted))
     }
 
-    /// Whether `address` may be in the channel.
+    /// Whether `address` may be in the channel: it is not banned, and
+    /// its server is one the channel takes people from.
     pub fn allows(&self, address: &str) -> bool {
         !self.banned.iter().any(|b| ban_covers(b, address))
+            && crate::split_address(address)
+                .1
+                .is_none_or(|domain| self.lists_server(domain))
+    }
+
+    /// Whether the channel takes people from the server of domain
+    /// `domain` at all: it is on the list of servers, if there is one,
+    /// and not banned as a whole.
+    pub fn takes_server(&self, domain: &str) -> bool {
+        self.lists_server(domain)
+            && !self.banned.iter().any(|b| {
+                b.trim()
+                    .strip_prefix('@')
+                    .is_some_and(|d| d.trim().eq_ignore_ascii_case(domain))
+            })
+    }
+
+    /// Whether `domain` is on the list of servers, or there is no list.
+    fn lists_server(&self, domain: &str) -> bool {
+        self.servers.is_empty()
+            || self
+                .servers
+                .iter()
+                .any(|s| s.trim().eq_ignore_ascii_case(domain.trim()))
     }
 
     /// Whether every ban is one a ban can be ([`valid_ban`]).
     pub fn bans_are_whole(&self) -> bool {
         self.banned.iter().all(|b| valid_ban(b))
     }
+
+    /// Whether the list of servers is one a channel can have: domains,
+    /// no more than [`MAX_SERVERS`] of them.
+    pub fn servers_are_domains(&self) -> bool {
+        self.servers.len() <= MAX_SERVERS
+            && self
+                .servers
+                .iter()
+                .all(|s| crate::validate_domain(s).is_ok())
+    }
 }
+
+/// Most servers a channel's rules may list.
+pub const MAX_SERVERS: usize = 64;
 
 /// Whether the ban `entry` covers `address`: the address itself, or, for
 /// an entry that is an at sign and a domain (`@example.net`), every
@@ -228,8 +277,8 @@ impl SignedPolicy {
     }
 
     /// The rules, if one of `admins` at the level of admin or owner signed
-    /// them, as rules under roster number `roster`, banning nobody above
-    /// their signer.
+    /// them, as rules under roster number `roster`, keeping nobody out
+    /// who is above their signer, by a ban or by the list of servers.
     pub fn open(&self, admins: &[Admin], roster: u64) -> Option<Policy> {
         let signer = admins
             .iter()
@@ -246,11 +295,9 @@ impl SignedPolicy {
             .ok()
             .filter(|p| p.roster == roster)
             .filter(|p| {
-                !p.banned.iter().any(|banned| {
-                    admins
-                        .iter()
-                        .any(|a| a.level > signer.level && ban_covers(banned, &a.address))
-                })
+                !admins
+                    .iter()
+                    .any(|a| a.level > signer.level && !p.allows(&a.address))
             })
     }
 
@@ -1090,5 +1137,80 @@ mod tests {
         }
         p.banned.push("eve".into());
         assert!(!p.bans_are_whole());
+    }
+
+    #[test]
+    fn a_list_of_servers_keeps_everyone_else_out() {
+        let mut p = Policy::default();
+        // No list: any server.
+        assert!(p.allows("kim@a.example"));
+        assert!(p.takes_server("b.example"));
+        assert!(p.servers_are_domains());
+        // The list is left out of rules that have none, so rules signed
+        // before there were lists read the same.
+        assert!(!serde_json::to_string(&p).unwrap().contains("servers"));
+
+        p.servers = vec!["a.example".into(), "B.example".into()];
+        assert!(p.allows("kim@a.example"));
+        assert!(p.allows("Sam@b.EXAMPLE"));
+        assert!(!p.allows("eve@c.example"));
+        // A domain is the whole name: nothing under or over it.
+        assert!(!p.allows("eve@sub.a.example"));
+        assert!(!p.allows("eve@example"));
+        assert!(p.takes_server("A.example"));
+        assert!(!p.takes_server("c.example"));
+        assert!(p.servers_are_domains());
+        let json = serde_json::to_string(&p).unwrap();
+        assert_eq!(serde_json::from_str::<Policy>(&json).unwrap(), p);
+
+        // A ban still holds for someone on a listed server, and a banned
+        // server is not taken though it is listed.
+        p.banned = vec!["sam@b.example".into()];
+        assert!(!p.allows("sam@b.example"));
+        assert!(p.takes_server("b.example"));
+        p.banned.push("@a.example".into());
+        assert!(!p.allows("kim@a.example"));
+        assert!(!p.takes_server("a.example"));
+
+        // Only domains, and not too many.
+        p.servers.push("not a domain".into());
+        assert!(!p.servers_are_domains());
+        p.servers = (0..=MAX_SERVERS).map(|n| format!("s{n}.example")).collect();
+        assert!(!p.servers_are_domains());
+        p.servers.pop();
+        assert!(p.servers_are_domains());
+    }
+
+    #[test]
+    fn a_list_of_servers_keeps_out_nobody_above_its_signer() {
+        let (kim, bo) = (key(1), key(2));
+        let mut state = channel(&kim);
+        // Kim, the owner, is on a.example. Bo, an admin, is on b.example.
+        let team = vec![
+            admin("kim", &kim),
+            Admin {
+                address: "bo@b.example".into(),
+                key: public(&bo),
+                level: Level::Admin,
+            },
+        ];
+        assert!(state.extend(next(&state, &kim, team)));
+        let rules = |servers: &[&str]| Policy {
+            room: "r".into(),
+            version: 1,
+            roster: 2,
+            servers: servers.iter().map(|s| s.to_string()).collect(),
+            ..Policy::default()
+        };
+        // An admin's list that leaves out the owner's server is not
+        // taken; one that names it is.
+        state.policy = Some(sign_rules(&bo, &rules(&["b.example"])));
+        assert_eq!(state.rules_for("r", None), None);
+        state.policy = Some(sign_rules(&bo, &rules(&["b.example", "a.example"])));
+        assert!(state.rules_for("r", None).is_some());
+        // The owner may leave an admin's server out.
+        state.policy = Some(sign_rules(&kim, &rules(&["a.example"])));
+        let taken = state.rules_for("r", None).unwrap();
+        assert!(!taken.allows("bo@b.example"));
     }
 }

@@ -141,7 +141,9 @@ and a `problem`:
 
 `channel_find` with `General@example.net` works the same way through
 `/channel`. The answering `channel` event names the channel
-`General@example.net`, or carries the same `problem`.
+`General@example.net`, or carries the same `problem`. A channel that
+does not take people from the asking server is answered as no channel
+(see "Which servers a channel takes people from").
 
 ## Notes across servers
 
@@ -344,6 +346,37 @@ that ban it: the device is told `banned`, and the hub `leave`.
 A ban in a channel's rules names a whole address, or a whole server as
 an at sign and its domain, `@example.net`, which covers every account
 there. Servers refuse rules that ban a bare name.
+
+### Which servers a channel takes people from
+
+A channel's rules may list the only servers whose people may be in it:
+`servers`, a list of domains, at most 64. With no list, the channel
+takes people from any server. A list that is not empty names the
+channel's own server too, and the hub refuses rules whose list leaves
+its own domain out. Rules whose list keeps out someone on the staff
+above their signer do not count, as with a ban.
+
+Someone on a server that is not listed is kept out exactly as someone
+banned is:
+
+- The hub refuses `open` with `banned`, and puts the account's
+  connections out when new rules leave its server out.
+- A follower does the same for its own people, from the rules it
+  carries.
+- Members take such an account's devices out of the encrypted group.
+- The hub stops following for a server the rules no longer take, by the
+  list or by a ban of the whole server: it deletes what waits for that
+  server in the room's queue, sends it nothing more of the room, and
+  does not wake it. The server is told once, with a `closed` delivery,
+  and deletes what it kept of the room.
+- `/channel` answers a server the channel does not take as if there
+  were no such channel.
+
+A server's operator can also keep a list for a public channel on their
+own server. It is not part of the signed rules: only that server holds
+people to it. It refuses `open` for an account on another server that
+is not on the operator's list with the error "This channel does not
+take people from your server.", and answers `/channel` as above.
 
 ### Voice between servers
 
