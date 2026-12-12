@@ -199,6 +199,55 @@ pub fn verify_room_proof(auth_key: &[u8], challenge: &[u8], room: &str, signatur
     verify(auth_key, &room_proof_message(challenge, room), signature)
 }
 
+/// What a connection signs with a room's auth key to open a room that
+/// another server hosts: its own server's challenge, the room, the domain
+/// of the server that hosts it (the hub), the account's own address, and
+/// when (seconds since 1970). The device's own server passes it on, so
+/// it is bound to all of these: that server cannot use it for another
+/// account, at another hub, or later.
+pub fn remote_room_proof_message(
+    challenge: &[u8],
+    room: &str,
+    hub: &str,
+    address: &str,
+    at: u64,
+) -> Vec<u8> {
+    signed(
+        "open room on another server",
+        &[
+            challenge,
+            room.as_bytes(),
+            hub.as_bytes(),
+            address.as_bytes(),
+            &at.to_be_bytes(),
+        ],
+    )
+}
+
+/// How far from the hub's clock the time in a proof for a room on
+/// another server may be, in seconds, either way. The hub remembers each
+/// proof for as long, so none is taken twice.
+pub const REMOTE_PROOF_SECONDS: u64 = 120;
+
+/// Whether `signature` proves knowledge of the room key behind `auth_key`
+/// to the hub `hub`, for `address`, at `at`. The caller checks that `at`
+/// is near its own clock and that the proof is new.
+pub fn verify_remote_room_proof(
+    auth_key: &[u8],
+    challenge: &[u8],
+    room: &str,
+    hub: &str,
+    address: &str,
+    at: u64,
+    signature: &[u8],
+) -> bool {
+    verify(
+        auth_key,
+        &remote_room_proof_message(challenge, room, hub, address, at),
+        signature,
+    )
+}
+
 /// 32 fresh random bytes from the operating system: a challenge for a
 /// connection to sign, or a new key.
 pub fn random_challenge() -> [u8; 32] {

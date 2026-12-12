@@ -89,7 +89,7 @@ Status 429, with `Retry-After`, is a peer over its limits.
 
 ## Requests
 
-All are `POST`, with a JSON body, under `endpoint`.
+All but the last are `POST`, with a JSON body, under `endpoint`.
 
 | Path | Body | Answer | What it does |
 |------|------|--------|--------------|
@@ -98,6 +98,9 @@ All are `POST`, with a JSON body, under `endpoint`.
 | `/directory` | `DirectoryQuery` | `DirectoryAnswer` | What the receiver publishes of up to 32 of its accounts: keys, device certificates, the signed device list, the sealed profile. |
 | `/channel` | `ChannelQuery` | `ChannelAnswer` | Whether the receiver has a public channel by that name, and how it is spelled. |
 | `/inbox` | `Note` | `{}` | Leaves a sealed note, such as an invitation, in the inbox of one of the receiver's accounts. |
+| `/deliver` | `Deliveries` | `DeliveriesAnswer` | What happened in rooms the sender hosts, for the receiver to keep for its own people (below). |
+| `/since` | `DeliveriesAnswer` | `{}` | The sender has every delivery up to that one. The receiver sends what waits for it now. |
+| `/ws` | none (`GET`, a WebSocket upgrade) | The live link | Room requests and events for rooms the receiver hosts (below). |
 
 ## Looking up accounts and channels
 
@@ -171,3 +174,128 @@ The server answers every device of the account with `blocked`, the two
 lists in full. It sends the same after login when either list has
 entries. An account may block up to 500 people and servers, and not its
 own server. Blocks apply to notes from the account's own server too.
+
+## Rooms on another server
+
+Every room is hosted by one server, its hub:
+
+| Room | Hub |
+|------|-----|
+| Public channel `General@example.org` | `example.org`. The room key comes from the name and that domain. |
+| Invite-only channel | The server of whoever made it. Its link and its invitations name it. |
+| Two contacts | The server of whoever added the other first. The invitation names it. |
+
+Any other server with someone in the room is a follower. It passes its
+people's room requests to the hub and the hub's events back, and it keeps
+the room's stored history for its own people. Only the hub orders the
+room: it accepts the first commit in each epoch, and a follower never
+accepts one, not even while the hub cannot be reached.
+
+### Opening
+
+A device opens a room on another server with the usual `open` request,
+with two more fields:
+
+```json
+{ "type": "open", "room": "...", "hub": "example.org", "at": 1765400000,
+  "auth_key": "...", "proof": "..." }
+```
+
+`proof` is then a signature, with the room's auth key, over the label
+`open room on another server`, the challenge the device's own server
+gave it, the room id, the hub's domain, the account's address in lower
+case (`kim@example.net`) and `at` as 8 bytes, big-endian
+(`keys::remote_room_proof_message`). Later requests name the room alone.
+
+- The device's own server checks the proof, and that the room id is the
+  hash of the auth key, before it passes anything on.
+- The hub checks the same, that `hub` is its own domain, that the
+  address is on the domain of the server that sent it, and that `at` is
+  within 120 seconds of its clock. It takes each proof once.
+- So the follower cannot use the proof for another account, at another
+  hub, or later.
+- `watch` is never passed on: push watches stay with the device's own
+  server.
+
+The answer is the usual `opened`. Its `last` is the newest item the
+device's own server keeps for the room, numbered by that server.
+
+When the hub cannot be asked, the device gets `unreachable` instead:
+
+```json
+{ "type": "unreachable", "room": "...", "hub": "example.org", "problem": "unreachable" }
+```
+
+`problem` is one of the three in the table above. The room is not open.
+When the hub answers again, the device's server sends `reachable` with
+the room, and the device opens it again with a new proof. A device with
+the room open gets `unreachable` too when the link to the hub breaks.
+
+### The live link
+
+A follower opens one WebSocket to the hub, `GET` on `/ws` under the
+hub's `endpoint`, with the upgrade request signed like any other. It
+carries every room the two share. The follower opens it when one of its
+devices opens a room there and closes it when none has one open. Each
+message is a text frame of JSON, tagged with `type`:
+
+| From | `type` | Fields | Meaning |
+|------|--------|--------|---------|
+| Follower | `conn` | `conn`, `account`, `challenge`, `hidden` | One device's connection, before its first request: the follower's number for it, the account's address, the challenge the follower gave it, and whether the account is invisible. |
+| Follower | `request` | `conn`, `request` | A room request from that device, as the device sent it. |
+| Follower | `gone` | `conn` | The connection closed, or has no room open here any more. |
+| Hub | `events` | `to`, `event` | A room event for each of these connections. |
+| Hub | `deliver` | `deliveries` | As `/deliver`. |
+| Follower | `delivered` | `through` | As the answer to `/deliver`. |
+
+- An `account` that is not on the follower's domain is refused, and the
+  link is closed.
+- The hub takes these requests from a follower: `open`, `leave`,
+  `visibility`, `close`, `fetch`, `create`, `commit`, `post`, `nudge`,
+  `message`, `remove` and `set_retention`. Everything else is answered
+  with an error. History requests and push watches never reach the hub:
+  the device's own server answers them.
+- The hub holds each account to the limits its own accounts have, and
+  the follower as a whole to its own.
+- A follower passes an event on only when the connection has that room
+  open at that hub.
+
+### Deliveries
+
+What a room keeps does not go as `events`. The hub puts it in a queue
+for each follower, numbered in rising order, and sends it as
+`Deliveries`: on the live link when there is one, otherwise with
+`/deliver`.
+
+```json
+{ "deliveries": [
+  { "id": 41, "room": "...", "at": 1765400000,
+    "item": { "type": "message", "seq": 5, "data": "..." } } ] }
+```
+
+| `item` | Fields | Meaning |
+|--------|--------|---------|
+| `message` | `seq`, `data` | A sealed text message. `seq` is the hub's number for it, or 0 when the hub does not keep it. |
+| `removed` | `seq` | The item the hub numbered `seq` was deleted. |
+| `retention` | `retention` | How much of the room's history its people or its rules have kept. |
+| `closed` | | The room was closed for good. |
+| `gap` | `from`, `to` | What happened in the room between these times was dropped from the queue. |
+
+- The follower answers with the highest `id` it has, `through`. The hub
+  then deletes everything up to it. A follower takes no delivery twice.
+- The follower keeps each message under a number of its own, with the
+  hub's beside it, and sends its devices the usual `message` with its
+  own number. It keeps a message only when the hub keeps it, and for no
+  longer than its own settings allow.
+- A follower takes deliveries only for rooms one of its people opened
+  at that hub in the last 30 days. The hub stops queueing for a
+  follower none of whose people opened the room for that long.
+- The hub retries a follower it cannot reach, waiting longer each time,
+  up to 5 minutes. It keeps a delivery for 24 hours, and no more than
+  its size cap for each follower. What it drops it replaces with a
+  `gap` for each room, which the follower passes to its devices as a
+  `gap` event with the hub's domain and the two times, now and each
+  time the room is opened.
+- A follower that starts again sends `/since` to each hub, so it is not
+  left waiting for the next retry.
+

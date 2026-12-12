@@ -1,7 +1,7 @@
 //! Room keys: what a conversation's members share and the server does not.
 
 use ed25519_dalek::{Signer, SigningKey};
-use heimdall_proto::keys::room_proof_message;
+use heimdall_proto::keys::{remote_room_proof_message, room_proof_message};
 use zeroize::Zeroizing;
 
 use crate::account::{derive, open, random32, seal};
@@ -65,6 +65,23 @@ impl RoomKey {
             .to_vec()
     }
 
+    /// Signs to open the room on the server that hosts it, `hub`, through
+    /// this account's own server, whose `challenge` it is: bound to the
+    /// account's `address` and to the time `at`, so the server passing it
+    /// on cannot use it for anyone or anything else.
+    pub fn prove_remote(&self, challenge: &[u8], hub: &str, address: &str, at: u64) -> Vec<u8> {
+        self.auth()
+            .sign(&remote_room_proof_message(
+                challenge,
+                &self.id(),
+                hub,
+                address,
+                at,
+            ))
+            .to_bytes()
+            .to_vec()
+    }
+
     /// Seals an MLS message or GroupInfo the server will keep or pass on.
     pub fn wrap(&self, plaintext: &[u8]) -> Vec<u8> {
         seal(&self.part(WRAP_LABEL), self.id().as_bytes(), plaintext)
@@ -94,6 +111,86 @@ impl RoomKey {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_proof_for_a_room_on_another_server_is_bound_to_everything_it_names() {
+        use heimdall_proto::verify_remote_room_proof as verify;
+        let key = RoomKey::random();
+        let (auth, id) = (key.auth_key(), key.id());
+        let challenge = [7u8; 32];
+        let proof = key.prove_remote(&challenge, "example.org", "kim@example.net", 1_000);
+        assert!(verify(
+            &auth,
+            &challenge,
+            &id,
+            "example.org",
+            "kim@example.net",
+            1_000,
+            &proof
+        ));
+        // Not for another hub, another account, another time, another
+        // connection or another room.
+        assert!(!verify(
+            &auth,
+            &challenge,
+            &id,
+            "example.com",
+            "kim@example.net",
+            1_000,
+            &proof
+        ));
+        assert!(!verify(
+            &auth,
+            &challenge,
+            &id,
+            "example.org",
+            "sam@example.net",
+            1_000,
+            &proof
+        ));
+        assert!(!verify(
+            &auth,
+            &challenge,
+            &id,
+            "example.org",
+            "kim@example.net",
+            1_001,
+            &proof
+        ));
+        assert!(!verify(
+            &auth,
+            &[8u8; 32],
+            &id,
+            "example.org",
+            "kim@example.net",
+            1_000,
+            &proof
+        ));
+        let other = RoomKey::random();
+        assert!(!verify(
+            &other.auth_key(),
+            &challenge,
+            &other.id(),
+            "example.org",
+            "kim@example.net",
+            1_000,
+            &proof
+        ));
+        // Nor is it a proof for the device's own server, or the other
+        // way around.
+        assert!(!heimdall_proto::verify_room_proof(
+            &auth, &challenge, &id, &proof
+        ));
+        assert!(!verify(
+            &auth,
+            &challenge,
+            &id,
+            "example.org",
+            "kim@example.net",
+            1_000,
+            &key.prove(&challenge)
+        ));
+    }
 
     #[test]
     fn room_keys() {

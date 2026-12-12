@@ -71,8 +71,8 @@ pub mod security;
 pub use security::{PasskeyInfo, SecurityEvent, SecurityRequest, SecurityStatus};
 
 pub use keys::{
-    DeviceCert, DeviceList, IdentityInfo, SignedDeviceList, channel_room_id, channel_room_key,
-    room_id, valid_room, verify_room_proof,
+    DeviceCert, DeviceList, IdentityInfo, REMOTE_PROOF_SECONDS, SignedDeviceList, channel_room_id,
+    channel_room_key, room_id, valid_room, verify_remote_room_proof, verify_room_proof,
 };
 pub use names::{channel_key, user_key, validate_channel_name, validate_username};
 use serde::{Deserialize, Serialize};
@@ -1790,9 +1790,17 @@ pub enum RoomRequest {
         data: Vec<u8>,
     },
     /// Open a room: `proof` is the server's challenge signed with the room's
-    /// auth key (see [`keys::room_proof_message`]).
+    /// auth key (see [`keys::room_proof_message`]). For a room another
+    /// server hosts, `hub` is that server's domain and `at` the time, and
+    /// the proof covers both and the account's address
+    /// ([`keys::remote_room_proof_message`]): the device's own server
+    /// passes the request on. Later requests name the room alone.
     Open {
         room: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        hub: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at: Option<u64>,
         #[serde(with = "serde_with::As::<crate::B64>")]
         auth_key: Vec<u8>,
         #[serde(with = "serde_with::As::<crate::B64>")]
@@ -2252,6 +2260,29 @@ pub enum RoomEvent {
     /// How much of the room's history is kept changed: the conversation's
     /// setting, or the server's.
     RetentionChanged { room: String, retention: Retention },
+    /// The server that hosts the room, `hub`, cannot be reached, or does
+    /// not talk to this one (`problem`): the room is not open. Nothing
+    /// can be sent there, and nothing from there arrives, until
+    /// [`RoomEvent::Reachable`].
+    Unreachable {
+        room: String,
+        hub: String,
+        problem: LookupProblem,
+    },
+    /// The server that hosts the room answers again: open the room again,
+    /// with a new proof.
+    Reachable { room: String },
+    /// Messages in the room between `from` and `to` (seconds since 1970)
+    /// may be missing: the server that hosts it, `hub`, could not reach
+    /// this one for too long and stopped keeping them for it. Sent when
+    /// it is found out, and again each time the room is opened while the
+    /// history of that time is still kept.
+    Gap {
+        room: String,
+        hub: String,
+        from: i64,
+        to: i64,
+    },
     /// A request was refused. `room` and `request` (its `type`, such as
     /// `move_channel`) say which one, where the request named a room, so
     /// a device can tell its own background requests from what the user

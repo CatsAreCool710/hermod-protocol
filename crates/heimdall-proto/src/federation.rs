@@ -284,6 +284,146 @@ impl std::fmt::Debug for Note {
     }
 }
 
+/// The path of the live link under the server-to-server API: a WebSocket
+/// whose upgrade request is signed like any other request.
+pub const LINK_PATH: &str = "/ws";
+
+/// One message on the live link between two servers: JSON, in a text
+/// frame. The server that opened the link is the follower: its people
+/// are in rooms the other server, the hub, hosts.
+///
+/// A follower never invents a request: it passes on what its people's
+/// devices send, each named by the number the follower knows the
+/// device's connection by. The hub answers with the events a device of
+/// its own would get, for the follower to pass back.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum LinkFrame {
+    /// From the follower: a device's connection, before its first
+    /// request. `account` is its address, which must be on the follower's
+    /// domain; `challenge` is what the follower gave the device to sign
+    /// proofs with; `hidden`, whether the account is invisible.
+    Conn {
+        conn: u64,
+        account: String,
+        #[serde(with = "serde_with::As::<crate::B64>")]
+        challenge: Vec<u8>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        hidden: bool,
+    },
+    /// From the follower: what the device on `conn` asks.
+    Request {
+        conn: u64,
+        request: crate::RoomRequest,
+    },
+    /// From the follower: the connection closed.
+    Gone { conn: u64 },
+    /// From the hub: an event for each of these connections.
+    Events {
+        to: Vec<u64>,
+        event: crate::RoomEvent,
+    },
+    /// From the hub: what its rooms keep, for the follower to keep for
+    /// its own people ([`Deliveries`]).
+    Deliver { deliveries: Vec<Delivery> },
+    /// From the follower: every delivery up to and including this one
+    /// arrived.
+    Delivered { through: u64 },
+}
+
+/// Most deliveries in one batch.
+pub const MAX_DELIVERIES: usize = 64;
+
+/// How long a hub keeps a delivery for a follower it cannot reach, in
+/// seconds. After that it is dropped, and the follower is told of the
+/// gap when it is back.
+pub const DELIVERY_SECONDS: i64 = 24 * 3600;
+
+/// How long a hub goes on delivering a room to a server none of whose
+/// people opened it, in seconds.
+pub const FOLLOWER_SECONDS: i64 = 30 * 86_400;
+
+/// The body of `POST /s2s/1/deliver`, and of [`LinkFrame::Deliver`]:
+/// what happened in rooms the sender hosts, in order, for a server whose
+/// people are in them. The answer is a [`DeliveriesAnswer`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Deliveries {
+    pub deliveries: Vec<Delivery>,
+}
+
+/// The answer to [`Deliveries`], and the body of `POST /s2s/1/since`:
+/// everything up to and including delivery `through` arrived, and need
+/// not be sent again. A server that was down sends it to each server
+/// that hosts rooms its people are in, when it is back, to be sent what
+/// waits for it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeliveriesAnswer {
+    pub through: u64,
+}
+
+/// One thing that happened in a room, from its hub to a follower.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Delivery {
+    /// The hub's number for it, rising: the follower acknowledges by it,
+    /// and takes none twice.
+    pub id: u64,
+    pub room: String,
+    /// When it happened on the hub, seconds since 1970.
+    pub at: i64,
+    pub item: DeliveryItem,
+}
+
+/// What a [`Delivery`] carries.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum DeliveryItem {
+    /// A sealed text message. `seq` is the hub's number for it, or 0 if
+    /// the hub does not keep it: the follower then passes it to the
+    /// devices that are connected, and does not keep it either.
+    Message {
+        #[serde(default)]
+        seq: u64,
+        #[serde(with = "serde_with::As::<crate::B64>")]
+        data: Vec<u8>,
+    },
+    /// The item the hub numbered `seq` was deleted, by its sender or by
+    /// the channel's staff: the hub checked which. The follower deletes
+    /// its copy.
+    Removed { seq: u64 },
+    /// How much of the room's history its people or its rules have kept:
+    /// the follower keeps no more of it than this, and no more than its
+    /// own settings say.
+    Retention { retention: crate::Retention },
+    /// The room was closed for good: nothing of it need be kept.
+    Closed,
+    /// The hub could not reach the follower for too long: what happened
+    /// in the room between `from` and `to` was not kept for it.
+    Gap { from: i64, to: i64 },
+}
+
+impl std::fmt::Debug for DeliveryItem {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            DeliveryItem::Message { seq, data } => f
+                .debug_struct("Message")
+                .field("seq", seq)
+                .field("data", &format_args!("{} bytes", data.len()))
+                .finish(),
+            DeliveryItem::Removed { seq } => f.debug_struct("Removed").field("seq", seq).finish(),
+            DeliveryItem::Retention { retention } => f
+                .debug_struct("Retention")
+                .field("retention", retention)
+                .finish(),
+            DeliveryItem::Closed => f.write_str("Closed"),
+            DeliveryItem::Gap { from, to } => f
+                .debug_struct("Gap")
+                .field("from", from)
+                .field("to", to)
+                .finish(),
+        }
+    }
+}
+
 /// Why a server-to-server request was refused, in the body of a response
 /// that is not a success. `reason` is one short phrase an operator can
 /// act on, such as `unknown key`, `too old` or `seen before`.
@@ -319,6 +459,9 @@ pub mod refusal {
     /// Status 404 to a note: there is no such account, or its inbox is
     /// full.
     pub const NO_SUCH_INBOX: &str = "no inbox takes that";
+    /// On the live link: the frame is not one this side takes, or names
+    /// an account that is not the sender's.
+    pub const BAD_FRAME: &str = "not a frame this server takes";
 }
 
 #[cfg(test)]
@@ -350,6 +493,75 @@ mod tests {
         assert!(is_test_domain("a.test"));
         assert!(!is_test_domain("test.example.org"));
         assert!(!is_test_domain("contest"));
+    }
+
+    #[test]
+    fn link_frames_and_deliveries_read_back() {
+        let frames = [
+            LinkFrame::Conn {
+                conn: 7,
+                account: "sam@example.org".into(),
+                challenge: vec![1; 32],
+                hidden: false,
+            },
+            LinkFrame::Request {
+                conn: 7,
+                request: crate::RoomRequest::Leave { room: "r".into() },
+            },
+            LinkFrame::Gone { conn: 7 },
+            LinkFrame::Events {
+                to: vec![7, 9],
+                event: crate::RoomEvent::Joined {
+                    room: "r".into(),
+                    sub: 3,
+                },
+            },
+            LinkFrame::Deliver {
+                deliveries: vec![
+                    Delivery {
+                        id: 41,
+                        room: "r".into(),
+                        at: 1_700_000_000,
+                        item: DeliveryItem::Message {
+                            seq: 5,
+                            data: vec![9; 40],
+                        },
+                    },
+                    Delivery {
+                        id: 42,
+                        room: "r".into(),
+                        at: 1_700_000_001,
+                        item: DeliveryItem::Removed { seq: 5 },
+                    },
+                    Delivery {
+                        id: 43,
+                        room: "r".into(),
+                        at: 1_700_000_002,
+                        item: DeliveryItem::Gap { from: 1, to: 2 },
+                    },
+                ],
+            },
+            LinkFrame::Delivered { through: 43 },
+        ];
+        for frame in frames {
+            let json = serde_json::to_string(&frame).unwrap();
+            assert_eq!(serde_json::from_str::<LinkFrame>(&json).unwrap(), frame);
+        }
+        // The kind of frame is named, as a device's requests are.
+        let json = serde_json::to_value(LinkFrame::Gone { conn: 7 }).unwrap();
+        assert_eq!(json, serde_json::json!({"type": "gone", "conn": 7}));
+        // What is sealed never shows in a log.
+        let shown = format!(
+            "{:?}",
+            DeliveryItem::Message {
+                seq: 5,
+                data: vec![9; 40],
+            }
+        );
+        assert!(
+            shown.contains("40 bytes") && !shown.contains("9, 9"),
+            "{shown}"
+        );
     }
 
     #[test]

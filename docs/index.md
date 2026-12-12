@@ -25,7 +25,8 @@ See the [README](../README.md#very-experimental).
   cannot see.
 - [Federation](federation.md): how the servers of two domains talk: the
   discovery document's `federation` object, signed requests between
-  servers, and what they send each other.
+  servers, what they send each other, and rooms that people on several
+  servers share.
 
 ## Proposals
 

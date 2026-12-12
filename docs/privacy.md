@@ -300,6 +300,14 @@ the account's devices, since the inbox is the account's own.
 - Where federation is on: which accounts on other servers its own people
   look up, and which of its accounts and public channels each other
   server asks about, but not who there asked.
+- For a conversation with people on other servers: the server that hosts
+  it knows which accounts on which servers have it open, and when each
+  one sends something, as it does for its own accounts. Each other
+  server knows the same of its own people, and that the conversation is
+  hosted there. Every server keeps the stored messages for its own
+  people, sealed. The hosting server holds sealed messages for a server
+  it cannot reach for up to 24 hours, then deletes them. Push
+  subscriptions never leave a device's own server.
 - Public channels' names, rules and staff (their addresses and identity
   keys, and which staff member signed each change of rules or staff), and who
   is in them.

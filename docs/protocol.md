@@ -205,7 +205,9 @@ turn.
 
 - **Opening a room** proves knowledge of its key: the client signs the
   server's challenge with the room's auth key. The server then knows this
-  connection is in that room.
+  connection is in that room. A room another server hosts is opened
+  through the device's own server, with a proof that also names that
+  server, the account and the time ([Federation](federation.md)).
 - **The group.** Each room holds an MLS group (RFC 9420) of its members'
   devices. The server keeps the group's epoch, the commits that got it
   there and its latest GroupInfo, all sealed with the wrapping key, and
