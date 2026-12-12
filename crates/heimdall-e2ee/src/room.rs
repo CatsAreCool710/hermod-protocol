@@ -35,8 +35,10 @@ impl RoomKey {
     }
 
     /// A public channel's room key: anyone who knows the name can work it out.
-    pub fn for_channel(name: &str, domain: &str) -> RoomKey {
-        RoomKey(heimdall_proto::channel_room_key(name, domain))
+    /// A channel on one server only and one that other servers can reach
+    /// have different keys for the same name.
+    pub fn for_channel(name: &str, domain: &str, reach: heimdall_proto::Reach) -> RoomKey {
+        RoomKey(heimdall_proto::channel_room_key(name, domain, reach))
     }
 
     fn part(&self, label: &str) -> Zeroizing<[u8; 32]> {
@@ -194,13 +196,28 @@ mod tests {
 
     #[test]
     fn room_keys() {
-        let general = RoomKey::for_channel(" General ", "Example.org");
-        assert_eq!(general, RoomKey::for_channel("general", "example.org"));
-        assert_ne!(general, RoomKey::for_channel("general", "other.example"));
+        use heimdall_proto::Reach;
+        let general = RoomKey::for_channel(" General ", "Example.org", Reach::Local);
+        assert_eq!(
+            general,
+            RoomKey::for_channel("general", "example.org", Reach::Local)
+        );
+        assert_ne!(
+            general,
+            RoomKey::for_channel("general", "other.example", Reach::Local)
+        );
+        // The same name, open to other servers, is another room.
+        let open = RoomKey::for_channel("General", "example.org", Reach::Federated);
+        assert_ne!(general, open);
+        assert_ne!(general.id(), open.id());
         // The server works the id out the same way.
         assert_eq!(
             general.id(),
-            heimdall_proto::channel_room_id("General", "example.org")
+            heimdall_proto::channel_room_id("General", "example.org", Reach::Local)
+        );
+        assert_eq!(
+            open.id(),
+            heimdall_proto::channel_room_id("General", "example.org", Reach::Federated)
         );
         assert_eq!(
             general.auth_key(),

@@ -78,8 +78,8 @@ pub use report::{
 };
 
 pub use address::{
-    CHANNEL_SIGN, channel_address, is_channel_address, split_channel, typed_address, typed_channel,
-    typed_person,
+    CHANNEL_SIGN, LOCAL_CHANNEL_SIGN, Reach, TypedChannel, channel_address, is_channel_address,
+    local_channel_address, split_channel, typed_address, typed_channel, typed_person,
 };
 pub use keys::{
     DeviceCert, DeviceList, IdentityInfo, REMOTE_PROOF_SECONDS, SignedDeviceList, channel_room_id,
@@ -298,6 +298,10 @@ pub struct ChannelInfo {
     /// ([`moderation::Policy::no_join_requests`]).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub no_join_requests: bool,
+    /// The channel lives on this account's own server only
+    /// ([`Reach::Local`]).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub local: bool,
 }
 
 impl ChannelInfo {
@@ -782,6 +786,10 @@ pub struct ListedChannel {
     /// ([`RoomRequest::AskToJoin`]).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub requests: bool,
+    /// The channel lives on this server only ([`Reach::Local`]). Only
+    /// the server's own accounts are shown such a channel.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub local: bool,
 }
 
 /// How an invite-only channel stands on its server's public list
@@ -886,6 +894,10 @@ pub struct ChannelLink {
     pub key: Option<[u8; 32]>,
     /// Only with a key.
     pub ticket: Option<JoinTicket>,
+    /// The channel lives on the server of `domain` only
+    /// ([`Reach::Local`]): the link starts `heimdall://local-channel/`,
+    /// and is of use to that server's accounts alone.
+    pub local: bool,
 }
 
 impl std::fmt::Debug for ChannelLink {
@@ -895,9 +907,15 @@ impl std::fmt::Debug for ChannelLink {
             .field("name", &self.name)
             .field("private", &self.key.is_some())
             .field("ticket", &self.ticket.is_some())
+            .field("local", &self.local)
             .finish()
     }
 }
+
+/// What follows `heimdall://` in a link to a channel that other servers
+/// can reach, and in one to a channel on one server only.
+const CHANNEL_LINK: &str = "channel";
+const LOCAL_CHANNEL_LINK: &str = "local-channel";
 
 /// What is percent-encoded in a channel link's path segments: everything
 /// but letters, digits and `-._~`, so a name reads back exactly as it was.
@@ -912,7 +930,12 @@ impl std::fmt::Display for ChannelLink {
         let segment = |s: &str| percent_encoding::utf8_percent_encode(s, LINK_SEGMENT).to_string();
         write!(
             f,
-            "heimdall://channel/{}/{}",
+            "heimdall://{}/{}/{}",
+            if self.local {
+                LOCAL_CHANNEL_LINK
+            } else {
+                CHANNEL_LINK
+            },
             segment(&self.domain),
             segment(&self.name)
         )?;
@@ -932,7 +955,12 @@ impl std::str::FromStr for ChannelLink {
     fn from_str(s: &str) -> Result<ChannelLink, String> {
         let bad = || "That is not a Heimdall channel link.".to_string();
         let url = url::Url::parse(s.trim()).map_err(|_| bad())?;
-        if url.scheme() != "heimdall" || url.host_str() != Some("channel") {
+        let local = match url.host_str() {
+            Some(CHANNEL_LINK) => false,
+            Some(LOCAL_CHANNEL_LINK) => true,
+            _ => return Err(bad()),
+        };
+        if url.scheme() != "heimdall" {
             return Err(bad());
         }
         let parts = url
@@ -974,6 +1002,7 @@ impl std::str::FromStr for ChannelLink {
             name,
             key,
             ticket,
+            local,
         })
     }
 }
@@ -2133,8 +2162,15 @@ impl std::fmt::Debug for ServerMessage {
 pub enum RoomRequest {
     /// Look up an account's published keys and devices.
     Directory { name: String },
-    /// Look up a channel in the directory.
-    ChannelFind { name: String },
+    /// Look up a channel in the directory. `reach` asks for a channel of
+    /// this server that lives on it only, or for one that other servers
+    /// can reach; without it, either is found. A channel on another
+    /// server is always one that other servers can reach.
+    ChannelFind {
+        name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reach: Option<Reach>,
+    },
     /// Ask for a server's public list of channels: this server's, or
     /// that of `domain`. Answered with [`RoomEvent::ChannelList`].
     ChannelList {
@@ -2189,6 +2225,11 @@ pub enum RoomRequest {
     /// Put a new channel in the directory. `roster` is its first roster
     /// of admins ([`moderation::Roster`]), naming its creator and signed
     /// with the creator's identity key, for the room the name gives.
+    /// The channel lives on this server only unless `federated` is set:
+    /// then other servers can reach it. Its room is the one its name
+    /// gives for that reach ([`keys::channel_room_id`]), and its rules
+    /// say the same ([`moderation::Policy::local_to`]). One server has
+    /// one public channel of a name, whatever its reach.
     ChannelCreate {
         name: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2197,6 +2238,8 @@ pub enum RoomRequest {
         /// it starts with them: its talk time limit, history and welcome.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         rules: Option<moderation::SignedPolicy>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        federated: bool,
     },
     /// Make `room` an invite-only channel with first roster `roster`: a
     /// room not made yet, whose key is random. The server keeps it as a
@@ -2208,6 +2251,10 @@ pub enum RoomRequest {
         /// Its first rules, as for [`RoomRequest::ChannelCreate`].
         #[serde(default, skip_serializing_if = "Option::is_none")]
         rules: Option<moderation::SignedPolicy>,
+        /// Other servers can reach it, as for
+        /// [`RoomRequest::ChannelCreate`].
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        federated: bool,
     },
     /// Keep a channel's welcome message, sealed with the room's keys of
     /// `epoch`, the room's current one. Members seal it again as the group
@@ -2247,6 +2294,13 @@ pub enum RoomRequest {
     /// [`MOVED_ROOM_DAYS`] only to say where it went, and sends
     /// [`RoomEvent::Moved`] to it. A refusal is an `Error` naming `room`
     /// and `move_channel`.
+    ///
+    /// With `open`, the move opens a channel that lived on this server
+    /// only to other servers: only an owner's signature does, the new
+    /// rules have no [`moderation::Policy::local_to`], and a public
+    /// channel's `new_room` is the one its name gives a channel that
+    /// other servers can reach. Without it the channel's reach stays as
+    /// it was. Nothing makes a channel local again.
     MoveChannel {
         room: String,
         new_room: String,
@@ -2263,6 +2317,8 @@ pub enum RoomRequest {
         data: Vec<u8>,
         #[serde(with = "serde_with::As::<crate::B64>")]
         signature: Vec<u8>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        open: bool,
     },
     /// Make a join ticket for invite-only channel `room`, which this
     /// connection has open: `hash` is the [`JoinTicket::hash`] of a
@@ -2638,6 +2694,9 @@ pub enum RoomEvent {
         /// [`RoomRequest::AskToJoin`] asks for, never by its name.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         invite_only: bool,
+        /// The channel lives on this server only ([`Reach::Local`]).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        local: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         problem: Option<LookupProblem>,
     },
@@ -4448,12 +4507,14 @@ mod tests {
                     description: Some("Where we plan the week".into()),
                     invite_only: true,
                     requests: true,
+                    local: false,
                 },
                 ListedChannel {
                     name: "Lobby".into(),
                     description: None,
                     invite_only: false,
                     requests: false,
+                    local: true,
                 },
             ],
             more: false,
@@ -4462,7 +4523,7 @@ mod tests {
         let json = serde_json::to_string(&list).unwrap();
         assert_eq!(
             json,
-            r#"{"type":"channel_list","channels":[{"name":"General","description":"Where we plan the week","invite_only":true,"requests":true},{"name":"Lobby"}]}"#
+            r#"{"type":"channel_list","channels":[{"name":"General","description":"Where we plan the week","invite_only":true,"requests":true},{"name":"Lobby","local":true}]}"#
         );
         assert_eq!(serde_json::from_str::<RoomEvent>(&json).unwrap(), list);
         let ask = RoomRequest::AskToJoin {
@@ -4519,7 +4580,28 @@ mod tests {
             name: "Book club / news".into(),
             key: None,
             ticket: None,
+            local: false,
         };
+        // A channel on one server only has a link of its own kind, which
+        // reads back as one.
+        let local = ChannelLink {
+            local: true,
+            key: Some([7; 32]),
+            ..public.clone()
+        };
+        let text = local.to_string();
+        assert!(
+            text.starts_with("heimdall://local-channel/example.org/"),
+            "{text}"
+        );
+        assert_eq!(text.parse::<ChannelLink>().unwrap(), local);
+        assert_ne!(
+            text.parse::<ChannelLink>().unwrap(),
+            ChannelLink {
+                local: false,
+                ..local
+            }
+        );
         let text = public.to_string();
         assert!(
             text.starts_with("heimdall://channel/example.org/"),
@@ -4582,6 +4664,7 @@ mod tests {
                 name: name.trim().to_string(),
                 key: Some([3; 32]),
                 ticket: None,
+                local: false,
             };
             let text = link.to_string();
             assert!(!text.contains(['\n', ' ', '&', '+']), "{text}");
@@ -5296,8 +5379,42 @@ mod tests {
             name: None,
             created: false,
             invite_only: false,
+            local: false,
             problem: Some(LookupProblem::Unreachable),
         };
+        // A channel on one server only says so, and nothing is written
+        // for one that other servers can reach.
+        let local = RoomEvent::Channel {
+            query: "General".into(),
+            name: Some("General".into()),
+            created: true,
+            invite_only: false,
+            local: true,
+            problem: None,
+        };
+        let json = serde_json::to_string(&local).unwrap();
+        assert!(json.contains(r#""local":true"#), "{json}");
+        assert_eq!(serde_json::from_str::<RoomEvent>(&json).unwrap(), local);
+        assert!(!serde_json::to_string(&channel).unwrap().contains("local"));
+        // A new channel is local unless its maker says otherwise.
+        let create: RoomRequest =
+            serde_json::from_str(r#"{"type":"channel_create","name":"General"}"#).unwrap();
+        assert_eq!(
+            create,
+            RoomRequest::ChannelCreate {
+                name: "General".into(),
+                roster: None,
+                rules: None,
+                federated: false,
+            }
+        );
+        let find = RoomRequest::ChannelFind {
+            name: "General".into(),
+            reach: Some(Reach::Local),
+        };
+        let json = serde_json::to_string(&find).unwrap();
+        assert!(json.contains(r#""reach":"local""#), "{json}");
+        assert_eq!(serde_json::from_str::<RoomRequest>(&json).unwrap(), find);
         let json = serde_json::to_string(&channel).unwrap();
         assert!(json.contains(r#""problem":"unreachable""#), "{json}");
         assert_eq!(serde_json::from_str::<RoomEvent>(&json).unwrap(), channel);

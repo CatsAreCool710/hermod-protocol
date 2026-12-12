@@ -280,9 +280,16 @@ pub fn room_id(auth_key: &[u8]) -> String {
 /// A public channel's room key: anyone who knows the name can work it out,
 /// the server included, so it can tell a channel's room from others. Names
 /// that are the same channel ([`crate::channel_key`]) give the same key.
-pub fn channel_room_key(name: &str, domain: &str) -> [u8; 32] {
+///
+/// A channel on one server only and one that other servers can reach
+/// have different keys for the same name, so opening a channel to other
+/// servers moves it to another room.
+pub fn channel_room_key(name: &str, domain: &str, reach: crate::Reach) -> [u8; 32] {
     let secret = signed(
-        "public channel",
+        match reach {
+            crate::Reach::Local => "public channel",
+            crate::Reach::Federated => "federated public channel",
+        },
         &[
             crate::channel_key(name).as_bytes(),
             domain.trim().to_ascii_lowercase().as_bytes(),
@@ -300,8 +307,8 @@ pub fn room_auth_key(key: &[u8; 32]) -> Vec<u8> {
 }
 
 /// The id of a public channel's room.
-pub fn channel_room_id(name: &str, domain: &str) -> String {
-    room_id(&room_auth_key(&channel_room_key(name, domain)))
+pub fn channel_room_id(name: &str, domain: &str, reach: crate::Reach) -> String {
+    room_id(&room_auth_key(&channel_room_key(name, domain, reach)))
 }
 
 /// What a channel admin signs with their own identity key to act as an

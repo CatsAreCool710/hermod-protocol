@@ -66,6 +66,13 @@ pub struct Policy {
     /// like everyone else. At most [`MAX_SERVERS`].
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub servers: Vec<String>,
+    /// The channel lives on one server only, the one with this domain,
+    /// which hosts it: nobody on another server may be in it, whatever
+    /// `servers` says. `None` for a channel that other servers can
+    /// reach. Set when the channel is made, and taken away only by
+    /// moving the channel to a new room ([`crate::RoomRequest::MoveChannel`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub local_to: Option<String>,
     /// How much of the channel's history is kept, below the server's
     /// limits; `None` for the server's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -219,13 +226,26 @@ impl Policy {
             })
     }
 
-    /// Whether `domain` is on the list of servers, or there is no list.
+    /// Whether `domain` is on the list of servers, or there is no list;
+    /// and, for a channel on one server only, is that server.
     fn lists_server(&self, domain: &str) -> bool {
-        self.servers.is_empty()
-            || self
-                .servers
-                .iter()
-                .any(|s| s.trim().eq_ignore_ascii_case(domain.trim()))
+        self.local_to
+            .as_ref()
+            .is_none_or(|own| own.trim().eq_ignore_ascii_case(domain.trim()))
+            && (self.servers.is_empty()
+                || self
+                    .servers
+                    .iter()
+                    .any(|s| s.trim().eq_ignore_ascii_case(domain.trim())))
+    }
+
+    /// How far the channel reaches, by its rules.
+    pub fn reach(&self) -> crate::Reach {
+        if self.local_to.is_some() {
+            crate::Reach::Local
+        } else {
+            crate::Reach::Federated
+        }
     }
 
     /// Whether every ban is one a ban can be ([`valid_ban`]).
@@ -1169,6 +1189,34 @@ mod tests {
         }
         p.banned.push("eve".into());
         assert!(!p.bans_are_whole());
+    }
+
+    #[test]
+    fn a_channel_on_one_server_only_takes_nobody_from_another() {
+        let mut p = Policy::default();
+        assert_eq!(p.reach(), crate::Reach::Federated);
+        // Rules that can be reached from other servers say nothing of it.
+        assert!(!serde_json::to_string(&p).unwrap().contains("local_to"));
+
+        p.local_to = Some("a.example".into());
+        assert_eq!(p.reach(), crate::Reach::Local);
+        assert!(p.allows("kim@A.example"));
+        assert!(p.takes_server("a.EXAMPLE"));
+        assert!(!p.allows("sam@b.example"));
+        assert!(!p.takes_server("b.example"));
+        assert!(!p.allows("eve@sub.a.example"));
+        let json = serde_json::to_string(&p).unwrap();
+        assert!(json.contains(r#""local_to":"a.example""#), "{json}");
+        assert_eq!(serde_json::from_str::<Policy>(&json).unwrap(), p);
+
+        // A list of servers does not let another server in, and a ban
+        // of someone on the channel's own server still holds.
+        p.servers = vec!["a.example".into(), "b.example".into()];
+        assert!(p.allows("kim@a.example"));
+        assert!(!p.allows("sam@b.example"));
+        assert!(!p.takes_server("b.example"));
+        p.banned = vec!["kim@a.example".into()];
+        assert!(!p.allows("kim@a.example"));
     }
 
     #[test]

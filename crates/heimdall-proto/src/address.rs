@@ -2,18 +2,59 @@
 //!
 //! * A person is `kim@example.org`. Where one is typed, a leading `@` is
 //!   taken too (`@kim@example.org`); it is never written back.
-//! * A channel is `#General@example.org`: its name, with the server that
-//!   hosts it. Where one is typed, a bare `General` or `#General` means
-//!   the one on the person's own server.
+//! * A channel that other servers can reach is `#General@example.org`:
+//!   its name, with the server that hosts it.
+//! * A channel that lives on one server only is `&General`: its name,
+//!   with no server, since no other server knows of it.
+//! * Where a channel is typed, `#General` means the one on the person's
+//!   own server that other servers can reach, and a bare `General`
+//!   means whichever channel of their own server has that name.
 //! * A whole server, in a ban, is `@example.org`.
 //!
 //! The sign in front says which is meant, so a channel's address is
 //! never taken for a person's.
 
+use serde::{Deserialize, Serialize};
+
 use crate::split_address;
 
 /// What a channel's address starts with.
 pub const CHANNEL_SIGN: char = '#';
+
+/// What the address of a channel that lives on one server only starts
+/// with: `&General`.
+pub const LOCAL_CHANNEL_SIGN: char = '&';
+
+/// How far a channel reaches: the accounts of its own server only, or
+/// those of other servers too.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Reach {
+    /// On one server only, written `&General`. Other servers are told
+    /// nothing of it, and their accounts cannot join it. What a new
+    /// channel is unless its maker says otherwise.
+    #[default]
+    Local,
+    /// Open to the accounts of other servers, written
+    /// `#General@example.org`.
+    Federated,
+}
+
+/// The address of a channel that lives on one server only: `&General`.
+pub fn local_channel_address(name: &str) -> String {
+    format!("{LOCAL_CHANNEL_SIGN}{}", name.trim())
+}
+
+/// A channel as a person typed it ([`typed_channel`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TypedChannel<'a> {
+    pub name: &'a str,
+    /// The server, if one was typed.
+    pub domain: Option<&'a str>,
+    /// What the sign in front says; `None` for a bare name, which is
+    /// whichever channel of the person's own server has it.
+    pub reach: Option<Reach>,
+}
 
 /// A channel's address as it is written everywhere:
 /// `#General@example.org`.
@@ -21,10 +62,11 @@ pub fn channel_address(name: &str, domain: &str) -> String {
     format!("{CHANNEL_SIGN}{}@{}", name.trim(), domain.trim())
 }
 
-/// Whether `text` is written as a channel's address is, with the sign
-/// in front.
+/// Whether `text` is written as a channel's address is, with one of
+/// the two signs in front.
 pub fn is_channel_address(text: &str) -> bool {
-    text.trim_start().starts_with(CHANNEL_SIGN)
+    text.trim_start()
+        .starts_with([CHANNEL_SIGN, LOCAL_CHANNEL_SIGN])
 }
 
 /// Splits a channel's whole address, `#Name@domain`, into its name and
@@ -45,19 +87,42 @@ pub fn split_channel(address: &str) -> Option<(&str, &str)> {
     }
 }
 
-/// Reads a channel where a person typed one: `#General@example.org`, or
-/// `#General` or `General` for one on their own server. Gives the name
-/// and, if one was typed, the domain; or says what is wrong, in words
-/// for the person.
+/// Reads a channel where a person typed one: `#General@example.org`;
+/// `#General` for the one on their own server that other servers can
+/// reach; `&General` for the one that lives on their own server only;
+/// or a bare `General` for whichever of their own server's channels has
+/// that name. Gives the name, the domain if one was typed, and what the
+/// sign says; or says what is wrong, in words for the person.
 ///
 /// `General@example.org` without the sign is refused, because that is
-/// how a person's address is written.
-pub fn typed_channel(typed: &str) -> Result<(&str, Option<&str>), String> {
+/// how a person's address is written. `&General@example.org` is
+/// refused, because a channel on one server only has no server in its
+/// address.
+pub fn typed_channel(typed: &str) -> Result<TypedChannel<'_>, String> {
     let typed = typed.trim();
     if let Some(rest) = typed.strip_prefix(CHANNEL_SIGN) {
-        return Ok(match rest.rsplit_once('@') {
+        let (name, domain) = match rest.rsplit_once('@') {
             Some((name, domain)) if !domain.trim().is_empty() => (name.trim(), Some(domain.trim())),
             _ => (rest.trim(), None),
+        };
+        return Ok(TypedChannel {
+            name,
+            domain,
+            reach: Some(Reach::Federated),
+        });
+    }
+    if let Some(rest) = typed.strip_prefix(LOCAL_CHANNEL_SIGN) {
+        if let Some((name, _)) = rest.rsplit_once('@') {
+            let name = name.trim();
+            return Err(format!(
+                "A channel written with & is on one server only, and has no server in its address. Type &{name}, or #{} for a channel that other servers can reach.",
+                rest.trim()
+            ));
+        }
+        return Ok(TypedChannel {
+            name: rest.trim(),
+            domain: None,
+            reach: Some(Reach::Local),
         });
     }
     if typed.starts_with('@') {
@@ -70,7 +135,11 @@ pub fn typed_channel(typed: &str) -> Result<(&str, Option<&str>), String> {
             "A channel's address starts with #. If you mean the channel, type #{typed}."
         ));
     }
-    Ok((typed, None))
+    Ok(TypedChannel {
+        name: typed,
+        domain: None,
+        reach: None,
+    })
 }
 
 /// Reads a person where one is typed: `kim@example.org`, the same with
@@ -82,7 +151,7 @@ pub fn typed_channel(typed: &str) -> Result<(&str, Option<&str>), String> {
 /// how a whole server is written, and is left as it is.
 pub fn typed_person(typed: &str) -> Result<(&str, Option<&str>), String> {
     let typed = typed.trim();
-    if typed.starts_with(CHANNEL_SIGN) {
+    if is_channel_address(typed) {
         return Err(format!(
             "{typed} is a channel, not a person. A person's address looks like kim@example.org."
         ));
@@ -144,13 +213,42 @@ mod tests {
 
     #[test]
     fn a_channel_is_typed_with_the_sign_or_as_a_bare_name() {
+        let typed = |name, domain, reach| {
+            Ok(TypedChannel {
+                name,
+                domain,
+                reach,
+            })
+        };
         assert_eq!(
             typed_channel(" #General@Example.org "),
-            Ok(("General", Some("Example.org")))
+            typed("General", Some("Example.org"), Some(Reach::Federated))
         );
-        assert_eq!(typed_channel("#General"), Ok(("General", None)));
-        assert_eq!(typed_channel("General"), Ok(("General", None)));
-        assert_eq!(typed_channel("Book club"), Ok(("Book club", None)));
+        assert_eq!(
+            typed_channel("#General"),
+            typed("General", None, Some(Reach::Federated))
+        );
+        assert_eq!(typed_channel("General"), typed("General", None, None));
+        assert_eq!(typed_channel("Book club"), typed("Book club", None, None));
+        // One that lives on the person's own server only has the other
+        // sign and no server.
+        assert_eq!(
+            typed_channel(" &General "),
+            typed("General", None, Some(Reach::Local))
+        );
+        assert_eq!(
+            typed_channel("&Book club"),
+            typed("Book club", None, Some(Reach::Local))
+        );
+        assert_eq!(
+            typed_channel("&General@example.org").unwrap_err(),
+            "A channel written with & is on one server only, and has no server in its address. Type &General, or #General@example.org for a channel that other servers can reach."
+        );
+        assert_eq!(local_channel_address(" General "), "&General");
+        // It is no whole address of a channel on some server.
+        assert_eq!(split_channel("&General"), None);
+        assert_eq!(split_channel("&General@example.org"), None);
+        assert!(is_channel_address("&General"));
         // Without the sign it reads as a person's address, so it is
         // refused, and the answer says what to type.
         assert_eq!(
@@ -186,5 +284,9 @@ mod tests {
         assert_eq!(typed_person("#General@example.org").unwrap_err(), refused);
         assert_eq!(typed_address("#General@example.org").unwrap_err(), refused);
         assert!(typed_person("#General").is_err());
+        assert_eq!(
+            typed_person("&General").unwrap_err(),
+            "&General is a channel, not a person. A person's address looks like kim@example.org."
+        );
     }
 }

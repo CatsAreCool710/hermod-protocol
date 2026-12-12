@@ -155,7 +155,8 @@ and a `problem`:
 `/channel`. The answering `channel` event names the channel
 `#General@example.net`, or carries the same `problem`. A channel that
 does not take people from the asking server is answered as no channel
-(see "Which servers a channel takes people from").
+(see "Which servers a channel takes people from"). So is a channel that
+lives on its server only (see "Channels on one server only").
 
 ## Notes across servers
 
@@ -292,7 +293,7 @@ Every room is hosted by one server, its hub:
 
 | Room | Hub |
 |------|-----|
-| Public channel `#General@example.org` | `example.org`. The room key comes from the name and that domain. |
+| Public channel `#General@example.org` | `example.org`. The room key comes from the name, that domain and the channel's reach. |
 | Invite-only channel | The server of whoever made it. Its link and its invitations name it. |
 | Two contacts | The server of whoever added the other first. The invitation names it. |
 
@@ -428,6 +429,38 @@ an at sign and its domain, `@example.net`, which covers every account
 there. Servers refuse rules that ban a bare name.
 
 ### Which servers a channel takes people from
+
+### Channels on one server only
+
+A channel lives on one server only (`&General`) unless it was opened to
+other servers. Such a channel is not part of federation at all:
+
+- Its server answers `/channel` for its name exactly as for a name no
+  channel has, leaves it out of the public list it gives other servers,
+  and answers a request to join it as for a channel that is not listed.
+- An account of another server that opens its room is refused with the
+  words for a room it holds no key to, "You do not have access to that
+  conversation.", and the room is never followed by another server.
+- Its signed rules name its server in `local_to`. Members' apps, and
+  the server, then take nobody whose address is on another server,
+  whatever the list of servers says, so an account of another server
+  cannot be in its encrypted group either.
+- A public channel's room is the one its name gives a local channel,
+  which is not the room the same name gives a channel that other
+  servers can reach. A server that asks for `#General@example.org`
+  therefore looks at another room than `&General` has.
+
+One limit: the name of a public channel gives its room's key, so
+another server that guesses the name of a local public channel can try
+to open its room, and learns from the refusal that the room is in use.
+It gets nothing else. An invite-only channel's room cannot be guessed.
+
+An owner opens a local channel with `move_channel` and `open`. The
+channel moves to a new room: for a public channel the room its name
+gives a channel that other servers can reach, for an invite-only one a
+room with a new random key. Its rules lose `local_to`. Links and
+unanswered invitations to the old room stop working. A channel that is
+open stays open.
 
 A channel's rules may list the only servers whose people may be in it:
 `servers`, a list of domains, at most 64. With no list, the channel

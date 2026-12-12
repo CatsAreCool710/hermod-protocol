@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use super::*;
 
 fn lobby() -> RoomKey {
-    RoomKey::for_channel("Lobby", "example.org")
+    RoomKey::for_channel("Lobby", "example.org", heimdall_proto::Reach::Local)
 }
 
 /// What the server keeps for a room, and the order it accepts things in.

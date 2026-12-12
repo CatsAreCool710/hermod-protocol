@@ -31,6 +31,10 @@ pub fn validate_username(raw: &str) -> Result<String, String> {
         // Reserved for channels: #Name@domain.
         return Err("name cannot start with #".into());
     }
+    if name.starts_with(crate::LOCAL_CHANNEL_SIGN) {
+        // Reserved for channels on one server only: &Name.
+        return Err("name cannot start with &".into());
+    }
     let name = UsernameCasePreserved::new()
         .enforce(name)
         .map_err(|_| "name has characters that account names cannot have (such as spaces)")?;
@@ -57,6 +61,9 @@ pub fn validate_channel_name(raw: &str) -> Result<String, String> {
         // The sign goes in front of the name in an address, and is not
         // part of it.
         return Err("name cannot start with #".into());
+    }
+    if raw.trim_start().starts_with(crate::LOCAL_CHANNEL_SIGN) {
+        return Err("name cannot start with &".into());
     }
     let name = Nickname::new()
         .enforce(raw)
@@ -111,6 +118,13 @@ mod tests {
         assert_eq!(validate_username("  Kim ").unwrap(), "Kim");
         // The sign of a channel's address is not how a name starts.
         assert!(validate_username("#kim").is_err());
+        assert!(validate_username("&kim").is_err());
+        assert!(validate_username("k&im").is_ok());
+        assert_eq!(
+            validate_channel_name("&General").unwrap_err(),
+            "name cannot start with &"
+        );
+        assert!(validate_channel_name("Tom & Jerry").is_ok());
         assert!(validate_username("k#im").is_ok());
         assert_eq!(user_key("Kim"), "kim");
         assert_eq!(user_key(" KIM "), "kim");

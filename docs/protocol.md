@@ -19,22 +19,40 @@ where a person types it. It is never written into a channel's signed
 rules: a ban names a whole address, or a whole server as `@example.org`,
 and a channel's list of servers names domains.
 
-A channel has an address too, with `#` in front: `#General@example.org`
-is the channel General that example.org hosts. The sign says which is
-meant, so a channel's address is never taken for a person's.
+A channel has an address too, with a sign in front. The sign says which
+is meant, so a channel's address is never taken for a person's.
+
+- `#General@example.org` is the channel General that example.org hosts
+  and that other servers can reach.
+- `&General` is a channel General that lives on one server only. It has
+  no domain in its address, because no other server knows of it.
 
 | Written | Means |
 |---------|-------|
 | `kim@example.org` | A person. |
-| `#General@example.org` | A channel. |
+| `#General@example.org` | A channel that other servers can reach. |
+| `&General` | A channel on one server only. |
 | `@example.org` | A whole server, in a ban. |
+
+A new channel lives on its server only. Its maker opens it to other
+servers when making it (`federated` in `channel_create` and
+`private_channel_create`), or an owner does later (`open` in
+`move_channel`), which moves the channel to a new room. Nothing makes a
+channel local again. See "Channels on one server only" in
+`federation.md`.
 
 Where a person types an address, apps and servers take a little more:
 
 - A person's whole address may have `@` in front, as in
   `@kim@example.org`. It is never shown or stored that way.
-- A bare `General` or `#General` means the channel on the person's own
-  server.
+- `#General` means the channel on the person's own server that other
+  servers can reach, and `&General` the one that lives on it only. A
+  bare `General` means whichever channel of the person's own server has
+  that name: `channel_find` carries a `reach` only when a sign was
+  typed.
+- `&General@example.org` is refused: "A channel written with & is on
+  one server only, and has no server in its address. Type &General, or
+  #General@example.org for a channel that other servers can reach."
 - `General@example.org` without the `#` is refused where a channel is
   asked for, with a message that says to add it: "A channel's address
   starts with #. If you mean the channel, type #General@example.org."
@@ -43,23 +61,28 @@ Where a person types an address, apps and servers take a little more:
   looks like kim@example.org."
 
 On the wire a channel on another server is always written whole, with
-the `#`. Channel links (`heimdall://channel/...`) are not addresses and
-have no `#` in them.
+the `#`. Channel links are not addresses and have no sign in them: a
+link to a channel that other servers can reach starts
+`heimdall://channel/`, and one to a channel on one server only starts
+`heimdall://local-channel/`.
 
 - Account names are 1 to 32 characters, compared with the PRECIS username
   profiles (RFC 8265): letters and digits of any script and the usual
-  ASCII punctuation, no spaces, no `@`, no `#` at the start, kept as typed
-  and compared without case.
+  ASCII punctuation, no spaces, no `@`, no `#` or `&` at the start, kept as
+  typed and compared without case.
 - Channel names are up to 32 characters, with the PRECIS nickname profile
   (RFC 8266): nearly any text, spaces included, compared without case
   after normalisation. A name has no `@` in it and does not start with
-  `#`.
+  `#` or `&`.
 - Domains are letters, digits, dots and hyphens, with an optional
   `:port`, in lower case.
 
-A public channel's room comes from its name and the server's domain, so
-anyone who knows the name finds it. An invite-only channel's room comes
-from a random key, handed only to those invited.
+A public channel's room comes from its name, the server's domain and
+its reach, so anyone who knows the name finds it. The same name gives
+one room for a channel on one server only and another for a channel
+that other servers can reach. One server has one public channel of a
+name, whatever its reach. An invite-only channel's room comes from a
+random key, handed only to those invited.
 
 ## Discovery
 
