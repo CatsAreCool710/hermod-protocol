@@ -315,6 +315,11 @@ pub struct ChannelInfo {
     /// account's apps have seen it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub maker: Option<String>,
+    /// How the maker is called where the channel is listed and said:
+    /// "you" for this account, else as the app calls that person, as in
+    /// "Kim" or "Kim (example.net)". With [`ChannelInfo::maker`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub maker_name: Option<String>,
     /// The name this account gave the channel for itself: kept on its
     /// own devices only, with its other settings, and told to nobody.
     #[serde(default, skip_serializing_if = "Option::is_none")]
