@@ -73,10 +73,13 @@ pub fn typed_channel(typed: &str) -> Result<(&str, Option<&str>), String> {
     Ok((typed, None))
 }
 
-/// Reads a person where one is typed: `kim@example.org`, `kim` for one
-/// on the typist's own server, and either with `@` in front. Gives the
+/// Reads a person where one is typed: `kim@example.org`, the same with
+/// `@` in front, or `kim` for one on the typist's own server. Gives the
 /// name and, if one was typed, the domain; or says what is wrong, in
 /// words for the person.
+///
+/// Only a whole address takes the `@` in front: `@example.org` alone is
+/// how a whole server is written, and is left as it is.
 pub fn typed_person(typed: &str) -> Result<(&str, Option<&str>), String> {
     let typed = typed.trim();
     if typed.starts_with(CHANNEL_SIGN) {
@@ -84,15 +87,22 @@ pub fn typed_person(typed: &str) -> Result<(&str, Option<&str>), String> {
             "{typed} is a channel, not a person. A person's address looks like kim@example.org."
         ));
     }
-    Ok(split_address(typed.strip_prefix('@').unwrap_or(typed)))
+    Ok(split_address(without_sign(typed)))
+}
+
+/// A person's whole address without the `@` that may be in front.
+fn without_sign(typed: &str) -> &str {
+    match typed.strip_prefix('@') {
+        Some(rest) if rest.contains('@') => rest.trim_start(),
+        _ => typed,
+    }
 }
 
 /// A person's address as typed, without the `@` that may be in front,
 /// or what is wrong with it. See [`typed_person`].
 pub fn typed_address(typed: &str) -> Result<&str, String> {
     typed_person(typed)?;
-    let typed = typed.trim();
-    Ok(typed.strip_prefix('@').unwrap_or(typed).trim())
+    Ok(without_sign(typed.trim()))
 }
 
 #[cfg(test)]
@@ -166,7 +176,9 @@ mod tests {
             typed_person("@kim@example.net"),
             Ok(("kim", Some("example.net")))
         );
-        assert_eq!(typed_person("@kim"), Ok(("kim", None)));
+        // A whole server is not a person with a sign in front.
+        assert_eq!(typed_person("@example.net"), Ok(("", Some("example.net"))));
+        assert_eq!(typed_address("@example.net"), Ok("@example.net"));
         assert_eq!(typed_address(" @kim@example.net "), Ok("kim@example.net"));
         assert_eq!(typed_address("kim"), Ok("kim"));
         // A channel, where a person is asked for.

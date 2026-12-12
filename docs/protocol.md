@@ -31,8 +31,8 @@ meant, so a channel's address is never taken for a person's.
 
 Where a person types an address, apps and servers take a little more:
 
-- A person's address may have `@` in front, as in `@kim@example.org`.
-  It is never shown or stored that way.
+- A person's whole address may have `@` in front, as in
+  `@kim@example.org`. It is never shown or stored that way.
 - A bare `General` or `#General` means the channel on the person's own
   server.
 - `General@example.org` without the `#` is refused where a channel is
