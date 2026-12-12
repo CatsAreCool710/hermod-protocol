@@ -358,6 +358,19 @@ impl std::fmt::Debug for ForwardedReport {
     }
 }
 
+/// The body of `POST /s2s/1/report/withdraw`: the reporter took back a
+/// report that the sending server's staff had passed on with
+/// [`ForwardedReport`]. The answering server deletes what its copy
+/// held, as the sending server did with its own, and keeps only that
+/// the report was withdrawn. It answers `{}` whether or not it has the
+/// report, and does nothing to a report it resolved already.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WithdrawnReport {
+    /// The report's id on the sending server: the `id` of the
+    /// [`ForwardedReport`] it went in.
+    pub id: String,
+}
+
 /// The answer to `POST /s2s/1/quic-ticket`, whose body is `{}`: a
 /// ticket that opens one voice link to the answering server, for the
 /// server that asked. The ticket is 32 random bytes, good once and for
@@ -638,6 +651,20 @@ pub mod refusal {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_withdrawn_report_names_only_its_id() {
+        let body = WithdrawnReport {
+            id: "0198c1d2-7a11-7c3e-9f40-2b6d5e8a1c77".into(),
+        };
+        let json = serde_json::to_string(&body).unwrap();
+        assert_eq!(json, r#"{"id":"0198c1d2-7a11-7c3e-9f40-2b6d5e8a1c77"}"#);
+        assert_eq!(
+            serde_json::from_str::<WithdrawnReport>(&json).unwrap(),
+            body
+        );
+        assert!(serde_json::from_str::<WithdrawnReport>("{}").is_err());
+    }
 
     #[test]
     fn key_ids_come_from_the_key() {

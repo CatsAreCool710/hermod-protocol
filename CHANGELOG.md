@@ -16,6 +16,7 @@ What changed in each release of the Heimdall protocol, the wire protocol and end
 
 ### Added
 
+- Federation: `POST /s2s/1/report/withdraw` with a `WithdrawnReport`. When a reporter takes back a report that their server's staff passed on, their server tells the other server, which deletes what its copy held.
 - Server staff: `RemoveFromChannel` and `AllowInChannel` take the full address of an account on another server as well as the name of one of the server's own, for a channel the server hosts. A channel's `removed` list in the staff's list of channels names such accounts by their full address.
 - One logged-in connection per device, carrying the account and its conversations, over QUIC first with the WebSocket as the fallback. The server knows who is in which channel, so it can keep banned accounts out; what is said stays end-to-end encrypted.
 - End-to-end encryption: MLS groups (RFC 9420) and SFrame audio (RFC 9605), each audio frame bound to the person talking and when, devices certified by the account's identity key, invitations sealed to the person invited, and an encrypted vault for lists and status.

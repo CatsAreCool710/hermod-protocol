@@ -298,7 +298,9 @@ sent within the last day, the server keeps no second report: it adds
 the new items and the new note to the first, and `report_sent` carries
 `added_to` with the first report's id. The
 reporter takes a report back with `report_withdraw` while it is open;
-the server deletes what it held and answers `report_withdrawn`.
+the server deletes what it held and answers `report_withdrawn`. If
+its staff had passed the report on to another server, it tells that
+server to do the same ([federation.md](federation.md), "Reports across servers").
 `sent_reports` lists the account's reports as the server still knows
 them: what each was about, its category, when, and whether it is
 `open`, `resolved` or `withdrawn`. When a staff member resolves a report,

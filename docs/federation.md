@@ -110,6 +110,7 @@ All but the last are `POST`, with a JSON body, under `endpoint`.
 | `/channel` | `ChannelQuery` | `ChannelAnswer` | Whether the receiver has a public channel by that name, and how it is spelled. |
 | `/inbox` | `Note` | `{}` | Leaves a sealed note, such as an invitation, in the inbox of one of the receiver's accounts. |
 | `/report` | `ForwardedReport` | `{}` | Passes a report on to the receiver's staff, because the person it is about or the conversation it happened in is on the receiver (below). |
+| `/report/withdraw` | `WithdrawnReport` | `{}` | The reporter took back a report the sender passed on: the receiver deletes what its copy held (below). |
 | `/deliver` | `Deliveries` | `DeliveriesAnswer` | What happened in rooms the sender hosts, for the receiver to keep for its own people (below). |
 | `/since` | `DeliveriesAnswer` | `{}` | The sender has every delivery up to that one. The receiver sends what waits for it now. |
 | `/wake` | `Wake` | `{}` | Someone started talking in a room the sender hosts. The receiver wakes its people's devices that watch the room. Sent to a follower with no live link, at most once a minute for a room. |
@@ -262,6 +263,28 @@ proves nothing about who said what.
 - It keeps a bounded number of reports from each server. Past it, the
   oldest that server passed on go, so that no server can push out what
   the receiver's own people reported.
+
+A reporter can take a report back while it is open on their own server
+(`report_withdraw`), also after it was passed on. Their server then
+deletes what it held and sends `/report/withdraw` to the server it
+passed the report on to:
+
+```json
+{ "id": "0198c1d2-7a11-7c3e-9f40-2b6d5e8a1c77" }
+```
+
+- `id` is the report's id on the sending server, as in the
+  `ForwardedReport`.
+- The receiver finds the report by the signing server's domain and that
+  id, so a server withdraws only what it passed on itself.
+- If the receiver's copy is open, the receiver deletes what it held:
+  the items, the recordings and the note. It keeps the summary, marked
+  as withdrawn, for as long as it keeps other summaries.
+- A copy the receiver's staff resolved already stays as it is.
+- The answer is `{}` in every case, also when the receiver has no such
+  report.
+- The sender tries again, at most every five minutes, until the
+  receiver answers or the sender no longer keeps the report's summary.
 
 ## Rooms on another server
 
