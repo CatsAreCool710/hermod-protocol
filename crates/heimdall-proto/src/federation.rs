@@ -18,8 +18,24 @@ pub const S2S_VERSION: u32 = 1;
 /// The path of the server-to-server API under a server's own host.
 pub const S2S_PATH: &str = "/s2s/1";
 
-/// The ALPN protocol id of the server-to-server QUIC link.
+/// The ALPN protocol id of the voice link, the QUIC connection between
+/// two servers that carries audio.
 pub const S2S_ALPN: &[u8] = b"heimdall-s2s/1";
+
+/// The path of the request for a voice link's ticket under the
+/// server-to-server API.
+pub const TICKET_PATH: &str = "/quic-ticket";
+
+/// How long a ticket for the voice link is good for, in seconds. It is
+/// spent when it is used.
+pub const TICKET_SECONDS: u64 = 60;
+
+/// How many bytes a ticket is.
+pub const TICKET_LEN: usize = 32;
+
+/// What the hub answers a ticket it takes with, as the one byte of its
+/// first frame on the voice link's stream.
+pub const VOICE_OK: u8 = 1;
 
 /// The header naming the server a signed request comes from: its domain.
 /// The signature covers it.
@@ -108,7 +124,7 @@ pub struct RevokedKey {
     pub at: i64,
 }
 
-/// Where a server takes server-to-server QUIC.
+/// Where a server takes the voice link, server-to-server QUIC.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FederationQuic {
     pub port: u16,
@@ -331,8 +347,25 @@ impl std::fmt::Debug for ForwardedReport {
     }
 }
 
+/// The answer to `POST /s2s/1/quic-ticket`, whose body is `{}`: a
+/// ticket that opens one voice link to the answering server, for the
+/// server that asked. The ticket is 32 random bytes, good once and for
+/// [`TICKET_SECONDS`]. Its `Debug` leaves the ticket out.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QuicTicket {
+    #[serde(with = "serde_with::As::<crate::B64>")]
+    pub ticket: Vec<u8>,
+}
+
+impl std::fmt::Debug for QuicTicket {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("QuicTicket").finish_non_exhaustive()
+    }
+}
+
 /// The path of the live link under the server-to-server API: a WebSocket
-/// whose upgrade request is signed like any other request.
+/// whose upgrade request is signed like any other request. It carries
+/// requests and events, never audio.
 pub const LINK_PATH: &str = "/ws";
 
 /// One message on the live link between two servers: JSON, in a text
@@ -394,13 +427,15 @@ pub struct Wake {
 /// room again with `/wake`, in seconds.
 pub const WAKE_SECONDS: u64 = 60;
 
-/// Audio on the live link is a binary frame. From the follower it is
-/// the follower's number for the talking device's connection, 8 bytes
-/// big-endian, then the [`crate::AudioUp`] frame as the device sent it.
-/// From the hub it is an [`crate::AudioDown`] frame, with the hub's
-/// stream number: the follower gives the stream a number of its own
-/// before it passes the frame, and the events that name the stream, to
-/// its devices.
+/// Audio between two servers is a QUIC datagram on their voice link
+/// ([`S2S_ALPN`]), never a frame on the live link. From the follower it
+/// is the follower's number for the talking device's connection, 8
+/// bytes big-endian, then the [`crate::AudioUp`] frame as the device
+/// sent it. From the hub it is an [`crate::AudioDown`] frame, with the
+/// hub's stream number: the follower gives the stream a number of its
+/// own before it passes the frame, and the events that name the stream,
+/// to its devices. A frame too large for a datagram goes on the voice
+/// link's stream instead, behind a four-byte length.
 pub fn link_audio_up(conn: u64, frame: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(8 + frame.len());
     out.extend_from_slice(&conn.to_be_bytes());
@@ -581,6 +616,12 @@ pub mod refusal {
     /// On the live link: the frame is not one this side takes, or names
     /// an account that is not the sender's.
     pub const BAD_FRAME: &str = "not a frame this server takes";
+    /// Status 404 to a request for a voice link's ticket: the answering
+    /// server takes no QUIC.
+    pub const NO_QUIC: &str = "this server takes no QUIC";
+    /// Why a voice link is closed when its ticket is not one the hub
+    /// gave, was used before, or is too old.
+    pub const BAD_TICKET: &str = "not a ticket this server gave";
 }
 
 #[cfg(test)]
@@ -779,5 +820,16 @@ mod tests {
             Some((0x0102_0304_0506_0708, &[9u8, 9, 9][..]))
         );
         assert_eq!(split_link_audio_up(&[1, 2, 3]), None);
+    }
+
+    #[test]
+    fn a_ticket_never_shows_in_a_log() {
+        let ticket = QuicTicket {
+            ticket: vec![7; TICKET_LEN],
+        };
+        let json = serde_json::to_string(&ticket).unwrap();
+        assert_eq!(serde_json::from_str::<QuicTicket>(&json).unwrap(), ticket);
+        let shown = format!("{ticket:?}");
+        assert!(!shown.contains('7'), "{shown}");
     }
 }

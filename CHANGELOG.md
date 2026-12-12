@@ -8,6 +8,7 @@ What changed in each release of the Heimdall protocol, the wire protocol and end
 
 - Before version 1.0, messages and encryption can change between releases while `PROTOCOL_VERSION` stays 1, with nothing kept for older peers. A server and the apps that use it must be built against the same release. A mismatch the version does not catch fails when a message does not decode.
 - Invitations name the conversation's hub, the server that hosts it, inside what is signed. An invitation written before this does not open, and older apps do not open new ones.
+- Audio between servers goes on the voice link and never on the live link, which is closed for a binary frame. A server from before this cannot talk across servers with a newer one.
 - A channel's rules may ban a whole server, written `@example.net`. Apps and servers from before this do not keep such a ban. Servers refuse rules that ban a bare name: a ban names a whole address.
 
 ### Added
@@ -30,7 +31,7 @@ What changed in each release of the Heimdall protocol, the wire protocol and end
 - Federation, off by default: the discovery document's `federation` object with a server's signing keys, signed requests between servers (RFC 9421), and a signed ping.
 - Across servers: looking up accounts and public channels on another server, with the reason when it cannot be asked, and leaving sealed notes such as invitations there, with the sender named.
 - Rooms across servers, without voice: `open` names the server that hosts the room, with a proof bound to the account, that server and the time; a live link between servers carries room requests and events; a delivery queue carries what a room keeps; and devices are told when the hosting server cannot be reached and when messages may be missing.
-- Voice across servers: the hub gives the floor to devices on other servers, audio crosses the live link as binary frames with one copy for each server, a follower passes its own talker's audio straight to its other devices, stored voice messages reach followers as deliveries, and `wake` lets a follower push to its own devices.
+- Voice across servers: the hub gives the floor to devices on other servers, audio crosses the voice link, a QUIC connection between the two servers (`heimdall-s2s/1`) opened with a one-use ticket from a signed request (`/quic-ticket`), as datagrams with one copy for each server, a follower passes its own talker's audio straight to its other devices, stored voice messages reach followers as deliveries, and `wake` lets a follower push to its own devices.
 - Channels across servers in full: a channel's staff act from any server, with what they sign for one connection bound to the hub, their address and the time (`keys::remote_channel_admin_message`); a follower holds its own people to a channel's bans; and a ban may name a whole server, as `@example.net`.
 - Blocking a person or everyone on another server, so the account's server drops their notes.
 - Epoch marks: each device tells its conversation which group it sees, with a hash of the MLS epoch authenticator, signed and sealed with the room's key, so members notice when a server gave them different changes for the same epoch (`Device::seal_epoch_mark`, `Device::open_epoch_mark`).

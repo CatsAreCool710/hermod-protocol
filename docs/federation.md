@@ -38,7 +38,7 @@ Null, or missing, where federation is off. Otherwise:
 | `endpoint` | The base URL of the server-to-server API, such as `https://heimdall.example.org/s2s/1`. |
 | `keys` | The server's signing keys, newest first: each `{ id, key, expires }`, with `key` an Ed25519 public key (base64url) and `expires` in seconds since 1970. |
 | `revoked` | Keys that must no longer be accepted: each `{ id, at }`. Listed for at least 30 days. |
-| `quic` | Where the server takes server-to-server QUIC, or missing: `port`, `host` and `cert_sha256`, as for apps. |
+| `quic` | Where the server takes the voice link, QUIC between servers: `port`, `host` and `cert_sha256`, as for apps. Missing when the server takes no QUIC: nobody talks across servers with it then. |
 | `contact` | Where to send abuse reports and operator mail: a `mailto:` or `https://` URL. |
 | `max_frame` | The largest message the server takes, in bytes. |
 
@@ -102,7 +102,8 @@ All but the last are `POST`, with a JSON body, under `endpoint`.
 | `/deliver` | `Deliveries` | `DeliveriesAnswer` | What happened in rooms the sender hosts, for the receiver to keep for its own people (below). |
 | `/since` | `DeliveriesAnswer` | `{}` | The sender has every delivery up to that one. The receiver sends what waits for it now. |
 | `/wake` | `Wake` | `{}` | Someone started talking in a room the sender hosts. The receiver wakes its people's devices that watch the room. Sent to a follower with no live link, at most once a minute for a room. |
-| `/ws` | none (`GET`, a WebSocket upgrade) | The live link | Room requests, events and audio for rooms the receiver hosts (below). |
+| `/quic-ticket` | `{}` | `QuicTicket` | A ticket that opens one voice link to the receiver (below). Status 404 with `this server takes no QUIC` when it takes none. |
+| `/ws` | none (`GET`, a WebSocket upgrade) | The live link | Room requests and events for rooms the receiver hosts (below). It carries no audio. |
 
 ## Looking up accounts and channels
 
@@ -281,7 +282,8 @@ A follower opens one WebSocket to the hub, `GET` on `/ws` under the
 hub's `endpoint`, with the upgrade request signed like any other. It
 carries every room the two share. The follower opens it when one of its
 devices opens a room there and closes it when none has one open. Each
-message is a text frame of JSON, tagged with `type`:
+message is a text frame of JSON, tagged with `type`. A binary frame is
+not taken: the link is closed.
 
 | From | `type` | Fields | Meaning |
 |------|--------|--------|---------|
@@ -343,17 +345,48 @@ A ban in a channel's rules names a whole address, or a whole server as
 an at sign and its domain, `@example.net`, which covers every account
 there. Servers refuse rules that ban a bare name.
 
-### Voice on the link
+### Voice between servers
 
 The hub gives the floor, as it does for its own devices: `talk_start`
-and `talk_end` are requests, and `talk_granted`, `busy`, `talk_started`
-and `talk_ended` are events. Audio is a binary frame on the link:
+and `talk_end` are requests on the live link, and `talk_granted`,
+`busy`, `talk_started` and `talk_ended` are events on it. Audio never
+goes on the live link. It goes on the voice link, a QUIC connection
+(RFC 9000) beside it, as QUIC datagrams (RFC 9221): a lost packet costs
+the frames in it and never holds up the ones behind it.
+
+**Opening the voice link.** While its live link to a hub is open, a
+follower keeps one voice link to it:
+
+1. It asks for a ticket with a signed `POST` to `/quic-ticket`. The
+   answer is 32 random bytes, good once and for 60 seconds, for the
+   server that asked.
+2. It connects with QUIC to `quic.port` at `quic.host`, or at the
+   host of `endpoint`, with ALPN `heimdall-s2s/1` and TLS 1.3. It takes
+   only the certificate whose SHA-256 is `quic.cert_sha256`, or, when
+   that is missing, one that checks out for the host as for any HTTPS
+   site.
+3. It opens one stream and sends the ticket as its first frame. Frames
+   on the stream are a four-byte big-endian length and then that many
+   bytes. The hub answers with a frame of the one byte 1, or closes the
+   connection with `not a ticket this server gave`.
+
+The connection is then the follower's, as its live link is. A newer
+voice link from the same server takes the place of an older one. With
+no voice link, nothing is heard across the two servers: a follower
+refuses `talk_start` for a room at that hub with "Can't talk: the voice
+link to example.org is not open.", and a hub sends no audio to a
+follower without one. Voice messages the hub keeps still arrive as
+deliveries.
+
+**Audio.** Each frame is one datagram:
 
 - From the follower: its number for the talking device's connection, 8
   bytes big-endian, then the `AudioUp` frame as the device sent it
   (`federation::link_audio_up`). The hub drops frames from a connection
   that does not hold the floor, and holds each connection to the frame
-  rate its own devices have.
+  rate its own devices have, and the follower to its bytes per second.
+- A frame too large for a datagram goes as a frame on the voice link's
+  stream instead.
 - From the hub: an `AudioDown` frame with the hub's stream number, one
   copy for each follower with a connection in the room, whatever the
   number of listeners there. The hub does not send a talker's audio
