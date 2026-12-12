@@ -1235,9 +1235,14 @@ pub enum ServerMessage {
         bots: Vec<PendingBot>,
         /// What the owners set from the apps.
         settings: ServerSettings,
-        /// Reports waiting for a moderator, oldest first.
+        /// Open reports waiting for a moderator, oldest first, without
+        /// their recordings ([`ReportedItem::without_audio`]).
         #[serde(default)]
         reports: Vec<Report>,
+        /// How many more open reports wait that did not fit in this
+        /// message. They come as the ones before them are resolved.
+        #[serde(default, skip_serializing_if = "report::is_zero")]
+        more_reports: u32,
         /// Public channel names nobody may make.
         #[serde(default)]
         blocked_names: Vec<String>,
@@ -1670,6 +1675,7 @@ impl std::fmt::Debug for ServerMessage {
                 bots,
                 settings,
                 reports,
+                more_reports,
                 blocked_names,
             } => f
                 .debug_struct("AdminState")
@@ -1678,6 +1684,7 @@ impl std::fmt::Debug for ServerMessage {
                 .field("bots", bots)
                 .field("settings", settings)
                 .field("reports", reports)
+                .field("more_reports", more_reports)
                 .field("blocked_names", blocked_names)
                 .finish(),
             ServerMessage::SignupPending { address } => f

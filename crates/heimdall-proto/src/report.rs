@@ -189,7 +189,7 @@ pub enum ReportedKind {
     Welcome { text: String },
 }
 
-fn is_zero(n: &u32) -> bool {
+pub(crate) fn is_zero(n: &u32) -> bool {
     *n == 0
 }
 

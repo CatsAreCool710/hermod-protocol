@@ -297,8 +297,10 @@ them: what each was about, its category, when, and whether it is
 the server sends `report_reviewed` to the reporter's devices once, with
 the `id` and what it was about. It never says what the moderators did.
 
-Moderators get reports in `admin_state`, without the recordings: a
-voice item says how many bytes the server keeps (`kept_audio`). They
+Moderators get the open reports in `admin_state`, oldest first and
+without the recordings: a voice item says how many bytes the server
+keeps (`kept_audio`). If they do not all fit in one message,
+`more_reports` says how many wait behind them. They
 answer one with `resolve_report` and an `outcome` of `acted`,
 `no_action` or `false`, delete one with `delete_report`, and pass one
 on with `forward_report`.
