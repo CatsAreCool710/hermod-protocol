@@ -660,6 +660,21 @@ impl ChannelState {
         Some(chain)
     }
 
+    /// The address of the account that made the channel: the owner who
+    /// signed its first staff list. `None` when the chain kept does not
+    /// check out, or no longer starts at the first list
+    /// ([`MAX_ROSTERS`]). Like the rest of the chain, it is to be
+    /// trusted as far as the chain is ([`ChannelState::admins`]).
+    pub fn maker(&self) -> Option<String> {
+        let chain = self.chain()?;
+        let (first, _) = chain.first()?;
+        if first.index != 1 {
+            return None;
+        }
+        let by = &self.rosters.first()?.by;
+        first.admin(by).map(|a| a.address.clone())
+    }
+
     /// The channel's admins, as seen by someone who accepted the roster
     /// `pin` before: the newest roster, if the chain kept leads to it from
     /// the pinned one. `None` if it does not: the chain is broken, it is
@@ -1052,6 +1067,26 @@ mod tests {
         let first = NextRoster::first("r").roster(vec![admin("kim", &kim)]);
         assert!(ChannelState::start("r", sign_roster(&eve, &first)).is_none());
         assert!(ChannelState::start("other", sign_roster(&kim, &first)).is_none());
+    }
+
+    #[test]
+    fn a_channels_maker_is_who_signed_its_first_staff_list() {
+        let (kim, bo) = (key(1), key(2));
+        // Bo is named first on the list Kim signed: Kim made it.
+        let first = NextRoster::first("r").roster(vec![admin("bo", &bo), admin("kim", &kim)]);
+        let mut state = ChannelState::start("r", sign_roster(&kim, &first)).unwrap();
+        assert_eq!(state.maker().as_deref(), Some("kim@a.example"));
+        // Whoever signs later lists, and whoever is taken off them.
+        assert!(state.extend(next(&state, &bo, vec![admin("bo", &bo)])));
+        assert_eq!(state.maker().as_deref(), Some("kim@a.example"));
+        // A chain that no longer starts at the first list does not say,
+        // and one that does not check out says nothing.
+        let mut later = state.clone();
+        later.rosters.remove(0);
+        assert_eq!(later.maker(), None);
+        state.rosters[0].signature[0] ^= 1;
+        assert_eq!(state.maker(), None);
+        assert_eq!(ChannelState::default().maker(), None);
     }
 
     #[test]

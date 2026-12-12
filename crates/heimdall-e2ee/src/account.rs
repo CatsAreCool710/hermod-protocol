@@ -268,7 +268,8 @@ impl AccountSecret {
     /// the domain of the server that hosts the room: for a conversation
     /// between two people, the server of whoever added first; for a
     /// channel, the channel's. With `profile`, it also gives `to` this
-    /// account's profile key.
+    /// account's profile key. `maker` is the address of the account that
+    /// made the channel, as this account knows it.
     #[allow(clippy::too_many_arguments)]
     pub fn invite(
         &self,
@@ -278,6 +279,7 @@ impl AccountSecret {
         room_key: &[u8; 32],
         hub: &str,
         channel: Option<&str>,
+        maker: Option<&str>,
         profile: Option<&ProfileShare>,
         ticket: Option<&heimdall_proto::JoinTicket>,
     ) -> anyhow::Result<Vec<u8>> {
@@ -288,7 +290,7 @@ impl AccountSecret {
         let signature = self
             .identity()
             .sign(&Invite::signed_message(
-                from, to, time, room_key, hub, channel, profile, ticket,
+                from, to, time, room_key, hub, channel, maker, profile, ticket,
             ))
             .to_bytes()
             .to_vec();
@@ -300,6 +302,7 @@ impl AccountSecret {
             room_key: to_b64(room_key),
             hub: hub.to_ascii_lowercase(),
             channel: channel.map(str::to_string),
+            maker: maker.map(str::to_string),
             profile: profile.cloned(),
             ticket: ticket.cloned(),
             signature: to_b64(&signature),
@@ -359,6 +362,7 @@ impl AccountSecret {
                     &*room_key,
                     &invite.hub,
                     invite.channel.as_deref(),
+                    invite.maker.as_deref(),
                     invite.profile.as_ref(),
                     invite.ticket.as_ref(),
                 ),
@@ -409,6 +413,12 @@ pub struct Invite {
     /// channel's; otherwise it is a contact conversation's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub channel: Option<String>,
+    /// For a channel: the address of the account that made it, as the
+    /// sender knows it. Signed by the sender with the rest, so it is the
+    /// sender's word; the channel's staff list says who did once the
+    /// channel is open.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub maker: Option<String>,
     /// The sender's profile key and the version of their profile, so
     /// `to` can read their display name and status message.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -429,6 +439,7 @@ impl Invite {
         room_key: &[u8],
         hub: &str,
         channel: Option<&str>,
+        maker: Option<&str>,
         profile: Option<&ProfileShare>,
         ticket: Option<&heimdall_proto::JoinTicket>,
     ) -> Vec<u8> {
@@ -452,6 +463,8 @@ impl Invite {
                 channel.unwrap_or_default().as_bytes(),
                 &profile,
                 ticket.as_bytes(),
+                // An empty maker is none: an address is never empty.
+                maker.unwrap_or_default().as_bytes(),
             ],
         )
     }
@@ -470,6 +483,7 @@ impl std::fmt::Debug for Invite {
             .field("identity", &self.identity)
             .field("hub", &self.hub)
             .field("channel", &self.channel)
+            .field("maker", &self.maker)
             .field("profile", &self.profile)
             .field("ticket", &self.ticket.is_some())
             .finish_non_exhaustive()
@@ -683,6 +697,7 @@ mod tests {
                 None,
                 None,
                 None,
+                None,
             )
             .unwrap();
         let invite = sam.open_invite("sam@a.example", &sealed).unwrap();
@@ -705,6 +720,7 @@ mod tests {
                 Some("Book club"),
                 None,
                 None,
+                None,
             )
             .unwrap();
         let invite = sam.open_invite("sam@a.example", &sealed).unwrap();
@@ -725,12 +741,50 @@ mod tests {
                 "a.example",
                 Some("Book club"),
                 None,
+                None,
                 Some(&ticket),
             )
             .unwrap();
         let invite = sam.open_invite("sam@a.example", &sealed).unwrap();
         assert_eq!(invite.ticket, Some(ticket.clone()));
+        assert_eq!(invite.maker, None);
         assert!(!format!("{invite:?}").contains(&ticket.to_text()));
+
+        // One to a channel may say who made the channel: Kim's word,
+        // signed with the rest.
+        let sealed = kim
+            .invite(
+                "kim@a.example",
+                "sam@a.example",
+                &sam.identity_info(),
+                &room,
+                "a.example",
+                Some("Book club"),
+                Some("ana@a.example"),
+                None,
+                None,
+            )
+            .unwrap();
+        let invite = sam.open_invite("sam@a.example", &sealed).unwrap();
+        assert_eq!(invite.maker.as_deref(), Some("ana@a.example"));
+        let message = |maker| {
+            Invite::signed_message(
+                "kim@a.example",
+                "sam@a.example",
+                invite.time,
+                &room,
+                "a.example",
+                Some("Book club"),
+                maker,
+                None,
+                None,
+            )
+        };
+        assert_ne!(
+            message(Some("ana@a.example")),
+            message(Some("bo@a.example"))
+        );
+        assert_ne!(message(Some("ana@a.example")), message(None));
 
         // One that gives Kim's profile key carries it, signed.
         let share = ProfileShare::generate(4);
@@ -741,6 +795,7 @@ mod tests {
                 &sam.identity_info(),
                 &room,
                 "a.example",
+                None,
                 None,
                 Some(&share),
                 None,
@@ -765,6 +820,7 @@ mod tests {
                 &room,
                 hub,
                 (!to_talk).then_some("Book club"),
+                None,
                 None,
                 None,
             )
@@ -824,6 +880,7 @@ mod tests {
                 &room,
                 "a.example",
                 None,
+                None,
                 Some(&ProfileShare::generate(1)),
                 None,
             )
@@ -858,6 +915,7 @@ mod tests {
                 None,
                 None,
                 None,
+                None,
             ))
             .to_bytes();
         let invite = Invite {
@@ -868,6 +926,7 @@ mod tests {
             room_key: to_b64(&room),
             hub: "a.example".into(),
             channel: Some("Lobby".into()),
+            maker: None,
             profile: None,
             ticket: None,
             signature: to_b64(&signature),
@@ -1086,6 +1145,7 @@ mod tests {
                 &sam.identity_info(),
                 &[7; 32],
                 "a.example",
+                None,
                 None,
                 None,
                 None,

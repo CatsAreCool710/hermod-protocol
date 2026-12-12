@@ -64,7 +64,7 @@ On the wire a channel on another server is always written whole, with
 the `#`. Channel links are not addresses and have no sign in them: a
 link to a channel that other servers can reach starts
 `heimdall://channel/`, and one to a channel on one server only starts
-`heimdall://local-channel/`.
+`heimdall://local-channel/`. An invitation to a channel and a link to one can name the account that made the channel: in a link as `?by=ADDRESS`, before the key. It is the word of whoever sent the invitation or made the link. The channel's first staff list, signed by its maker, says who made it once the channel is open.
 
 - Account names are 1 to 32 characters, compared with the PRECIS username
   profiles (RFC 8265): letters and digits of any script and the usual

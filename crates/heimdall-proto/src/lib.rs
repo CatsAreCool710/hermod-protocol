@@ -302,6 +302,20 @@ pub struct ChannelInfo {
     /// ([`Reach::Local`]).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub local: bool,
+    /// The domain of the server it is on, for a channel that other
+    /// servers can reach: this account's own server or another. None
+    /// for a channel that lives on this account's own server only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on: Option<String>,
+    /// The address of the account that made the channel, as its first
+    /// staff list says ([`moderation::ChannelState::maker`]), once this
+    /// account's apps have seen it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub maker: Option<String>,
+    /// The name this account gave the channel for itself: kept on its
+    /// own devices only, with its other settings, and told to nobody.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nickname: Option<String>,
 }
 
 impl ChannelInfo {
@@ -898,6 +912,11 @@ pub struct ChannelLink {
     /// ([`Reach::Local`]): the link starts `heimdall://local-channel/`,
     /// and is of use to that server's accounts alone.
     pub local: bool,
+    /// The address of the account that made the channel, as whoever
+    /// made the link says: written `?by=ADDRESS`. Shown before joining,
+    /// as a claim; the channel's staff list says who did once it is
+    /// open.
+    pub maker: Option<String>,
 }
 
 impl std::fmt::Debug for ChannelLink {
@@ -908,6 +927,7 @@ impl std::fmt::Debug for ChannelLink {
             .field("private", &self.key.is_some())
             .field("ticket", &self.ticket.is_some())
             .field("local", &self.local)
+            .field("maker", &self.maker)
             .finish()
     }
 }
@@ -939,6 +959,9 @@ impl std::fmt::Display for ChannelLink {
             segment(&self.domain),
             segment(&self.name)
         )?;
+        if let Some(maker) = &self.maker {
+            write!(f, "?by={}", segment(maker))?;
+        }
         if let Some(key) = &self.key {
             write!(f, "#{}", to_b64(key))?;
             if let Some(ticket) = &self.ticket {
@@ -980,6 +1003,14 @@ impl std::str::FromStr for ChannelLink {
         if domain.is_empty() || name.is_empty() {
             return Err(bad());
         }
+        // Who made the channel, if the link says: one address, on one
+        // line, or nothing.
+        let maker = url
+            .query_pairs()
+            .find(|(key, _)| key == "by")
+            .filter(|(_, by)| !by.chars().any(char::is_control))
+            .map(|(_, by)| by.trim().to_string())
+            .filter(|by| !by.is_empty() && by.chars().count() <= 320 && typed_address(by).is_ok());
         let (key, ticket) = match url.fragment() {
             None | Some("") => (None, None),
             Some(f) => {
@@ -1003,6 +1034,7 @@ impl std::str::FromStr for ChannelLink {
             key,
             ticket,
             local,
+            maker,
         })
     }
 }
@@ -4587,7 +4619,22 @@ mod tests {
             key: None,
             ticket: None,
             local: false,
+            maker: None,
         };
+        // A link may say who made the channel. What is not an address is
+        // not kept.
+        let made = ChannelLink {
+            key: Some([7; 32]),
+            maker: Some("kim@example.org".into()),
+            ..public.clone()
+        };
+        let text = made.to_string();
+        assert!(text.contains("?by=kim%40example.org#"), "{text}");
+        assert_eq!(text.parse::<ChannelLink>().unwrap(), made);
+        for by in ["", "%0Akim%40example.org", "%23General%40example.org"] {
+            let text = format!("heimdall://channel/example.org/Lab?by={by}");
+            assert_eq!(text.parse::<ChannelLink>().unwrap().maker, None, "{by}");
+        }
         // A channel on one server only has a link of its own kind, which
         // reads back as one.
         let local = ChannelLink {
@@ -4671,6 +4718,7 @@ mod tests {
                 key: Some([3; 32]),
                 ticket: None,
                 local: false,
+                maker: None,
             };
             let text = link.to_string();
             assert!(!text.contains(['\n', ' ', '&', '+']), "{text}");
