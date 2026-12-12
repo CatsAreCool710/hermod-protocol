@@ -1511,3 +1511,75 @@ async fn sealing_adds_at_most_audio_seal_bytes() {
         "long turns reach it"
     );
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn members_given_different_changes_see_that_the_group_split() {
+    let (mut accounts, mut server) = (Accounts::default(), Server::default());
+    let mut kim = started(&mut accounts, &mut server, "kim@example.org").await;
+    let mut bo = accounts.device("bo@example.org").await;
+    let c = join(&mut server, &mut bo);
+    kim.apply(&lobby(), c.epoch, &c.commit).unwrap();
+    let now = 1_000_000;
+
+    // In the same group, each sees that the other is.
+    let mark = kim.seal_epoch_mark(&lobby(), now).unwrap();
+    assert!(Device::is_epoch_mark(&mark));
+    assert!(!Device::is_epoch_mark(
+        &kim.encrypt(&room(), b"a note").unwrap()
+    ));
+    let (who, view) = bo.open_epoch_mark(&lobby(), &mark, now).unwrap();
+    assert_eq!(who.address, "kim@example.org");
+    assert_eq!(view, GroupView::Same);
+    // It names nobody and shows nothing to someone without the room's
+    // key, and an old one, or one changed on the way, is not taken.
+    assert!(!String::from_utf8_lossy(&mark).contains("example.org"));
+    assert!(bo.open_epoch_mark(&RoomKey::random(), &mark, now).is_none());
+    assert!(
+        bo.open_epoch_mark(&lobby(), &mark, now + EPOCH_MARK_SECONDS + 1)
+            .is_none()
+    );
+    let mut bent = mark.clone();
+    *bent.last_mut().unwrap() ^= 1;
+    assert!(bo.open_epoch_mark(&lobby(), &bent, now).is_none());
+    // Someone who is not in the group says nothing about it.
+    let mut eve = accounts.device("eve@example.org").await;
+    assert!(eve.seal_epoch_mark(&lobby(), now).is_none());
+
+    // A hostile server gives Kim one change for the epoch and Bo
+    // another: Sam joins in what Kim sees, Ana in what Bo sees.
+    let mut sam = accounts.device("sam@example.org").await;
+    let mut ana = accounts.device("ana@example.org").await;
+    let (epoch, info) = (server.epoch.unwrap(), server.group_info.clone());
+    let sam_join = sam.join(&lobby(), epoch, &info).unwrap();
+    let ana_join = ana.join(&lobby(), epoch, &info).unwrap();
+    assert_eq!(
+        kim.apply(&lobby(), sam_join.epoch, &sam_join.commit)
+            .unwrap(),
+        Applied::Merged
+    );
+    assert_eq!(
+        bo.apply(&lobby(), ana_join.epoch, &ana_join.commit)
+            .unwrap(),
+        Applied::Merged
+    );
+    assert_eq!(kim.epoch(&room()), bo.epoch(&room()));
+    // They no longer hear each other, and each one's mark tells the
+    // other why.
+    let frame = kim.encrypt(&room(), b"opus frame").unwrap();
+    assert!(bo.decrypt(&room(), &frame).is_err());
+    let from_kim = kim.seal_epoch_mark(&lobby(), now).unwrap();
+    let from_bo = bo.seal_epoch_mark(&lobby(), now).unwrap();
+    assert_eq!(
+        bo.open_epoch_mark(&lobby(), &from_kim, now).unwrap().1,
+        GroupView::Split
+    );
+    assert_eq!(
+        kim.open_epoch_mark(&lobby(), &from_bo, now).unwrap().1,
+        GroupView::Split
+    );
+    // A mark from the epoch before says nothing.
+    assert_eq!(
+        kim.open_epoch_mark(&lobby(), &mark, now).unwrap().1,
+        GroupView::OtherEpoch
+    );
+}

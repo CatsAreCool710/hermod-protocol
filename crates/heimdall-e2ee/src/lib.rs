@@ -1205,6 +1205,59 @@ fn signed_note(room: &str, message: &[u8]) -> Vec<u8> {
     heimdall_proto::keys::signed("note", &[room.as_bytes(), message])
 }
 
+/// What an epoch mark starts with, before what the room's key seals
+/// ([`Device::seal_epoch_mark`]).
+const EPOCH_MARK: &[u8] = b"HEM1";
+
+/// How old an epoch mark may be, in seconds, either way.
+pub const EPOCH_MARK_SECONDS: u64 = 300;
+
+/// What a device sees of a room's group, as it tells the other members.
+#[derive(Serialize, Deserialize)]
+struct EpochMark {
+    epoch: u64,
+    /// A hash of the epoch's authenticator, not the authenticator: a
+    /// public channel's room key is known to its server.
+    #[serde(with = "serde_with::As::<heimdall_proto::B64>")]
+    authenticator: Vec<u8>,
+    /// When it was made, seconds since 1970.
+    at: u64,
+    /// The signing key of the device that made it.
+    #[serde(with = "serde_with::As::<heimdall_proto::B64>")]
+    device_key: Vec<u8>,
+    #[serde(with = "serde_with::As::<heimdall_proto::B64>")]
+    signature: Vec<u8>,
+}
+
+impl EpochMark {
+    fn signed_message(room: &str, epoch: u64, authenticator: &[u8], at: u64) -> Vec<u8> {
+        heimdall_proto::keys::signed(
+            "epoch mark",
+            &[
+                room.as_bytes(),
+                &epoch.to_be_bytes(),
+                authenticator,
+                &at.to_be_bytes(),
+            ],
+        )
+    }
+}
+
+/// What another member's epoch mark says, against this device's own
+/// group ([`Device::open_epoch_mark`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GroupView {
+    /// The same epoch and the same group.
+    Same,
+    /// The same epoch number, and another group: the two were given
+    /// different changes for it. Each epoch's keys come from the one
+    /// before, so they no longer understand each other.
+    Split,
+    /// Another epoch: one of the two has not caught up yet, which says
+    /// nothing.
+    OtherEpoch,
+}
+
 /// This app install's encryption state for one account.
 pub struct Device {
     conn: SqliteConnection,
@@ -1849,6 +1902,91 @@ impl Device {
     /// Whether a change of ours to the group waits for the server.
     pub fn is_waiting(&mut self, room: &str) -> bool {
         self.group(room).is_some_and(|g| g.pending.is_some())
+    }
+
+    /// What this device sees of the room's group, for the other members
+    /// to compare with what they see: the epoch, and a hash of that
+    /// epoch's MLS epoch authenticator (RFC 9420, section 8.7), which
+    /// members share only if every change to the group reached them in
+    /// the same order. Signed by this device at `at` (seconds since
+    /// 1970) and sealed with the room's key, not the epoch's: members
+    /// whose groups went different ways no longer share an epoch's keys,
+    /// and they are the ones who must read it.
+    pub fn seal_epoch_mark(&mut self, key: &RoomKey, at: u64) -> Option<Vec<u8>> {
+        let room = key.id();
+        let (epoch, authenticator) = self.epoch_view(&room)?;
+        let signature = self
+            .device_key
+            .sign(&EpochMark::signed_message(&room, epoch, &authenticator, at))
+            .to_bytes()
+            .to_vec();
+        let mark = EpochMark {
+            epoch,
+            authenticator: authenticator.to_vec(),
+            at,
+            device_key: self.device_key(),
+            signature,
+        };
+        let mut sealed = EPOCH_MARK.to_vec();
+        sealed.extend(key.wrap(&serde_json::to_vec(&mark).ok()?));
+        Some(sealed)
+    }
+
+    /// Whether `data`, posted to a room, is shaped like an epoch mark
+    /// ([`Device::seal_epoch_mark`]) and not a sealed note.
+    pub fn is_epoch_mark(data: &[u8]) -> bool {
+        data.starts_with(EPOCH_MARK)
+    }
+
+    /// Opens another member's epoch mark, at `now` (seconds since 1970):
+    /// who made it, and whether they see the same group as this device
+    /// does. `None` for one that does not open, is not signed by a member
+    /// of the group as this device has it, or is older than
+    /// [`EPOCH_MARK_SECONDS`].
+    pub fn open_epoch_mark(
+        &mut self,
+        key: &RoomKey,
+        data: &[u8],
+        now: u64,
+    ) -> Option<(Member, GroupView)> {
+        let room = key.id();
+        let mark: EpochMark =
+            serde_json::from_slice(&key.unwrap(data.strip_prefix(EPOCH_MARK)?).ok()?).ok()?;
+        if mark.at.abs_diff(now) > EPOCH_MARK_SECONDS {
+            return None;
+        }
+        let member = self
+            .members(&room)
+            .into_iter()
+            .find(|m| m.device_key == mark.device_key)?;
+        let message = EpochMark::signed_message(&room, mark.epoch, &mark.authenticator, mark.at);
+        if !heimdall_proto::keys::verify(&member.device_key, &message, &mark.signature) {
+            return None;
+        }
+        let (epoch, authenticator) = self.epoch_view(&room)?;
+        let view = if mark.epoch != epoch {
+            GroupView::OtherEpoch
+        } else if mark.authenticator == authenticator {
+            GroupView::Same
+        } else {
+            GroupView::Split
+        };
+        Some((member, view))
+    }
+
+    /// The epoch this device is in and the hash of its authenticator.
+    fn epoch_view(&mut self, room: &str) -> Option<(u64, [u8; 32])> {
+        let g = self.group(room).filter(|g| g.ready())?;
+        let epoch = g.mls.epoch().as_u64();
+        let authenticator = heimdall_proto::keys::hashed(
+            "epoch authenticator",
+            &[
+                room.as_bytes(),
+                &epoch.to_be_bytes(),
+                g.mls.epoch_authenticator().as_slice(),
+            ],
+        );
+        Some((epoch, authenticator))
     }
 
     /// The group's members whose credentials check out.

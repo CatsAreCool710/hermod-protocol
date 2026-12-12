@@ -117,6 +117,35 @@ room key for the epoch the server names, an epoch and group it has not
 been past, and at least one member whose certificate checks out), so a
 GroupInfo that fails changes nothing.
 
+### Noticing a split group
+
+A hostile or broken server could give some members one change for an
+epoch and other members another. Each epoch's keys come from the one
+before, so the two halves stop understanding each other, and neither
+could tell that from a quiet room.
+
+To make it visible, each device tells the room which group it sees. It
+posts an *epoch mark* when it joins, when it answers someone who joined,
+and when its epoch changes:
+
+- the epoch;
+- a hash of that epoch's MLS epoch authenticator (RFC 9420, section
+  8.7), which two members share only if every change reached them in the
+  same order;
+- the time, and the device's signature over all of it and the room.
+
+The mark is sealed with the room's key, not the epoch's, because the
+members who must read it are the ones who no longer share an epoch's
+keys. It starts with the four bytes `HEM1`, which tell it from a sealed
+note. The server passes it on like any note.
+
+A device takes a mark only from a device in the group as it has it, not
+more than 5 minutes old. A mark for another epoch says nothing: one of
+the two has not caught up. A mark for the same epoch with another
+authenticator means the group split. The app then warns the user at
+once and sends nothing more to that conversation, text or voice, until
+its epoch changes or that member says it sees the same group again.
+
 ### Who belongs
 
 Once current, a device checks every member and takes out any that do not
@@ -717,6 +746,13 @@ them.
   hear it the first time (it was offline, or the device was just linked).
   It cannot change or reorder what was said, mix it into another turn, or
   play it later than that.
+- A member can post an epoch mark that is false, so that the others are
+  warned of a split that is not there and stop sending. The warning
+  names that member's device as the one that differs, and it ends when
+  an admin takes them out.
+- The server can drop epoch marks, as it can drop any note. Members then
+  do not learn of a split from the marks, though they still stop
+  understanding each other.
 - The server can always claim a room has no group, so that the next device
   makes a new one, as starting a channel over does. Devices then take out
   anyone who should not be there, as for any group.
