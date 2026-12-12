@@ -1183,6 +1183,13 @@ pub enum ServerMessage {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         added_to: Option<String>,
     },
+    /// Answer to `Report`: the server did not take the report with this
+    /// id, and why, as a sentence to show. The app keeps the report as
+    /// a draft.
+    ReportRefused {
+        id: String,
+        reason: String,
+    },
     /// Answer to `ReportWithdraw`: the report is taken back, and what
     /// it held is deleted.
     ReportWithdrawn {
@@ -1673,6 +1680,11 @@ impl std::fmt::Debug for ServerMessage {
                 .debug_struct("ReportSent")
                 .field("id", id)
                 .field("added_to", added_to)
+                .finish(),
+            ServerMessage::ReportRefused { id, reason } => f
+                .debug_struct("ReportRefused")
+                .field("id", id)
+                .field("reason", reason)
                 .finish(),
             ServerMessage::ReportWithdrawn { id } => {
                 f.debug_struct("ReportWithdrawn").field("id", id).finish()
@@ -3759,6 +3771,20 @@ mod tests {
             serde_json::from_str(r#"{"name":"kim","disabled":false}"#).unwrap();
         assert_eq!(account.suspended_until, None);
         assert!(!account.restricted);
+    }
+
+    #[test]
+    fn a_refused_report_is_named() {
+        let refused = ServerMessage::ReportRefused {
+            id: "a".into(),
+            reason: "Try again later.".into(),
+        };
+        let json = refused.to_json();
+        assert_eq!(
+            json,
+            r#"{"type":"report_refused","id":"a","reason":"Try again later."}"#
+        );
+        assert_eq!(ServerMessage::from_json(&json).unwrap(), refused);
     }
 
     #[test]

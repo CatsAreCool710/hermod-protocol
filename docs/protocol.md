@@ -289,7 +289,10 @@ the items the reporter chose and nothing else of the conversation. All
 the recordings in one report are at most 700 KiB together, which keeps
 the message under the frame limit.
 
-The server answers `report_sent` with the `id`, or `error`. If the
+The server answers `report_sent` with the `id`. If it does not take
+the report, it answers `report_refused` with the `id` and a `reason`
+to show, such as "You have sent many reports recently. Try again
+later." The app keeps a refused report as a draft on the device. If the
 account has an open report about the same person or channel that it
 sent within the last day, the server keeps no second report: it adds
 the new items and the new note to the first, and `report_sent` carries
