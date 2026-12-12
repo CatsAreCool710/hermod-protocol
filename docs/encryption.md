@@ -671,6 +671,23 @@ them too: each takes anyone they rule out out of the encrypted group and
 holds audio and text while such a member is in it, so a server that
 ignored the rules still could not let a banned person listen.
 
+Nobody on the staff acts on someone of their own rank or above, only on
+those below: an admin does not put out or ban another admin or an
+owner, and an owner does not put out or ban another owner. The server
+that hosts the channel refuses a request to put out a connection of
+such an account, and refuses rules that keep out such an account which
+the rules before them let in, by a ban of the account, a ban of its
+server or a list of servers. A staff member's own other device is
+theirs to put out. Rules are signed whole, so the server compares the
+new rules with the ones before: rules that go on keeping out someone
+who was kept out before are signed again by whoever changes anything
+else, of any rank that may sign rules. A member who checks rules later
+has no earlier rules to compare, and so holds them only to this: rules
+that keep out someone above their signer do not count. To ban one of
+their own rank, an owner first changes the staff list, which only an
+owner can do: the change that takes someone off the staff or moves
+them below the signer can carry the ban.
+
 All of this is built to work across servers: rosters and rules name
 people by `name@domain` and identity key, and any server or member checks
 them by signature, not by trusting the server that holds them.

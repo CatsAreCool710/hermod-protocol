@@ -48,4 +48,5 @@ What changed in each release of the Heimdall protocol, the wire protocol and end
 
 ### Changed
 
+- A channel's staff act only on those below them. A server that hosts a channel refuses a `Kick` of a connection whose account has the signer's rank or a higher one on the staff, and refuses `SetPolicy` and `SetAdmins` whose rules newly keep out such an account, with "You cannot kick someone with the same or a higher role in this channel." and "You cannot ban someone with the same or a higher role in this channel." Before, only someone above the signer was protected. What members check when they verify rules has not changed.
 - `Device::open_epoch_mark` also gives when the mark was signed. An app uses it to stop believing a device that says it sees another group and then sends a text message that opens with the keys of the app's own group.

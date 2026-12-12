@@ -411,7 +411,9 @@ A channel's rules may list the only servers whose people may be in it:
 takes people from any server. A list that is not empty names the
 channel's own server too, and the hub refuses rules whose list leaves
 its own domain out. Rules whose list keeps out someone on the staff
-above their signer do not count, as with a ban.
+above their signer do not count, as with a ban. The hub also refuses
+rules whose list newly keeps out someone on the staff of the signer's
+own rank, as it refuses such a ban (see encryption.md, "Channels").
 
 Someone on a server that is not listed is kept out exactly as someone
 banned is:
