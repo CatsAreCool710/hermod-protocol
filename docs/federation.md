@@ -46,6 +46,11 @@ A key's `id` is fixed by the key (`key_id`): the first 16 bytes of the
 SHA-256 of the signed layout (`keys::signed`) with label `server key` and
 the public key, in base64url.
 
+A server does not take a document whose `endpoint` is an address, not
+a name, that is inside a private network or on the same machine: every
+request to that peer would go there. A name is looked up, and only its
+public addresses are used.
+
 A server keeps a peer's document for as long as its `Cache-Control` says,
 24 hours at most, and trusts a key from it for 7 days at most without
 fetching again. A request signed with a key id the cached document does
@@ -76,6 +81,12 @@ The receiving server:
 4. Refuses a `created` more than 5 minutes in the past or 1 minute in
    the future, and a `nonce` it has seen from that domain in that time.
 5. Checks `content-digest` against the body.
+
+The server counts a request against the sender's limits after it has
+checked the signature and before it remembers the `nonce`, so a peer
+that is over its limits is answered with 429 and takes up no memory. It
+remembers a bounded number of nonces. When that many are remembered it
+answers 503 with `Retry-After` until some have run out.
 
 Responses are not signed: the request went over HTTPS to the URL the
 peer's own discovery document named.
@@ -223,9 +234,13 @@ What the sending server takes out before it signs the request:
 - **The note.** `note` is there only if the reporter set
   `forward_note`.
 - **The conversation.** `room` is there only when the receiver hosts
-  the conversation, and only then do items keep their `seq`. `channel`
-  names a public channel that the sender hosts, as `Name@domain`. A
-  conversation that neither server hosts is not named.
+  the conversation. Only then does an item have a `seq`, and it is the
+  receiver's own number for the item: each server numbers what it keeps
+  of a room itself, so the sender gives the number the hub delivered
+  the item under, and none for an item it has no such number for.
+  `channel` names a public channel that the sender hosts, as
+  `Name@domain`. A conversation that neither server hosts is not
+  named.
 
 The items are the ones the reporter chose, with their recordings. A
 report never carries a signed message, a signature or a key, so it
@@ -236,14 +251,17 @@ proves nothing about who said what.
   status 400 and `that report is about nothing on this server`. A
   report about an account it does not have is answered like one that
   was kept, and dropped.
-- The receiver checks the sizes as for a report from a device, and
-  refuses one that is too large or has a recording that is not an Ogg
-  file with status 400.
+- The receiver checks the sizes as for a report from a device, its own
+  limit on a report's size included, and refuses one that is too large
+  or has a recording that is not an Ogg file with status 400.
 - The receiver keeps it with its own reports, with the sender's domain
   as `forwarded_by`. A report it has from that server with that `id`
   already is answered like one that was kept.
 - It holds each server to a number of reports an hour, and counts the
   reports one server passes on about one person in one day as one.
+- It keeps a bounded number of reports from each server. Past it, the
+  oldest that server passed on go, so that no server can push out what
+  the receiver's own people reported.
 
 ## Rooms on another server
 
@@ -321,8 +339,17 @@ not taken: the link is closed.
 | Follower | `delivered` | `through` | As the answer to `/deliver`. |
 | Hub | `wake` | `room` | As `/wake`. |
 
+- A follower has one link to a hub. When the hub takes another from
+  the same server, it closes the older one.
 - An `account` that is not on the follower's domain is refused, and the
   link is closed.
+- The hub takes a bounded number of accounts it has not seen before
+  from one follower in an hour. Past it, the device of such an account
+  gets an error that says so, and the account is not kept.
+- When the hub stops talking to a follower, by its allow list or its
+  block list, it closes the link, whether or not anything is being
+  sent on it. When it blocks one account, that account's devices leave
+  the rooms they have open there.
 - The hub takes these requests from a follower: `open`, `leave`,
   `visibility`, `close`, `fetch`, `create`, `commit`, `post`, `nudge`,
   `message`, `remove`, `set_retention`, `talk_start`, `talk_end`, and
@@ -491,6 +518,15 @@ for each follower, numbered in rising order, and sends it as
 
 - The follower answers with the highest `id` it has, `through`. The hub
   then deletes everything up to it. A follower takes no delivery twice.
+- An `id` is not used twice: a hub that starts counts no lower than
+  the time, in microseconds. A hub whose database was put back from a
+  copy, on a machine whose clock is behind, may still count below what
+  a follower has. So before the first
+  batch it sends a follower after starting, the hub sends an empty
+  batch, and the follower's answer says what it has. Whatever waits
+  under an `id` the follower would drop as old, and was not sent
+  before, the hub numbers anew, past the follower's `through`, in the
+  same order. It deletes only what it sent and the follower has.
 - The follower keeps each message under a number of its own, with the
   hub's beside it, and sends its devices the usual `message` with its
   own number. It keeps a message only when the hub keeps it, and for no

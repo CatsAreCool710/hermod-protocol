@@ -149,7 +149,13 @@ being set up again can look like one for a moment. The device answers
 the first sighting with its own mark, to that member alone, and posts
 its mark to the room again 6 seconds later. A split seen again 4
 seconds or more after the first sighting, in the same epoch, is
-believed. The app then warns the user once and sends nothing more to
+believed, if the mark that says so was also signed 4 seconds or more
+after the first one. A mark is good for 5 minutes and the server
+carries it, so the server could hold one back and give it twice, or
+give the marks of several devices from the one moment a group was set
+up again, one after the other. A mark that a device was given before,
+or an older one of the same device, counts for nothing. The app then
+warns the user once and sends nothing more to
 that conversation, text or voice, until its epoch changes or the
 members who saw another group say they see the same one again.
 
