@@ -378,6 +378,21 @@ time has passed. While it is suspended the account is not in the
 directory, as a disabled account is not, so other people's apps take
 its devices out of their conversations until it is back.
 
+The staff suspend a channel their server hosts with `suspend_channel`
+(`room`, and a `reason` for the record) and lift it with
+`unsuspend_channel`. It works for public and invite-only channels
+alike: the server knows an invite-only channel by its room. While a
+channel is suspended, `open` for its room is answered with
+`channel_suspended` in place of `opened`, and everyone who has the room
+open when it is suspended gets `channel_suspended` too. It carries the
+`room` and `server`, the domain of the server whose staff did it.
+Nothing is deleted: the history the server keeps, the rules and the
+encrypted group stay, and the channel opens again as it was when the
+suspension is lifted. The staff's list of channels marks a suspended
+one with `suspended`. Between servers, a server that hosts a suspended
+channel answers another server's `open` for it the same way, and that
+server passes `channel_suspended` on to the device.
+
 A restricted account gets `restricted` in place of `opened` for a
 public channel, and for each public channel it has open when it is
 restricted. `restricted` carries the `room` and `server`, the domain of

@@ -2246,6 +2246,12 @@ pub enum RoomEvent {
     /// restricted while it has the room open; the room is then closed
     /// for this connection.
     Restricted { room: String, server: String },
+    /// The staff of `server`, which hosts this channel, suspended it
+    /// ([`AdminRequest::SuspendChannel`]): nobody opens it until they
+    /// lift that. Sent instead of `Opened`, or to everyone in the
+    /// channel when it is suspended; the room is then closed for this
+    /// connection. Its history and its encrypted group are kept.
+    ChannelSuspended { room: String, server: String },
     /// A channel admin put this connection out of the room.
     Kicked { room: String },
     /// Another connection opened the room.
@@ -2607,6 +2613,20 @@ pub enum AdminRequest {
         room: String,
         name: String,
     },
+    /// Suspend a channel this server hosts, public or invite-only: the
+    /// server puts everyone out of its room
+    /// ([`RoomEvent::ChannelSuspended`]) and opens it for nobody, on
+    /// this server or another, until `UnsuspendChannel`. Nothing is
+    /// deleted. `reason` is for the record of what the staff did.
+    SuspendChannel {
+        room: String,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        reason: String,
+    },
+    /// Lift a channel's suspension.
+    UnsuspendChannel {
+        room: String,
+    },
     /// Stop anyone making a public channel with this name. A channel that
     /// has it already stays until it is closed.
     BlockName {
@@ -2740,6 +2760,9 @@ pub struct ServerChannel {
     /// Accounts the server keeps out of it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub removed: Vec<String>,
+    /// The server's staff suspended it: nobody opens it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub suspended: bool,
 }
 
 /// Days an account that opened a channel counts as one of its members,
@@ -2841,6 +2864,8 @@ impl AdminRequest {
             | AdminRequest::CloseChannel { .. }
             | AdminRequest::RemoveFromChannel { .. }
             | AdminRequest::AllowInChannel { .. }
+            | AdminRequest::SuspendChannel { .. }
+            | AdminRequest::UnsuspendChannel { .. }
             | AdminRequest::ResolveReport { .. }
             | AdminRequest::DeleteReport { .. }
             | AdminRequest::ForwardReport { .. }
@@ -3717,6 +3742,43 @@ mod tests {
         assert_eq!(
             serde_json::from_str::<RoomEvent>(&json).unwrap(),
             restricted
+        );
+    }
+
+    #[test]
+    fn a_suspended_channel_is_named_with_the_server_that_did_it() {
+        let suspended = RoomEvent::ChannelSuspended {
+            room: "r".into(),
+            server: "example.org".into(),
+        };
+        let json = serde_json::to_string(&suspended).unwrap();
+        assert!(json.contains(r#""channel_suspended""#), "{json}");
+        assert_eq!(serde_json::from_str::<RoomEvent>(&json).unwrap(), suspended);
+        // Moderators and up suspend a channel and lift it. The reason is
+        // left out when there is none.
+        let ask = AdminRequest::SuspendChannel {
+            room: "r".into(),
+            reason: String::new(),
+        };
+        assert_eq!(ask.needs(), ServerRole::Moderator);
+        let json = serde_json::to_string(&ask).unwrap();
+        assert!(
+            json.contains("suspend_channel") && !json.contains("reason"),
+            "{json}"
+        );
+        assert_eq!(serde_json::from_str::<AdminRequest>(&json).unwrap(), ask);
+        assert_eq!(
+            AdminRequest::UnsuspendChannel { room: "r".into() }.needs(),
+            ServerRole::Moderator
+        );
+        // A channel that is not suspended does not say so.
+        let channel: ServerChannel =
+            serde_json::from_str(r#"{"room":"r","created_at":1,"members":2,"online":1}"#).unwrap();
+        assert!(!channel.suspended);
+        assert!(
+            !serde_json::to_string(&channel)
+                .unwrap()
+                .contains("suspended")
         );
     }
 
