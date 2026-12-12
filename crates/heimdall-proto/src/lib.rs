@@ -302,9 +302,10 @@ pub struct ChannelInfo {
     /// ([`Reach::Local`]).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub local: bool,
-    /// The domain of the server it is on, for a channel that other
-    /// servers can reach: this account's own server or another. None
-    /// for a channel that lives on this account's own server only.
+    /// The domain of the server it is on: this account's own server or
+    /// another. With [`ChannelInfo::local`] it says how the channel is
+    /// written and spoken: `&General`, "General, this server only", or
+    /// `#General@example.org`, "General on example.org".
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub on: Option<String>,
     /// The address of the account that made the channel, as its first
