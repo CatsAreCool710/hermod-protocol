@@ -329,6 +329,42 @@ pub enum LinkFrame {
     /// From the follower: every delivery up to and including this one
     /// arrived.
     Delivered { through: u64 },
+    /// From the hub: someone started talking in `room`. The follower
+    /// wakes its people's devices that watch the room and are not
+    /// listening, as it does for a room of its own ([`Wake`]).
+    Wake { room: String },
+}
+
+/// The body of `POST /s2s/1/wake`, for a follower with no live link:
+/// someone started talking in `room`, which the sender hosts. The answer
+/// is `{}`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Wake {
+    pub room: String,
+}
+
+/// How long a hub waits before it wakes the same follower for the same
+/// room again with `/wake`, in seconds.
+pub const WAKE_SECONDS: u64 = 60;
+
+/// Audio on the live link is a binary frame. From the follower it is
+/// the follower's number for the talking device's connection, 8 bytes
+/// big-endian, then the [`crate::AudioUp`] frame as the device sent it.
+/// From the hub it is an [`crate::AudioDown`] frame, with the hub's
+/// stream number: the follower gives the stream a number of its own
+/// before it passes the frame, and the events that name the stream, to
+/// its devices.
+pub fn link_audio_up(conn: u64, frame: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(8 + frame.len());
+    out.extend_from_slice(&conn.to_be_bytes());
+    out.extend_from_slice(frame);
+    out
+}
+
+/// Splits what [`link_audio_up`] made: the connection and its frame.
+pub fn split_link_audio_up(bytes: &[u8]) -> Option<(u64, &[u8])> {
+    let (conn, frame) = bytes.split_first_chunk::<8>()?;
+    Some((u64::from_be_bytes(*conn), frame))
 }
 
 /// Most deliveries in one batch.
@@ -399,6 +435,19 @@ pub enum DeliveryItem {
     /// The hub could not reach the follower for too long: what happened
     /// in the room between `from` and `to` was not kept for it.
     Gap { from: i64, to: i64 },
+    /// A voice message the hub keeps, numbered `seq` there: its sealed
+    /// talk note and sealed frames in order, the group epoch it was
+    /// recorded in and how long it lasted. The follower keeps it for
+    /// its own people as it keeps one recorded in a room of its own.
+    Turn {
+        seq: u64,
+        epoch: u64,
+        millis: u32,
+        #[serde(with = "serde_with::As::<crate::B64>")]
+        note: Vec<u8>,
+        #[serde(with = "serde_with::As::<Vec<crate::B64>>")]
+        frames: Vec<Vec<u8>>,
+    },
 }
 
 impl std::fmt::Debug for DeliveryItem {
@@ -419,6 +468,19 @@ impl std::fmt::Debug for DeliveryItem {
                 .debug_struct("Gap")
                 .field("from", from)
                 .field("to", to)
+                .finish(),
+            DeliveryItem::Turn {
+                seq,
+                epoch,
+                millis,
+                frames,
+                ..
+            } => f
+                .debug_struct("Turn")
+                .field("seq", seq)
+                .field("epoch", epoch)
+                .field("millis", millis)
+                .field("frames", &frames.len())
                 .finish(),
         }
     }
@@ -542,6 +604,21 @@ mod tests {
                 ],
             },
             LinkFrame::Delivered { through: 43 },
+            LinkFrame::Wake { room: "r".into() },
+            LinkFrame::Deliver {
+                deliveries: vec![Delivery {
+                    id: 44,
+                    room: "r".into(),
+                    at: 1_700_000_003,
+                    item: DeliveryItem::Turn {
+                        seq: 6,
+                        epoch: 2,
+                        millis: 1200,
+                        note: vec![1; 30],
+                        frames: vec![vec![2; 60], vec![3; 61]],
+                    },
+                }],
+            },
         ];
         for frame in frames {
             let json = serde_json::to_string(&frame).unwrap();
@@ -634,5 +711,16 @@ mod tests {
         let json = serde_json::to_string(&info).unwrap();
         assert!(!json.contains("quic"));
         assert_eq!(serde_json::from_str::<FederationInfo>(&json).unwrap(), info);
+    }
+
+    #[test]
+    fn audio_on_the_link_names_the_followers_connection() {
+        let framed = link_audio_up(0x0102_0304_0506_0708, &[9, 9, 9]);
+        assert_eq!(framed, [1, 2, 3, 4, 5, 6, 7, 8, 9, 9, 9]);
+        assert_eq!(
+            split_link_audio_up(&framed),
+            Some((0x0102_0304_0506_0708, &[9u8, 9, 9][..]))
+        );
+        assert_eq!(split_link_audio_up(&[1, 2, 3]), None);
     }
 }

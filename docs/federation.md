@@ -100,7 +100,8 @@ All but the last are `POST`, with a JSON body, under `endpoint`.
 | `/inbox` | `Note` | `{}` | Leaves a sealed note, such as an invitation, in the inbox of one of the receiver's accounts. |
 | `/deliver` | `Deliveries` | `DeliveriesAnswer` | What happened in rooms the sender hosts, for the receiver to keep for its own people (below). |
 | `/since` | `DeliveriesAnswer` | `{}` | The sender has every delivery up to that one. The receiver sends what waits for it now. |
-| `/ws` | none (`GET`, a WebSocket upgrade) | The live link | Room requests and events for rooms the receiver hosts (below). |
+| `/wake` | `Wake` | `{}` | Someone started talking in a room the sender hosts. The receiver wakes its people's devices that watch the room. Sent to a follower with no live link, at most once a minute for a room. |
+| `/ws` | none (`GET`, a WebSocket upgrade) | The live link | Room requests, events and audio for rooms the receiver hosts (below). |
 
 ## Looking up accounts and channels
 
@@ -248,18 +249,46 @@ message is a text frame of JSON, tagged with `type`:
 | Hub | `events` | `to`, `event` | A room event for each of these connections. |
 | Hub | `deliver` | `deliveries` | As `/deliver`. |
 | Follower | `delivered` | `through` | As the answer to `/deliver`. |
+| Hub | `wake` | `room` | As `/wake`. |
 
 - An `account` that is not on the follower's domain is refused, and the
   link is closed.
 - The hub takes these requests from a follower: `open`, `leave`,
   `visibility`, `close`, `fetch`, `create`, `commit`, `post`, `nudge`,
-  `message`, `remove` and `set_retention`. Everything else is answered
-  with an error. History requests and push watches never reach the hub:
-  the device's own server answers them.
+  `message`, `remove`, `set_retention`, `talk_start` and `talk_end`.
+  Everything else is answered with an error. History requests and push
+  watches never reach the hub: the device's own server answers them.
 - The hub holds each account to the limits its own accounts have, and
   the follower as a whole to its own.
 - A follower passes an event on only when the connection has that room
   open at that hub.
+
+### Voice on the link
+
+The hub gives the floor, as it does for its own devices: `talk_start`
+and `talk_end` are requests, and `talk_granted`, `busy`, `talk_started`
+and `talk_ended` are events. Audio is a binary frame on the link:
+
+- From the follower: its number for the talking device's connection, 8
+  bytes big-endian, then the `AudioUp` frame as the device sent it
+  (`federation::link_audio_up`). The hub drops frames from a connection
+  that does not hold the floor, and holds each connection to the frame
+  rate its own devices have.
+- From the hub: an `AudioDown` frame with the hub's stream number, one
+  copy for each follower with a connection in the room, whatever the
+  number of listeners there. The hub does not send a talker's audio
+  back to the talker's own server.
+- A follower passes its own talker's audio straight to its other
+  devices in the room, without waiting for the hub.
+- Stream numbers are each server's own. A follower gives every stream
+  of a hub a number of its own, in `talk_granted`, `talk_started`,
+  `talk_ended` and the audio frames it passes to its devices.
+- No server buffers audio: each frame is passed on as it arrives.
+
+When someone starts talking, the hub tells every follower of the room:
+`wake` on the link, or `/wake` for a follower with no link. The
+follower sends its usual push to its devices that watch the room and
+do not have it open. Push subscriptions stay with the follower.
 
 ### Deliveries
 
@@ -281,6 +310,7 @@ for each follower, numbered in rising order, and sends it as
 | `retention` | `retention` | How much of the room's history its people or its rules have kept. |
 | `closed` | | The room was closed for good. |
 | `gap` | `from`, `to` | What happened in the room between these times was dropped from the queue. |
+| `turn` | `seq`, `epoch`, `millis`, `note`, `frames` | A voice message the hub keeps: its sealed talk note and frames, the group epoch it was recorded in and how long it lasted. |
 
 - The follower answers with the highest `id` it has, `through`. The hub
   then deletes everything up to it. A follower takes no delivery twice.
@@ -288,6 +318,10 @@ for each follower, numbered in rising order, and sends it as
   hub's beside it, and sends its devices the usual `message` with its
   own number. It keeps a message only when the hub keeps it, and for no
   longer than its own settings allow.
+- A voice message is delivered once it ended and was stored, whether
+  or not the follower's people heard it live. The follower keeps it
+  under a number of its own and tells its devices with `turn_stored`.
+  It never passes on the hub's own `turn_stored`.
 - A follower takes deliveries only for rooms one of its people opened
   at that hub in the last 30 days. The hub stops queueing for a
   follower none of whose people opened the room for that long.
