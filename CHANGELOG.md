@@ -21,6 +21,7 @@ What changed in each release of the Heimdall protocol, the wire protocol and end
 
 ### Added
 
+- Local accounts: `set_local_account` makes an account local to its server, and `local_account` tells its devices whether it is, and whether the server's admins set it. Another server that asks about a local account or leaves it a note gets the answer for an account that does not exist. The server refuses a local account's requests that would reach another server, or a channel other servers can reach, with the new `LookupProblem::LocalAccount`. `ContactInfo::local_account` marks a contact on another server that a local account cannot reach.
 - `ChannelInfo::disconnected`: the account disconnected the channel. It stays a member, and its devices do not open the channel's room until it connects again.
 - `ChannelMakers::Admins`, written `"admins"`: a server lets only its Admins and Owners, and not its Moderators, create a kind of channel or put one on the public list.
 - `ChannelInfo::maker_name` is how the maker of a channel in an app's list is called there: "you", or the person's name as the app shows it.

@@ -158,6 +158,31 @@ does not take people from the asking server is answered as no channel
 (see "Which servers a channel takes people from"). So is a channel that
 lives on its server only (see "Channels on one server only").
 
+## Local accounts
+
+An account can be local to its server: its owner sets it
+(`set_local_account`), or the server's admins do, or the server starts
+new accounts that way. The server tells the account's devices with
+`local_account`, after `welcome` and when it changes.
+
+While an account is local:
+
+- `/directory` answers for its name exactly as for a name no account
+  has, and takes as long.
+- `/inbox` refuses a note for it with `no_such_inbox`, as for a name no
+  account has.
+- Its server sends no request to another server for it: no lookup, no
+  note, no public list, no request to join, and it opens no room that
+  another server hosts. A device that asks gets
+  `LookupProblem::LocalAccount` in the answer it would have got.
+- Its server opens no room for it that other servers can reach: a
+  channel that is not on one server only, or a room another server
+  follows.
+
+Nothing tells another server that an account is local, or that it was
+made local. Devices on other servers that hold a conversation with it
+from before see it as an account that is never there.
+
 ## Notes across servers
 
 A device leaves a sealed note for `kim@example.net` with the usual

@@ -406,6 +406,11 @@ pub struct ContactInfo {
     /// right now: nothing can be sent there until it is back.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub unreachable: bool,
+    /// The contact is on another server and this account is local to
+    /// its own ([`ServerMessage::LocalAccount`]): the contact stays in
+    /// the list and cannot be reached while that holds.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub local_account: bool,
 }
 
 impl ContactInfo {
@@ -1321,6 +1326,13 @@ pub enum ClientMessage {
     /// server to keep for it: the person's level of [`Retention`]. Kept with
     /// the account; answered with `Keep`.
     SetKeep { keep: Retention },
+    /// Make this account local to its server (`on`), or let it reach
+    /// other servers again. A local account is not found from another
+    /// server and takes nothing from one, and it cannot reach other
+    /// servers or be in a channel that other servers can reach
+    /// ([`ServerMessage::LocalAccount`]). Refused with an `Error` when
+    /// the server's admins set it: only they change it back.
+    SetLocalAccount { on: bool },
     /// Publish the account's profile (its display name and status
     /// message), sealed with the account's profile key, which only its
     /// devices, contacts and fellow members hold, and signed inside the
@@ -1633,6 +1645,19 @@ pub enum ServerMessage {
     Keep {
         keep: Retention,
     },
+    /// Whether this account is local to its server: sent after
+    /// `Welcome`, and to every connection of the account when it
+    /// changes. While `on`, other servers get the answer for an account
+    /// that does not exist when they ask about it or leave it a note,
+    /// and the server refuses the account's own requests that would
+    /// reach another server or a channel other servers can reach
+    /// ([`LookupProblem::LocalAccount`]). `locked` says the server's
+    /// admins set it, so [`ClientMessage::SetLocalAccount`] is refused.
+    LocalAccount {
+        on: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        locked: bool,
+    },
     /// Answer to `SetProfile`: the sealed profile is kept.
     ProfileSaved,
     /// Whom the account takes no notes from ([`ClientMessage::Block`]):
@@ -1909,6 +1934,9 @@ impl std::fmt::Debug for ClientMessage {
             ClientMessage::SetKeep { keep } => {
                 f.debug_struct("SetKeep").field("keep", keep).finish()
             }
+            ClientMessage::SetLocalAccount { on } => {
+                f.debug_struct("SetLocalAccount").field("on", on).finish()
+            }
             ClientMessage::SetProfile { data } => f
                 .debug_struct("SetProfile")
                 .field("data", &data.len())
@@ -2111,6 +2139,11 @@ impl std::fmt::Debug for ServerMessage {
             }
             ServerMessage::Keep { keep } => f.debug_struct("Keep").field("keep", keep).finish(),
             ServerMessage::ProfileSaved => f.write_str("ProfileSaved"),
+            ServerMessage::LocalAccount { on, locked } => f
+                .debug_struct("LocalAccount")
+                .field("on", on)
+                .field("locked", locked)
+                .finish(),
             ServerMessage::Blocked { people, domains } => f
                 .debug_struct("Blocked")
                 .field("people", people)
@@ -2682,6 +2715,11 @@ pub enum LookupProblem {
     /// The other server could not be reached, or did not answer in a way
     /// that makes sense. Worth trying again later.
     Unreachable,
+    /// The asker's account is local to its own server
+    /// ([`ServerMessage::LocalAccount`]): the server asks no other
+    /// server for it and opens no room for it that another server can
+    /// reach.
+    LocalAccount,
 }
 
 /// Events about rooms, sent in [`ServerMessage::Room`].
@@ -4420,6 +4458,55 @@ mod settings_tests {
         ] {
             assert!(now.changed(&bad).is_err(), "{bad:?}");
         }
+    }
+}
+
+#[cfg(test)]
+mod local_account_tests {
+    use super::*;
+
+    /// How the local-account messages are written, and that an older
+    /// list without the new field still reads.
+    #[test]
+    fn local_account_messages_are_written_plainly() {
+        let set = ClientMessage::SetLocalAccount { on: true };
+        assert_eq!(
+            serde_json::to_string(&set).unwrap(),
+            r#"{"type":"set_local_account","on":true}"#
+        );
+        let told = ServerMessage::LocalAccount {
+            on: true,
+            locked: false,
+        };
+        assert_eq!(
+            serde_json::to_string(&told).unwrap(),
+            r#"{"type":"local_account","on":true}"#
+        );
+        let locked: ServerMessage =
+            serde_json::from_str(r#"{"type":"local_account","on":true,"locked":true}"#).unwrap();
+        assert_eq!(
+            locked,
+            ServerMessage::LocalAccount {
+                on: true,
+                locked: true
+            }
+        );
+        assert_eq!(
+            serde_json::to_string(&LookupProblem::LocalAccount).unwrap(),
+            r#""local_account""#
+        );
+        let contact = ContactInfo {
+            name: "Kim".into(),
+            ..ContactInfo::default()
+        };
+        let written = serde_json::to_string(&contact).unwrap();
+        let contact: ContactInfo = serde_json::from_str(&written).unwrap();
+        assert!(!contact.local_account);
+        assert!(
+            !serde_json::to_string(&contact)
+                .unwrap()
+                .contains("local_account")
+        );
     }
 }
 
