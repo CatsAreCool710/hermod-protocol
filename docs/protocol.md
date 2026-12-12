@@ -440,6 +440,55 @@ of a channel's, with an admin's signature over `ticket revoke-all`. Both
 are answered with `tickets_revoked` and a `count`. A channel has at most
 100 open tickets.
 
+A server has a public list of channels. `channel_list` asks for it,
+this server's or with `domain` another's, and is answered with
+`channel_list`: up to 500 `channels` by name, and `more` if the server
+has more. Each has a `name`. A public channel has nothing else. An
+invite-only channel that its owner put on the list has `invite_only`,
+its `description` if it has one, and `requests` if its admins take
+requests to join.
+
+`list_channel` (`room`, `name`, `description`) puts an invite-only
+channel on the list, signed by one of its owners over `list NAME
+DESCRIPTION`, each base64url. The account must be one that may make
+public channels on the server (`ChannelRules::public`). The name must
+be free among the server's public and listed channels, and the
+description has at most 200 characters. Sent again, it changes them.
+`unlist_channel`, signed over `unlist`, takes the channel off. Both are
+answered with `channel_listed` to everyone in the room: the `room` and
+its `listing` (`name`, `description`), or none. A member's device gets
+`channel_listed` after `opened` too, for a channel that is listed. The
+channel stays invite-only: its key is random, its name is on the list
+only, and a new member needs a join ticket. `channel_find` answers the
+name of a listed channel with `invite_only`, and nobody joins it by
+name.
+
+`ask_to_join` (`name`, or `#Name@domain` for another server's channel)
+asks the admins of a listed channel to let the account in. It is
+answered with `asked` and a `result`: `sent`, `waiting` (asked before,
+no answer yet), `not_listed`, `closed` (the channel's rules have
+`no_join_requests`), `member`, or `too_many`. The channel's server
+keeps the asker's address and the time, for 30 days at most and 100 for
+one channel, and counts asking like leaving notes for the limits on how
+often. It sends `join_requests` (`room`, `waiting`: each `from` and
+`at`) to the channel's admins and owners in the room after `opened`
+and whenever the list changes. An admin's device lets the asker in
+with an invitation, which carries a join ticket for one account, or
+leaves the asker a note that says the request was declined (below).
+Either way it sends `answer_join_request` (`room`, `who`), signed by
+the admin over `join request WHO` (base64url), and the server takes
+the request off the list. The server is not told which it was. The
+same account can ask the same channel again a day later. Between
+servers, the asker's server passes `ask_to_join` to the server that
+hosts the channel with the asker's address, and passes the answer
+back.
+
+The note for a declined request is JSON, `{"kind":"join_declined",
+"hub":"example.org","channel":"General"}`, sealed to the asker's inbox
+key and left with `deliver` like an invitation. Nothing in it is signed
+and nothing names who declined. An app takes it only for a request it
+made and still waits on, and forgets the request.
+
 `open` carries the `ticket` (base64url) for an account that is not a
 member yet. The server counts one use and answers `opened`. Without a
 good ticket it answers `ticket_refused` with the `room` and `why`:

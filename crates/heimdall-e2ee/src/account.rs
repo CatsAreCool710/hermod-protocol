@@ -322,6 +322,15 @@ impl AccountSecret {
         heimdall_proto::report::ChannelReport::from_bytes(&plain)
     }
 
+    /// Opens a note from the inbox that says a request to join a channel
+    /// was declined ([`seal_join_declined`]). `None` for a note that is
+    /// not sealed to this account or is not such a note. Nothing in it
+    /// is signed: the app takes it only for a request it still waits on.
+    pub fn open_join_declined(&self, sealed: &[u8]) -> Option<heimdall_proto::JoinDeclined> {
+        let plain = Zeroizing::new(self.inbox().unseal(sealed).ok()?);
+        heimdall_proto::JoinDeclined::from_bytes(&plain)
+    }
+
     /// Opens an invitation from the inbox, for this account (`me`). Checks
     /// that it was meant for us, that the identity key it carries signed
     /// it, and that it names a hub: for a conversation between two
@@ -485,6 +494,22 @@ pub fn seal_channel_report(
     let key = BoxPublic::from_slice(&their_keys.inbox_key).map_err(|_| anyhow!("bad inbox key"))?;
     key.seal(&mut rand::rngs::OsRng, &bytes)
         .map_err(|_| anyhow!("could not seal the report"))
+}
+
+/// Seals the note that tells an account, whose published keys are
+/// `their_keys`, that its request to join a channel was declined. Only
+/// its devices can read it, and nothing in it or around it names who
+/// declined.
+pub fn seal_join_declined(
+    their_keys: &IdentityInfo,
+    note: &heimdall_proto::JoinDeclined,
+) -> anyhow::Result<Vec<u8>> {
+    if !their_keys.verify() {
+        bail!("the account's published keys do not check out");
+    }
+    let key = BoxPublic::from_slice(&their_keys.inbox_key).map_err(|_| anyhow!("bad inbox key"))?;
+    key.seal(&mut rand::rngs::OsRng, &note.to_bytes())
+        .map_err(|_| anyhow!("could not seal the note"))
 }
 
 /// A new recovery key: twelve words (BIP39, 128 random bits), for the
@@ -1027,6 +1052,15 @@ mod tests {
         let sealed = seal_channel_report(&sam.identity_info(), &report).unwrap();
         assert!(sealed.len() <= heimdall_proto::MAX_NOTE);
         assert_eq!(sam.open_channel_report(&sealed), Some(report.clone()));
+        // A declined request to join is its own kind of note: only the
+        // one it is for opens it, and it reads as nothing else.
+        let declined = heimdall_proto::JoinDeclined::new("a.example", "General");
+        let note = seal_join_declined(&sam.identity_info(), &declined).unwrap();
+        assert_eq!(sam.open_join_declined(&note), Some(declined.clone()));
+        assert_eq!(kim.open_join_declined(&note), None);
+        assert_eq!(sam.open_channel_report(&note), None);
+        assert!(sam.open_invite("sam@a.example", &note).is_err());
+        assert_eq!(sam.open_join_declined(&sealed), None);
         // Nobody else opens it, and it does not read as an invitation.
         assert_eq!(kim.open_channel_report(&sealed), None);
         assert!(sam.open_invite("sam@a.example", &sealed).is_err());

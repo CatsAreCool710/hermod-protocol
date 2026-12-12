@@ -723,6 +723,142 @@ pub fn ticket_revoke_action(id: u64) -> String {
 /// What a channel's admins sign to revoke all its join tickets.
 pub const TICKET_REVOKE_ALL_ACTION: &str = "ticket revoke-all";
 
+/// What a channel's owner signs to put an invite-only channel on its
+/// server's public list as `name` with `description`, as the action of
+/// [`keys::channel_admin_message`]. Each is written base64url, so
+/// neither can be taken for part of the other.
+pub fn list_channel_action(name: &str, description: &str) -> String {
+    format!(
+        "list {} {}",
+        to_b64(name.as_bytes()),
+        to_b64(description.as_bytes())
+    )
+}
+/// What a channel's owner signs to take it off the public list.
+pub const UNLIST_CHANNEL_ACTION: &str = "unlist";
+/// What a channel's admin signs to say the request of `who` to join
+/// was dealt with. `who` is the address as the server listed it.
+pub fn join_request_action(who: &str) -> String {
+    format!("join request {}", to_b64(who.as_bytes()))
+}
+
+/// The most characters of an invite-only channel's description on the
+/// public list.
+pub const MAX_CHANNEL_DESCRIPTION: usize = 200;
+/// The most channels one answer to [`RoomRequest::ChannelList`] holds.
+pub const MOST_LISTED_CHANNELS: usize = 500;
+/// The most requests to join that wait for one channel.
+pub const MOST_JOIN_REQUESTS: u32 = 100;
+/// How many days a request to join waits for an answer.
+pub const JOIN_REQUEST_DAYS: u64 = 30;
+/// How long after a request to join was dealt with, in seconds, before
+/// the same account may ask the same channel again.
+pub const ASK_AGAIN_SECONDS: u64 = 86_400;
+
+/// A channel on a server's public list ([`RoomEvent::ChannelList`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ListedChannel {
+    pub name: String,
+    /// What its owner wrote of an invite-only channel.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    /// Joined with an invitation only: its key is random, and the list
+    /// has its name because its owner put it there.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub invite_only: bool,
+    /// For an invite-only channel: its admins take requests to join
+    /// ([`RoomRequest::AskToJoin`]).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub requests: bool,
+}
+
+/// How an invite-only channel stands on its server's public list
+/// ([`RoomEvent::ChannelListed`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Listing {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+}
+
+/// A request to join an invite-only channel that waits for its admins
+/// ([`RoomEvent::JoinRequests`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct JoinRequest {
+    /// The address of the account that asks.
+    pub from: String,
+    /// Unix time it asked.
+    pub at: u64,
+}
+
+/// What became of [`RoomRequest::AskToJoin`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AskResult {
+    /// The channel's admins have the request.
+    Sent,
+    /// They had it already, and it still waits.
+    Waiting,
+    /// The server's public list has no invite-only channel of that
+    /// name.
+    NotListed,
+    /// The channel takes no requests to join.
+    Closed,
+    /// The account is one of the channel's members already.
+    Member,
+    /// Too many requests: from this account, or waiting for this
+    /// channel. Also when this account asked this channel before and
+    /// [`ASK_AGAIN_SECONDS`] have not passed since that was dealt with.
+    TooMany,
+}
+
+/// The note that tells an account its request to join an invite-only
+/// channel was declined. It is sealed to the account's inbox key and
+/// left in its inbox, as an invitation is; nothing in it is signed or
+/// names who declined. An app takes it only for a request it made and
+/// still waits on.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct JoinDeclined {
+    /// Always `join_declined`, so the note is not taken for another.
+    kind: String,
+    /// The domain of the server that hosts the channel.
+    pub hub: String,
+    /// The channel's name on that server's public list.
+    pub channel: String,
+}
+
+impl JoinDeclined {
+    const KIND: &'static str = "join_declined";
+
+    pub fn new(hub: &str, channel: &str) -> JoinDeclined {
+        JoinDeclined {
+            kind: Self::KIND.into(),
+            hub: hub.to_ascii_lowercase(),
+            channel: channel.into(),
+        }
+    }
+
+    pub fn to_bytes(&self) -> Vec<u8> {
+        serde_json::to_vec(self).unwrap_or_default()
+    }
+
+    /// Reads one from an opened note. `None` unless it is such a note.
+    pub fn from_bytes(bytes: &[u8]) -> Option<JoinDeclined> {
+        if bytes.len() > 1024 {
+            return None;
+        }
+        serde_json::from_slice::<JoinDeclined>(bytes)
+            .ok()
+            .filter(|note| {
+                note.kind == Self::KIND
+                    && !note.hub.is_empty()
+                    && !note.channel.is_empty()
+                    && note.channel.chars().count() <= 64
+            })
+    }
+}
+
 /// A link that adds a channel: its server's domain, its name, and for an
 /// invite-only channel its key and a join ticket. The key alone lets
 /// nobody new in: the server that hosts the channel takes a new member
@@ -1987,6 +2123,57 @@ pub enum RoomRequest {
     Directory { name: String },
     /// Look up a channel in the directory.
     ChannelFind { name: String },
+    /// Ask for a server's public list of channels: this server's, or
+    /// that of `domain`. Answered with [`RoomEvent::ChannelList`].
+    ChannelList {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        domain: Option<String>,
+    },
+    /// Put the invite-only channel `room` on its server's public list as
+    /// `name`, with `description` if any. `signature` is one of the
+    /// channel's owners' over [`list_channel_action`]. The channel stays
+    /// invite-only: its key, its join tickets and its limit on members
+    /// are as before. The server learns the name and the description,
+    /// and gives them to whoever asks for the list. Only an account that
+    /// may make public channels on the server may list one. Sent again,
+    /// it changes the name or the description. Answered with
+    /// [`RoomEvent::ChannelListed`] to everyone in the room, or an
+    /// `Error` naming `room` and `list_channel`.
+    ListChannel {
+        room: String,
+        name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        description: Option<String>,
+        #[serde(with = "serde_with::As::<crate::B64>")]
+        signature: Vec<u8>,
+    },
+    /// Take `room` off the public list: `signature` is one of the
+    /// channel's owners' over [`UNLIST_CHANNEL_ACTION`]. Requests to
+    /// join that still wait are dropped.
+    UnlistChannel {
+        room: String,
+        #[serde(with = "serde_with::As::<crate::B64>")]
+        signature: Vec<u8>,
+    },
+    /// Ask the admins of the listed invite-only channel `name` to let
+    /// this account in: a name on this server's list, or
+    /// `#Name@domain` for another server's. The channel's server keeps
+    /// the request, with the account's address and the time, and shows
+    /// it to the channel's admins ([`RoomEvent::JoinRequests`]). Nothing
+    /// tells the asker who they are. Answered with
+    /// [`RoomEvent::Asked`].
+    AskToJoin { name: String },
+    /// Say the request of `who` to join `room` was dealt with, so it
+    /// waits for no admin any more: `signature` is one of the channel's
+    /// admins' or owners' over [`join_request_action`]. The server is
+    /// not told whether the account was let in. The admin's device lets
+    /// it in with an invitation, or leaves it a [`JoinDeclined`] note.
+    AnswerJoinRequest {
+        room: String,
+        who: String,
+        #[serde(with = "serde_with::As::<crate::B64>")]
+        signature: Vec<u8>,
+    },
     /// Put a new channel in the directory. `roster` is its first roster
     /// of admins ([`moderation::Roster`]), naming its creator and signed
     /// with the creator's identity key, for the room the name gives.
@@ -2431,8 +2618,54 @@ pub enum RoomEvent {
         name: Option<String>,
         #[serde(default)]
         created: bool,
+        /// The name is that of an invite-only channel on the server's
+        /// public list: it is joined with an invitation, which
+        /// [`RoomRequest::AskToJoin`] asks for, never by its name.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        invite_only: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         problem: Option<LookupProblem>,
+    },
+    /// Answer to [`RoomRequest::ChannelList`]: the public channels of
+    /// this server, or of `domain`, and the invite-only channels their
+    /// owners listed, by name. `more` says the server has more than
+    /// fit ([`MOST_LISTED_CHANNELS`]). For a server that could not be
+    /// asked, `problem` says why.
+    ChannelList {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        domain: Option<String>,
+        #[serde(default)]
+        channels: Vec<ListedChannel>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        more: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        problem: Option<LookupProblem>,
+    },
+    /// How `room` stands on its server's public list: sent to everyone
+    /// in the room when that changes, and after `Opened` for a channel
+    /// that is listed. `listing` is `None` once it is off the list.
+    ChannelListed {
+        room: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        listing: Option<Listing>,
+    },
+    /// Answer to [`RoomRequest::AskToJoin`]. For a channel on a server
+    /// that could not be asked, `problem` says why and `result` is
+    /// `None`.
+    Asked {
+        name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        result: Option<AskResult>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        problem: Option<LookupProblem>,
+    },
+    /// The requests to join `room` that wait: sent to the channel's
+    /// admins and owners in the room after `Opened` if any wait, and
+    /// whenever the list changes.
+    JoinRequests {
+        room: String,
+        #[serde(default)]
+        waiting: Vec<JoinRequest>,
     },
     /// The note was left.
     Delivered { to: String },
@@ -4191,6 +4424,80 @@ mod tests {
     }
 
     #[test]
+    fn the_public_list_and_requests_to_join() {
+        let list = RoomEvent::ChannelList {
+            domain: None,
+            channels: vec![
+                ListedChannel {
+                    name: "General".into(),
+                    description: Some("Where we plan the week".into()),
+                    invite_only: true,
+                    requests: true,
+                },
+                ListedChannel {
+                    name: "Lobby".into(),
+                    description: None,
+                    invite_only: false,
+                    requests: false,
+                },
+            ],
+            more: false,
+            problem: None,
+        };
+        let json = serde_json::to_string(&list).unwrap();
+        assert_eq!(
+            json,
+            r#"{"type":"channel_list","channels":[{"name":"General","description":"Where we plan the week","invite_only":true,"requests":true},{"name":"Lobby"}]}"#
+        );
+        assert_eq!(serde_json::from_str::<RoomEvent>(&json).unwrap(), list);
+        let ask = RoomRequest::AskToJoin {
+            name: "#General@example.org".into(),
+        };
+        assert_eq!(
+            serde_json::to_string(&ask).unwrap(),
+            r##"{"type":"ask_to_join","name":"#General@example.org"}"##
+        );
+        let asked = RoomEvent::Asked {
+            name: "General".into(),
+            result: Some(AskResult::TooMany),
+            problem: None,
+        };
+        assert_eq!(
+            serde_json::to_string(&asked).unwrap(),
+            r#"{"type":"asked","name":"General","result":"too_many"}"#
+        );
+        // What an owner signs keeps the name and the description apart.
+        assert_ne!(
+            list_channel_action("a b", "c"),
+            list_channel_action("a", "b c")
+        );
+        assert_eq!(list_channel_action("General", ""), "list R2VuZXJhbA ");
+        assert_eq!(
+            join_request_action("kim@example.net"),
+            "join request a2ltQGV4YW1wbGUubmV0"
+        );
+
+        // The note that says a request was declined is only that.
+        let note = JoinDeclined::new("Example.ORG", "General");
+        assert_eq!(note.hub, "example.org");
+        let bytes = note.to_bytes();
+        assert_eq!(JoinDeclined::from_bytes(&bytes), Some(note));
+        for not_one in [
+            r#"{"kind":"invitation","hub":"example.org","channel":"General"}"#,
+            r#"{"kind":"join_declined","hub":"","channel":"General"}"#,
+            r#"{"kind":"join_declined","hub":"example.org","channel":""}"#,
+            r#"{"kind":"join_declined","hub":"example.org","channel":"General","more":1}"#,
+            r#"{"hub":"example.org","channel":"General"}"#,
+        ] {
+            assert_eq!(
+                JoinDeclined::from_bytes(not_one.as_bytes()),
+                None,
+                "{not_one}"
+            );
+        }
+    }
+
+    #[test]
     fn channel_links_round_trip() {
         let public = ChannelLink {
             domain: "example.org".into(),
@@ -4973,6 +5280,7 @@ mod tests {
             query: "#General@example.net".into(),
             name: None,
             created: false,
+            invite_only: false,
             problem: Some(LookupProblem::Unreachable),
         };
         let json = serde_json::to_string(&channel).unwrap();

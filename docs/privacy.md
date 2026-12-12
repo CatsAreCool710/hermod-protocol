@@ -353,6 +353,17 @@ the account's devices, since the inbox is the account's own.
   when that account joins.
   When a channel moves to a new key, the server knows which room it came
   from and went to, so it can tell the two are the same channel.
+- For an invite-only channel that its owner put on the public list: the
+  name and the description the owner gave, which it shows to every
+  account that asks for the list, on this server and on servers it
+  talks to. The channel's key, what is said and written in it, and its
+  welcome message stay unknown to the server. For each request to join
+  it keeps the asker's address and the time, until one of the channel's
+  admins deals with it or 30 days pass, and then for a day more that a
+  request was dealt with, so the same account does not ask at once
+  again. It is not told whether the asker was let in or declined; it
+  learns of a join when the account opens the channel with its ticket.
+  The asker is not told who the channel's admins are.
 - When a conversation's stored text and voice messages were sent and how big
   they are, for as long as they are kept (see Stored history). Live, as
   with talk, it sees who sends a message or a nudge to which room.

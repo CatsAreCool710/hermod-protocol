@@ -550,6 +550,15 @@ to join those from contacts they verified at once. The rules say whether
 the channel is invite-only (`Policy.private`), and the server refuses
 rules that change that.
 
+An owner can put an invite-only channel on its server's public list,
+with its name and a short description. That tells the server, and
+everyone who reads the list, those two things and nothing else: the key
+stays random and unknown to the server, and nobody joins by the name.
+Someone who finds the channel there asks to join. The channel's server
+shows the request to the channel's admins, and one of them lets the
+asker in with an ordinary sealed invitation, or declines with a sealed
+note that names nobody.
+
 The key alone lets nobody new in. A new member needs a **join ticket**
 as well: 16 random bytes that the inviting device makes and keeps to
 itself. The device tells the channel's server only the ticket's hash

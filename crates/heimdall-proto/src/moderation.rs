@@ -102,6 +102,11 @@ pub struct Policy {
     /// to it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub no_member_invites: bool,
+    /// The channel takes no requests to join
+    /// ([`crate::RoomRequest::AskToJoin`]) while it is on its server's
+    /// public list. Its server holds askers to it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_join_requests: bool,
 }
 
 /// How clearly voice is sent, from least data to most. Every quality is

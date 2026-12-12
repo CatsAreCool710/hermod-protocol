@@ -20,6 +20,8 @@ What changed in each release of the Heimdall protocol, the wire protocol and end
 
 ### Added
 
+- A server's public list of channels: `channel_list` and its answer, with each public channel's name. An owner puts an invite-only channel on it with `list_channel` (name and description, signed) and takes it off with `unlist_channel`; members are told with `channel_listed`. `channel_find` marks such a name `invite_only`.
+- Requests to join a listed invite-only channel: `ask_to_join`, answered with `asked`; `join_requests` for the channel's admins; `answer_join_request`; the sealed `JoinDeclined` note (`seal_join_declined`, `open_join_declined`); and `Policy::no_join_requests`, with which a channel's admins take none.
 - Join tickets for invite-only channels: `JoinTicket`, `create_ticket`, `list_tickets`, `revoke_ticket`, `revoke_tickets`, the `ticket` of `open`, and the answers `ticket_created`, `tickets`, `tickets_revoked` and `ticket_refused`. A ticket can end after a time and after a number of uses, and can have a label. The server that hosts the channel keeps only its hash.
 - `Policy::no_member_invites`: a channel's admins can keep the making of join tickets to its staff.
 - `set_channel_members`: the server's admins give one channel its own number of members it may have, or put it back on the server's number for its kind. The staff's list of channels shows it as `members_most`.
