@@ -565,7 +565,13 @@ share.
   out** of the room, nudging the channel, setting the welcome message,
   deleting a stored item and moving the channel: signed together with the
   connection's challenge, so they cannot be replayed on another
-  connection.
+  connection. For a channel that another server hosts, the admin's own
+  server passes the request on, so the signature also covers the hosting
+  server's domain, the admin's address and the time. The hosting server
+  takes it only from that account, within 2 minutes of its own clock,
+  and once: the admin's own server cannot use it for anyone or anything
+  else (see [federation.md](federation.md), "A channel's staff on other
+  servers").
 
 Every signature names its signer's key, or is checked against each
 admin's key in turn, so what an admin did can be traced to that admin.
