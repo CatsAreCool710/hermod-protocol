@@ -960,14 +960,24 @@ pub enum ClientMessage {
     /// `quoted` is what was said, copied out by the reporter as plain
     /// text, never the signed message: a report cannot prove who said
     /// what, so it cannot be used against someone outside the server.
-    /// Answered with `Reported`.
+    /// `hub` is the domain of the server that hosts `room`, if it is
+    /// another. `forward` lets this server's staff pass the report on
+    /// to the staff of the server the person is on or of the one that
+    /// hosts the conversation; it goes without the reporter's address
+    /// unless `forward_with_name` is set too. Answered with `Reported`.
     Report {
         about: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         room: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        hub: Option<String>,
         reason: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         quoted: Option<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        forward: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        forward_with_name: bool,
     },
     /// Talk to Echo.
     EchoStart,
@@ -1462,14 +1472,20 @@ impl std::fmt::Debug for ClientMessage {
             ClientMessage::Report {
                 about,
                 room,
+                hub,
                 reason,
                 quoted,
+                forward,
+                forward_with_name,
             } => f
                 .debug_struct("Report")
                 .field("about", about)
                 .field("room", room)
+                .field("hub", hub)
                 .field("reason", &reason.len())
                 .field("quoted", &quoted.as_ref().map(String::len))
+                .field("forward", forward)
+                .field("forward_with_name", forward_with_name)
                 .finish(),
             ClientMessage::BotRequest { bot, about } => f
                 .debug_struct("BotRequest")
@@ -2499,6 +2515,14 @@ pub enum AdminRequest {
     DismissReport {
         id: i64,
     },
+    /// Pass a report on to the staff of the server the person it is
+    /// about is on or, if they are on this one, of the server that hosts
+    /// the conversation it happened in. Only a report whose reporter allowed
+    /// it ([`Report::forward`]), and only once. It goes as a
+    /// [`federation::ForwardedReport`].
+    ForwardReport {
+        id: i64,
+    },
 }
 
 /// A place on the server's staff, from least to most. Each role may do
@@ -2567,7 +2591,8 @@ pub const MAX_REPORT_TEXT: usize = 2000;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Report {
     pub id: i64,
-    /// The reporter's full address.
+    /// The reporter's full address. Empty for a report another server
+    /// passed on without it.
     pub from: String,
     /// Whom it is about.
     pub about: String,
@@ -2582,6 +2607,40 @@ pub struct Report {
     pub quoted: Option<String>,
     /// Unix time.
     pub at: i64,
+    /// The reporter lets this server's staff pass it on to the staff of
+    /// another server.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub forward: bool,
+    /// If it is passed on, the reporter's address goes with it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub forward_with_name: bool,
+    /// The domain of the server that hosts `room`, if it is another.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hub: Option<String>,
+    /// The domain of the server whose staff passed it on to this one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub forwarded_by: Option<String>,
+    /// The domain of the server it was passed on to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub passed_to: Option<String>,
+}
+
+impl Report {
+    /// The domain of the server a report can be passed on to: the one
+    /// the person it is about is on or, if that is `domain`, this
+    /// server's own, the one that hosts the conversation it happened
+    /// in. None if both are here, or it came from another server
+    /// itself.
+    pub fn other_server(&self, domain: &str) -> Option<String> {
+        if self.forwarded_by.is_some() {
+            return None;
+        }
+        split_address(&self.about)
+            .1
+            .filter(|d| !d.eq_ignore_ascii_case(domain))
+            .or(self.hub.as_deref())
+            .map(str::to_lowercase)
+    }
 }
 
 /// Who may make a kind of channel.
@@ -2677,7 +2736,8 @@ impl AdminRequest {
             | AdminRequest::CloseChannel { .. }
             | AdminRequest::RemoveFromChannel { .. }
             | AdminRequest::AllowInChannel { .. }
-            | AdminRequest::DismissReport { .. } => ServerRole::Moderator,
+            | AdminRequest::DismissReport { .. }
+            | AdminRequest::ForwardReport { .. } => ServerRole::Moderator,
         }
     }
 }
@@ -3362,6 +3422,66 @@ mod settings_tests {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_report_goes_to_the_server_of_the_person_or_else_of_the_conversation() {
+        let report = |about: &str, hub: Option<&str>| Report {
+            id: 1,
+            from: "kim@example.org".into(),
+            about: about.into(),
+            room: None,
+            channel: None,
+            reason: "spam".into(),
+            quoted: None,
+            at: 0,
+            forward: true,
+            forward_with_name: false,
+            hub: hub.map(str::to_string),
+            forwarded_by: None,
+            passed_to: None,
+        };
+        let to = |r: &Report| r.other_server("example.org");
+        assert_eq!(to(&report("sam@example.org", None)), None);
+        assert_eq!(
+            to(&report("sam@Example.NET", Some("example.edu"))).as_deref(),
+            Some("example.net")
+        );
+        assert_eq!(
+            to(&report("sam@EXAMPLE.org", Some("example.edu"))).as_deref(),
+            Some("example.edu")
+        );
+        // One that came from another server is not passed on again.
+        let mut passed = report("sam@example.net", None);
+        passed.forwarded_by = Some("example.com".into());
+        assert_eq!(to(&passed), None);
+        // What it says stays out of logs.
+        let forwarded = federation::ForwardedReport {
+            about: "sam@example.net".into(),
+            from: Some("kim@example.org".into()),
+            room: None,
+            channel: None,
+            reason: "a secret reason".into(),
+            quoted: Some("a secret quote".into()),
+            at: 0,
+        };
+        let shown = format!("{forwarded:?}");
+        assert!(
+            !shown.contains("secret") && !shown.contains("kim@"),
+            "{shown}"
+        );
+        // Unless asked, nothing says it may be passed on.
+        let json = r#"{"type":"report","about":"sam@example.net","reason":"spam"}"#;
+        let ClientMessage::Report {
+            forward,
+            forward_with_name,
+            hub,
+            ..
+        } = serde_json::from_str(json).unwrap()
+        else {
+            panic!("not a report");
+        };
+        assert!(!forward && !forward_with_name && hub.is_none());
+    }
 
     #[test]
     fn every_server_role_and_channel_maker_reads_back_from_its_word() {

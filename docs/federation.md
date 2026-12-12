@@ -98,6 +98,7 @@ All but the last are `POST`, with a JSON body, under `endpoint`.
 | `/directory` | `DirectoryQuery` | `DirectoryAnswer` | What the receiver publishes of up to 32 of its accounts: keys, device certificates, the signed device list, the sealed profile. |
 | `/channel` | `ChannelQuery` | `ChannelAnswer` | Whether the receiver has a public channel by that name, and how it is spelled. |
 | `/inbox` | `Note` | `{}` | Leaves a sealed note, such as an invitation, in the inbox of one of the receiver's accounts. |
+| `/report` | `ForwardedReport` | `{}` | Passes a report on to the receiver's staff, because the person it is about or the conversation it happened in is on the receiver (below). |
 | `/deliver` | `Deliveries` | `DeliveriesAnswer` | What happened in rooms the sender hosts, for the receiver to keep for its own people (below). |
 | `/since` | `DeliveriesAnswer` | `{}` | The sender has every delivery up to that one. The receiver sends what waits for it now. |
 | `/wake` | `Wake` | `{}` | Someone started talking in a room the sender hosts. The receiver wakes its people's devices that watch the room. Sent to a follower with no live link, at most once a minute for a room. |
@@ -175,6 +176,47 @@ The server answers every device of the account with `blocked`, the two
 lists in full. It sends the same after login when either list has
 entries. An account may block up to 500 people and servers, and not its
 own server. Blocks apply to notes from the account's own server too.
+
+## Reports across servers
+
+Someone reports a person to the staff of their own server, never to
+another server. The `report` request says whether those staff may pass
+it on: `forward`, and `forward_with_name` if the reporter's address may
+go with it. `hub` names the server that hosts the conversation it
+happened in, if that is another.
+
+```json
+{ "type": "report", "about": "sam@example.net", "room": "...",
+  "hub": "example.net", "reason": "...", "quoted": "...", "forward": true }
+```
+
+A moderator who decides to pass it on sends `forward_report` with the
+report's `id`, or the operator runs `heimdall-server report forward ID`.
+The server refuses unless the reporter set `forward`, and passes a
+report on once. It goes to the server the person it is about is on. If
+that person is on the reporter's own server, it goes to the server that
+hosts the conversation. The server sends `/report`:
+
+```json
+{ "about": "sam@example.net", "room": "...", "reason": "...",
+  "quoted": "...", "at": 1765400000 }
+```
+
+- `from` is the reporter's address, and is there only if the reporter
+  set `forward_with_name`. Its domain must be the signing server's.
+- `room` is there only when the receiver hosts the conversation.
+  `channel` names a public channel that the sender hosts, as
+  `Name@domain`. A conversation that neither server hosts is not named.
+- `reason` and `quoted` are plain text the reporter wrote or copied, at
+  most 2000 characters each. A report never carries a signed message,
+  so it proves nothing about who said what.
+- The receiver takes a report only about one of its own accounts or a
+  room it hosts. Anything else is refused with status 400 and `that
+  report is about nothing on this server`. A report about an account
+  it does not have is answered like one that was kept, and dropped.
+- The receiver keeps it with its own reports, with the sender's domain
+  as `forwarded_by`, and holds each server to a number of reports an
+  hour.
 
 ## Rooms on another server
 

@@ -284,6 +284,53 @@ impl std::fmt::Debug for Note {
     }
 }
 
+/// The body of `POST /s2s/1/report`: a report that someone made to the
+/// sending server's staff, which they pass on to the answering server's
+/// because the person it is about, or the channel it happened in, is
+/// there. It is a claim, as every report is: it carries no signed
+/// message, so it proves nothing about who said what. The sending server
+/// takes out who made it unless they chose otherwise, and names nobody
+/// else. Its `Debug` leaves out what it says.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ForwardedReport {
+    /// The full address of the person it is about.
+    pub about: String,
+    /// The reporter's address, on the sending server, if they chose to
+    /// be named.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
+    /// The conversation it happened in, if the answering server hosts
+    /// it. A conversation that neither server hosts is not named.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub room: Option<String>,
+    /// The public channel it happened in, if the sending server hosts
+    /// it: `Name@domain`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub channel: Option<String>,
+    /// What the reporter says happened: at most
+    /// [`crate::MAX_REPORT_TEXT`] characters.
+    pub reason: String,
+    /// What was said, as the reporter copied it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quoted: Option<String>,
+    /// When the report was made: Unix time.
+    pub at: i64,
+}
+
+impl std::fmt::Debug for ForwardedReport {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ForwardedReport")
+            .field("about", &self.about)
+            .field("from", &self.from.is_some())
+            .field("room", &self.room)
+            .field("channel", &self.channel)
+            .field("reason", &self.reason.len())
+            .field("quoted", &self.quoted.as_ref().map(String::len))
+            .field("at", &self.at)
+            .finish()
+    }
+}
+
 /// The path of the live link under the server-to-server API: a WebSocket
 /// whose upgrade request is signed like any other request.
 pub const LINK_PATH: &str = "/ws";
@@ -528,6 +575,9 @@ pub mod refusal {
     /// Status 404 to a note: there is no such account, or its inbox is
     /// full.
     pub const NO_SUCH_INBOX: &str = "no inbox takes that";
+    /// A forwarded report about nobody and no channel of the answering
+    /// server's.
+    pub const NOT_ABOUT_HERE: &str = "that report is about nothing on this server";
     /// On the live link: the frame is not one this side takes, or names
     /// an account that is not the sender's.
     pub const BAD_FRAME: &str = "not a frame this server takes";
