@@ -2949,6 +2949,12 @@ pub enum RoomEvent {
     },
     /// Answer to `PrivateChannelCreate`: the invite-only channel is made.
     PrivateChannel { room: String },
+    /// Other servers can reach the channel in `room`
+    /// ([`Reach::Federated`]). Sent after `Opened` to an account of the
+    /// channel's own server; a channel it is not sent for lives on that
+    /// server only. Accounts of other servers are not sent it: every
+    /// channel they open is one they can reach.
+    ChannelOpen { room: String },
     /// A copy of a channel's welcome message, sealed with the room's keys
     /// of `epoch`: every copy kept, after `Opened`, and each new one as it
     /// is kept. Several may come for one room.
