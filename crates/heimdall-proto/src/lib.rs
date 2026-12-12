@@ -2272,6 +2272,13 @@ pub enum RoomEvent {
     /// channel when it is suspended; the room is then closed for this
     /// connection. Its history and its encrypted group are kept.
     ChannelSuspended { room: String, server: String },
+    /// The channel has as many members as the server that hosts it
+    /// allows one channel ([`ChannelRules::private_members`],
+    /// [`ChannelRules::public_members`], or the channel's own number
+    /// from [`AdminRequest::SetChannelMembers`]), and this account is
+    /// not one of them. Sent instead of `Opened`. `members` is how many
+    /// it has.
+    ChannelFull { room: String, members: u32 },
     /// A channel admin put this connection out of the room.
     Kicked { room: String },
     /// Another connection opened the room.
@@ -2735,6 +2742,15 @@ pub enum AdminRequest {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         most: Option<u32>,
     },
+    /// Give one channel this server hosts its own number of members it
+    /// may have, in place of [`ChannelRules::private_members`] or
+    /// [`ChannelRules::public_members`]: `most` of 0 is no limit, and
+    /// none goes back to the server's number for its kind.
+    SetChannelMembers {
+        room: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        most: Option<u32>,
+    },
 }
 
 /// A place on the server's staff, from least to most. Each role may do
@@ -2786,6 +2802,11 @@ pub struct ServerChannel {
     pub owners: Vec<String>,
     /// Accounts that opened it in the last [`ACTIVE_MEMBER_DAYS`] days.
     pub members: u32,
+    /// The channel's own number of members it may have, where the
+    /// server's admins gave it one ([`AdminRequest::SetChannelMembers`]);
+    /// 0 is no limit. None follows the server's number for its kind.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub members_most: Option<u32>,
     /// Connections in it now, not counting anyone invisible.
     pub online: u32,
     /// Accounts the server keeps out of it: the names of this server's
@@ -2798,7 +2819,8 @@ pub struct ServerChannel {
 }
 
 /// Days an account that opened a channel counts as one of its members,
-/// for [`ChannelRules::members`].
+/// for [`ChannelRules::private_members`] and
+/// [`ChannelRules::public_members`].
 pub const ACTIVE_MEMBER_DAYS: u32 = 30;
 
 /// Who may make a kind of channel.
@@ -2861,6 +2883,12 @@ pub struct ChannelPool {
 /// unless the owners set another number.
 pub const PRIVATE_CHANNELS_PER_ACCOUNT: u32 = 25;
 
+/// Most members of one invite-only channel, as a server starts.
+pub const PRIVATE_CHANNEL_MEMBERS: u32 = 100;
+
+/// Most members of one public channel, as a server starts.
+pub const PUBLIC_CHANNEL_MEMBERS: u32 = 1000;
+
 /// The server's rules for channels, set by its owners.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChannelRules {
@@ -2880,10 +2908,14 @@ pub struct ChannelRules {
     /// account another number.
     #[serde(default = "ChannelRules::private_pool")]
     pub private_per_account: u32,
-    /// Most members of one channel ([`ServerChannel::members`]); 0 for no
-    /// limit.
-    #[serde(default)]
-    pub members: u32,
+    /// Most members of one invite-only channel
+    /// ([`ServerChannel::members`]); 0 for no limit. The server's admins
+    /// can give one channel another number.
+    #[serde(default = "ChannelRules::private_cap")]
+    pub private_members: u32,
+    /// Most members of one public channel; 0 for no limit.
+    #[serde(default = "ChannelRules::public_cap")]
+    pub public_members: u32,
     /// Public channels everyone joins once ([`ServerMessage::Welcome`]).
     /// None unless the owners name some.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -2898,6 +2930,24 @@ impl ChannelRules {
     fn private_pool() -> u32 {
         PRIVATE_CHANNELS_PER_ACCOUNT
     }
+
+    fn private_cap() -> u32 {
+        PRIVATE_CHANNEL_MEMBERS
+    }
+
+    fn public_cap() -> u32 {
+        PUBLIC_CHANNEL_MEMBERS
+    }
+
+    /// Most members of one channel of a kind, unless the channel has its
+    /// own number; 0 for no limit.
+    pub fn members(&self, private: bool) -> u32 {
+        if private {
+            self.private_members
+        } else {
+            self.public_members
+        }
+    }
 }
 
 impl Default for ChannelRules {
@@ -2907,7 +2957,8 @@ impl Default for ChannelRules {
             private: ChannelMakers::default(),
             per_account: 0,
             private_per_account: Self::private_pool(),
-            members: 0,
+            private_members: Self::private_cap(),
+            public_members: Self::public_cap(),
             auto_join: Vec::new(),
         }
     }
@@ -2939,7 +2990,8 @@ impl AdminRequest {
             | AdminRequest::SetMotd { .. }
             | AdminRequest::BlockName { .. }
             | AdminRequest::UnblockName { .. }
-            | AdminRequest::SetPrivateChannels { .. } => ServerRole::Admin,
+            | AdminRequest::SetPrivateChannels { .. }
+            | AdminRequest::SetChannelMembers { .. } => ServerRole::Admin,
             AdminRequest::State
             | AdminRequest::Channels
             | AdminRequest::CloseChannel { .. }
@@ -3041,9 +3093,14 @@ impl ServerSettings {
             return Err("a server's name is one line, trimmed".into());
         }
         let c = &self.channels;
-        if [c.per_account, c.private_per_account, c.members]
-            .iter()
-            .any(|limit| *limit > MOST_CHANNEL_LIMIT)
+        if [
+            c.per_account,
+            c.private_per_account,
+            c.private_members,
+            c.public_members,
+        ]
+        .iter()
+        .any(|limit| *limit > MOST_CHANNEL_LIMIT)
         {
             return Err(format!(
                 "channel limits can be at most {MOST_CHANNEL_LIMIT}, or 0 for none"
@@ -3108,8 +3165,11 @@ impl ServerSettings {
         if let Some(v) = change.private_channels_per_account {
             c.private_per_account = v;
         }
-        if let Some(v) = change.members_per_channel {
-            c.members = v;
+        if let Some(v) = change.private_members_per_channel {
+            c.private_members = v;
+        }
+        if let Some(v) = change.public_members_per_channel {
+            c.public_members = v;
         }
         if let Some(v) = &change.auto_join {
             c.auto_join = v.clone();
@@ -3155,8 +3215,12 @@ pub struct SettingsChange {
     /// Most invite-only channels one account may have; 0 for no limit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub private_channels_per_account: Option<u32>,
+    /// Most members of one invite-only channel; 0 for no limit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub members_per_channel: Option<u32>,
+    pub private_members_per_channel: Option<u32>,
+    /// Most members of one public channel; 0 for no limit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub public_members_per_channel: Option<u32>,
     /// The whole list, replacing the one before; empty for none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auto_join: Option<Vec<String>>,
@@ -3177,7 +3241,8 @@ impl SettingsChange {
             || self.private_channels.is_some()
             || self.channels_per_account.is_some()
             || self.private_channels_per_account.is_some()
-            || self.members_per_channel.is_some()
+            || self.private_members_per_channel.is_some()
+            || self.public_members_per_channel.is_some()
             || self.auto_join.is_some()
     }
 
@@ -3596,6 +3661,49 @@ mod settings_tests {
             serde_json::from_str::<ChannelRules>("{}").unwrap(),
             ChannelRules::default()
         );
+        // Members: 100 in an invite-only channel and 1,000 in a public
+        // one as a server starts, each changed on its own. The one
+        // number rules had before is not read.
+        let rules = ChannelRules::default();
+        assert_eq!((rules.members(true), rules.members(false)), (100, 1000));
+        let before: ChannelRules = serde_json::from_str(r#"{"members":7}"#).unwrap();
+        assert_eq!(before, rules);
+        let capped = settings()
+            .changed(&SettingsChange {
+                private_members_per_channel: Some(0),
+                public_members_per_channel: Some(50),
+                ..SettingsChange::default()
+            })
+            .unwrap();
+        assert_eq!(
+            (
+                capped.channels.private_members,
+                capped.channels.public_members
+            ),
+            (0, 50)
+        );
+        assert!(
+            SettingsChange {
+                public_members_per_channel: Some(1),
+                ..SettingsChange::default()
+            }
+            .channels()
+        );
+        // A full channel says how many members it has, and one channel's
+        // own number is for admins to set.
+        let full = RoomEvent::ChannelFull {
+            room: "r".into(),
+            members: 100,
+        };
+        let json = serde_json::to_string(&full).unwrap();
+        assert!(json.contains(r#""channel_full""#), "{json}");
+        assert_eq!(serde_json::from_str::<RoomEvent>(&json).unwrap(), full);
+        let own = AdminRequest::SetChannelMembers {
+            room: "r".into(),
+            most: None,
+        };
+        assert_eq!(own.needs(), ServerRole::Admin);
+        assert!(!serde_json::to_string(&own).unwrap().contains("most"));
         let pool_too_big = SettingsChange {
             private_channels_per_account: Some(MOST_CHANNEL_LIMIT + 1),
             ..SettingsChange::default()
@@ -3626,11 +3734,18 @@ mod settings_tests {
             ..SettingsChange::default()
         };
         assert!(settings().changed(&too_many).is_err());
-        let too_big = SettingsChange {
-            members_per_channel: Some(MOST_CHANNEL_LIMIT + 1),
-            ..SettingsChange::default()
-        };
-        assert!(settings().changed(&too_big).is_err());
+        for too_big in [
+            SettingsChange {
+                private_members_per_channel: Some(MOST_CHANNEL_LIMIT + 1),
+                ..SettingsChange::default()
+            },
+            SettingsChange {
+                public_members_per_channel: Some(MOST_CHANNEL_LIMIT + 1),
+                ..SettingsChange::default()
+            },
+        ] {
+            assert!(settings().changed(&too_big).is_err());
+        }
         let bad_name = SettingsChange {
             auto_join: Some(vec!["".into()]),
             ..SettingsChange::default()
@@ -3920,6 +4035,7 @@ mod tests {
         let channel: ServerChannel =
             serde_json::from_str(r#"{"room":"r","created_at":1,"members":2,"online":1}"#).unwrap();
         assert!(!channel.suspended);
+        assert_eq!(channel.members_most, None);
         assert!(
             !serde_json::to_string(&channel)
                 .unwrap()

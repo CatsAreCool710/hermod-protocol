@@ -6,6 +6,7 @@ What changed in each release of the Heimdall protocol, the wire protocol and end
 
 ### Breaking changes
 
+- A server's channel rules have two limits on members in place of one: `private_members` for invite-only channels, 100 as a server starts, and `public_members` for public ones, 1,000. The one `members` number is gone, and what it was set to is not read. A change to the settings names them `private_members_per_channel` and `public_members_per_channel`. A channel that is full answers `open` with `channel_full`, which says how many members it has, in place of an error.
 - `ChannelRules::public` now starts as `staff`: on a new server only the staff make public channels until an owner opens that to everyone. `ChannelRules::per_account` counts public channels only.
 - A channel's address is now written `#Name@domain`, as in `#General@example.org`. `channel_find`, its answer, and a report about a public channel carry it that way; `Name@domain` without the `#` is no longer a channel. Account names and channel names can no longer start with `#`.
 - Before version 1.0, messages and encryption can change between releases while `PROTOCOL_VERSION` stays 1, with nothing kept for older peers. A server and the apps that use it must be built against the same release. A mismatch the version does not catch fails when a message does not decode.
@@ -18,6 +19,7 @@ What changed in each release of the Heimdall protocol, the wire protocol and end
 
 ### Added
 
+- `set_channel_members`: the server's admins give one channel its own number of members it may have, or put it back on the server's number for its kind. The staff's list of channels shows it as `members_most`.
 - `AdminRequest::SetPrivateChannels`: a server's Admins give one account its own number of invite-only channels, or put it back on the server's number.
 - A pool of invite-only channels for each account: `ChannelRules::private_per_account` (25 to start with, 0 for no limit), changed with `SettingsChange::private_channels_per_account`. `channel_limits` asks the server how many channels of each kind the account has made and may have, answered with a `ChannelPool` for public and for invite-only channels.
 - `heimdall_proto::address`: `channel_address`, `split_channel`, and `typed_channel`, `typed_person` and `typed_address` for what a person types. A person's address may be typed with `@` in front (`@kim@example.org`). A channel typed where a person is asked for, a person typed where a channel is asked for, and a channel's address without its `#` each get a message that says what to type.

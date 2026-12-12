@@ -424,6 +424,20 @@ one with `suspended`. Between servers, a server that hosts a suspended
 channel answers another server's `open` for it the same way, and that
 server passes `channel_suspended` on to the device.
 
+A channel has only so many members: the accounts that opened it in the
+last 30 days. The most is the hosting server's number for its kind, 100
+for an invite-only channel and 1,000 for a public one as a server
+starts, or the channel's own number, which the server's admins set with
+`set_channel_members` (`room`, and `most`: 0 for no limit, left out for
+the server's number again). When a channel has that many and an account
+that is not one of them opens it, `open` is answered with `channel_full`
+in place of `opened`, with the `room` and `members`, how many it has. An
+account that is counted already opens it as before. Accounts of other
+servers count like any other, and between servers the server that hosts
+the channel answers another server's `open` the same way, which that
+server passes on to the device. The staff's list of channels gives a
+channel's own number as `members_most`.
+
 A restricted account gets `restricted` in place of `opened` for a
 public channel, and for each public channel it has open when it is
 restricted. `restricted` carries the `room` and `server`, the domain of
