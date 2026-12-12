@@ -1,11 +1,12 @@
-//! Reports: what someone chooses to show their server's moderators.
+//! Reports: what someone chooses to show their server's admins: its
+//! staff, who are its Owners, Admins and Moderators.
 //!
 //! A report is a claim, never a proof. It holds plain text and plain
 //! audio that the reporter's own device copied out of a conversation:
 //! no signed message, no signature, no key, no encrypted frame and no
 //! message id. Nothing in it can be checked against anyone's keys, so
 //! it proves nothing about who said what. The reporter picks every item
-//! that goes into it, and moderators see those items and nothing else
+//! that goes into it, and staff see those items and nothing else
 //! of the conversation.
 //!
 //! * A device sends a [`NewReport`] ([`crate::ClientMessage::Report`]).

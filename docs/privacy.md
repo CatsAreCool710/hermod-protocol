@@ -312,12 +312,12 @@ the account's devices, since the inbox is the account's own.
   what kind of thing happened, the reporter's note, and the items the
   reporter chose to copy in: words as plain text, and voice messages as
   plain audio files where the reporter included the recording. The
-  moderators see those items and nothing else of the conversation. A
+  server's admins see those items and nothing else of the conversation. A
   report never holds a signed message, a signature or a key, so it
   proves nothing about who said what. The server keeps what a report
   held for a limited time after it is resolved or withdrawn, and a
   summary without its contents for longer, to weigh later reports.
-  Where federation is on, a moderator may pass a report on to the
+  Where federation is on, a staff member may pass a report on to the
   server of the reported account or channel, or to the server that
   hosts the conversation, only if its reporter allowed that. That
   server then learns whom the report is about, what kind of thing

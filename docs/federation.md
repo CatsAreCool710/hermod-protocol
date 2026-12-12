@@ -189,7 +189,7 @@ request says whether those staff may pass it on: `forward`,
 `forward_note` if the reporter's note may. `hub` names the server that
 hosts the conversation it happened in, if that is another.
 
-A moderator who decides to pass it on sends `forward_report` with the
+A staff member who decides to pass it on sends `forward_report` with the
 report's `id`, or the operator runs `heimdall-server report forward ID`.
 The server refuses unless the report is open and its reporter set
 `forward`, and passes a report on once. It goes to the server the

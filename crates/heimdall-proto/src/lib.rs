@@ -960,7 +960,7 @@ pub enum ClientMessage {
         #[serde(default)]
         about: String,
     },
-    /// Show the server's moderators something: a person or a channel,
+    /// Show the server's admins something: a person or a channel,
     /// what happened, and whatever was said that the reporter chose to
     /// copy out, as plain text and plain audio. Never a signed message:
     /// a report cannot prove who said what ([`report`]). Answered with
@@ -969,7 +969,7 @@ pub enum ClientMessage {
     /// once.
     Report { report: NewReport },
     /// Take back a report this account sent, by its id, while the
-    /// moderators have not resolved it. What it held is deleted at
+    /// staff have not resolved it. What it held is deleted at
     /// once. Answered with `ReportWithdrawn`, or `Error`.
     ReportWithdraw { id: String },
     /// List the reports this account sent that the server still knows
@@ -1164,7 +1164,7 @@ pub enum ServerMessage {
     ReportWithdrawn {
         id: String,
     },
-    /// The moderators looked at a report this account sent. Sent once
+    /// The server's staff looked at a report this account sent. Sent once
     /// for each report, to the account's devices, when it is resolved
     /// or the next time one connects. It never says what they did.
     ReportReviewed {
@@ -1235,7 +1235,7 @@ pub enum ServerMessage {
         bots: Vec<PendingBot>,
         /// What the owners set from the apps.
         settings: ServerSettings,
-        /// Open reports waiting for a moderator, oldest first, without
+        /// Open reports waiting for the staff, oldest first, without
         /// their recordings ([`ReportedItem::without_audio`]).
         #[serde(default)]
         reports: Vec<Report>,
@@ -2539,7 +2539,7 @@ pub enum AdminRequest {
         name: String,
     },
     /// A report was dealt with: say what came of it. Its reporter is
-    /// told once that the moderators looked at it, and never what they
+    /// told once that the admins looked at it, and never what they
     /// did. What it held is kept for a while and then deleted.
     ResolveReport {
         id: String,

@@ -192,7 +192,7 @@ These are the groups of messages in `ClientMessage` (client to server) and
 | Keys and devices | Publishing the account's identity key, device certificates and signed device list (`set_identity`, `set_device`, `set_device_list`); linking a new device with a code (`link_start`, `link_fetch`, `link_answer`); the sealed recovery copy (`recovery_put`, `recovery_get`). |
 | The vault and inbox | The account's lists and settings, sealed with its key (`vault_get`, `vault_put`, with version checks); sealed notes left by others, such as contact invitations (`inbox`, `inbox_ack`); the people and servers whose notes the account does not take (`block`, answered with `blocked`). |
 | Rooms | Everything about conversations, wrapped in `room` requests and events (below). |
-| Reports | Showing the server's moderators a person or a channel (`report`, answered with `report_sent`), taking a report back (`report_withdraw`, `report_withdrawn`), the account's own reports (`sent_reports`), and being told once that the moderators looked at one (`report_reviewed`). See [reports](#reports). |
+| Reports | Showing the server's admins a person or a channel (`report`, answered with `report_sent`), taking a report back (`report_withdraw`, `report_withdrawn`), the account's own reports (`sent_reports`), and being told once that the admins looked at one (`report_reviewed`). See [reports](#reports). |
 | Echo | The built-in test contact, `Echo`, which plays a turn back (`echo_start`, `echo_end`). |
 | Push | UnifiedPush or Web Push subscriptions for phones that are not connected (`push_subscribe`, `push_unsubscribe`). |
 | Server invitations | Codes that let someone sign up (`invite`: create, list, revoke). |
@@ -239,9 +239,10 @@ all this is in the [privacy design](privacy.md).
 
 ### Reports
 
-A report shows the moderators of the reporter's own server a person or
+A report shows the admins of the reporter's own server a person or
 a channel, and whatever was said that the reporter chose to copy out.
-The types are in `crates/heimdall-proto/src/report.rs`.
+The admins here are the server's staff: its Owners, Admins and
+Moderators. The types are in `crates/heimdall-proto/src/report.rs`.
 
 ```json
 { "type": "report", "report": {
@@ -276,14 +277,14 @@ The types are in `crates/heimdall-proto/src/report.rs`.
 - `room` is the conversation the items were in, and `hub` the server
   that hosts it, if that is another.
 - `forward`, `forward_with_name` and `forward_note` say whether the
-  moderators may pass the report on to another server, with the
+  admins may pass the report on to another server, with the
   reporter's address, and with the note
   ([Federation](federation.md#reports-across-servers)).
 
 A report holds plain text and plain audio only. It never holds a signed
 message, a signature, a key, an encrypted frame or a message id, so
 nothing in it can be checked against anyone's keys. It is a claim that
-the moderators weigh, not proof of who said what. The moderators see
+the admins weigh, not proof of who said what. The admins see
 the items the reporter chose and nothing else of the conversation. All
 the recordings in one report are at most 700 KiB together, which keeps
 the message under the frame limit.
@@ -293,11 +294,11 @@ reporter takes a report back with `report_withdraw` while it is open;
 the server deletes what it held and answers `report_withdrawn`.
 `sent_reports` lists the account's reports as the server still knows
 them: what each was about, its category, when, and whether it is
-`open`, `resolved` or `withdrawn`. When a moderator resolves a report,
+`open`, `resolved` or `withdrawn`. When a staff member resolves a report,
 the server sends `report_reviewed` to the reporter's devices once, with
-the `id` and what it was about. It never says what the moderators did.
+the `id` and what it was about. It never says what the admins did.
 
-Moderators get the open reports in `admin_state`, oldest first and
+Staff get the open reports in `admin_state`, oldest first and
 without the recordings: a voice item says how many bytes the server
 keeps (`kept_audio`). If they do not all fit in one message,
 `more_reports` says how many wait behind them. They
