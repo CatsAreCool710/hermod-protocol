@@ -324,6 +324,11 @@ pub struct ChannelInfo {
     /// own devices only, with its other settings, and told to nobody.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub nickname: Option<String>,
+    /// The account disconnected this channel: it stays a member, and
+    /// its devices do not open the channel's room, so nothing from it
+    /// comes live and it does not count among those who can hear.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub disconnected: bool,
 }
 
 impl ChannelInfo {
