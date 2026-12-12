@@ -326,7 +326,7 @@ pub struct ForwardedReport {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub room: Option<String>,
     /// The public channel it happened in, if the sending server hosts
-    /// it: `Name@domain`.
+    /// it: `#Name@domain`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub channel: Option<String>,
     pub category: crate::ReportCategory,

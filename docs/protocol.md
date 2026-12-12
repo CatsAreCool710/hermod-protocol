@@ -19,13 +19,41 @@ where a person types it. It is never written into a channel's signed
 rules: a ban names a whole address, or a whole server as `@example.org`,
 and a channel's list of servers names domains.
 
+A channel has an address too, with `#` in front: `#General@example.org`
+is the channel General that example.org hosts. The sign says which is
+meant, so a channel's address is never taken for a person's.
+
+| Written | Means |
+|---------|-------|
+| `kim@example.org` | A person. |
+| `#General@example.org` | A channel. |
+| `@example.org` | A whole server, in a ban. |
+
+Where a person types an address, apps and servers take a little more:
+
+- A person's address may have `@` in front, as in `@kim@example.org`.
+  It is never shown or stored that way.
+- A bare `General` or `#General` means the channel on the person's own
+  server.
+- `General@example.org` without the `#` is refused where a channel is
+  asked for, with a message that says to add it: "A channel's address
+  starts with #. If you mean the channel, type #General@example.org."
+- A channel's address where a person is asked for is refused:
+  "#General@example.org is a channel, not a person. A person's address
+  looks like kim@example.org."
+
+On the wire a channel on another server is always written whole, with
+the `#`. Channel links (`heimdall://channel/...`) are not addresses and
+have no `#` in them.
+
 - Account names are 1 to 32 characters, compared with the PRECIS username
   profiles (RFC 8265): letters and digits of any script and the usual
-  ASCII punctuation, no spaces, no `@`, kept as typed and compared without
-  case.
+  ASCII punctuation, no spaces, no `@`, no `#` at the start, kept as typed
+  and compared without case.
 - Channel names are up to 32 characters, with the PRECIS nickname profile
   (RFC 8266): nearly any text, spaces included, compared without case
-  after normalisation.
+  after normalisation. A name has no `@` in it and does not start with
+  `#`.
 - Domains are letters, digits, dots and hyphens, with an optional
   `:port`, in lower case.
 
@@ -262,7 +290,7 @@ Moderators. The types are in `crates/heimdall-proto/src/report.rs`.
 - `id` is a UUID of version 7 that the app makes. A report sent twice
   is kept once.
 - `about` is a person (`person`, with a full `address`), a public
-  channel (`channel`, with `Name@domain`), or an invite-only channel
+  channel (`channel`, with `#Name@domain`), or an invite-only channel
   (`private_channel`, with its `room`).
 - `category` is `spam`, `harassment`, `hate`, `sexual`,
   `impersonation`, `illegal` or `other`.

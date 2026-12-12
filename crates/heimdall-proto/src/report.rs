@@ -106,7 +106,7 @@ impl ReportCategory {
 pub enum ReportAbout {
     /// A person, by full address.
     Person { address: String },
-    /// A public channel, as `Name@domain`.
+    /// A public channel, as `#Name@domain`.
     Channel { address: String },
     /// An invite-only channel: its room id, which is all a server knows
     /// of it.
@@ -847,7 +847,7 @@ mod tests {
         // another server hosts.
         let mut channel = report();
         channel.about = ReportAbout::Channel {
-            address: "Lobby@Example.net".into(),
+            address: "#Lobby@Example.net".into(),
         };
         assert_eq!(to(&channel).as_deref(), Some("example.net"));
         channel.about = ReportAbout::PrivateChannel { room: "r".into() };
@@ -919,7 +919,7 @@ mod tests {
         let new = NewReport {
             id: ID.into(),
             about: ReportAbout::Channel {
-                address: "Lobby@example.org".into(),
+                address: "#Lobby@example.org".into(),
             },
             category: ReportCategory::Hate,
             note: "note".into(),
@@ -928,7 +928,7 @@ mod tests {
                 voice("sam@example.net", Some(b"OggS".to_vec())),
                 ReportedItem {
                     seq: None,
-                    from: "Lobby@example.org".into(),
+                    from: "#Lobby@example.org".into(),
                     at: 5,
                     kind: ReportedKind::Welcome {
                         text: "welcome".into(),

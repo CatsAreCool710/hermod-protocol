@@ -6,6 +6,7 @@ What changed in each release of the Heimdall protocol, the wire protocol and end
 
 ### Breaking changes
 
+- A channel's address is now written `#Name@domain`, as in `#General@example.org`. `channel_find`, its answer, and a report about a public channel carry it that way; `Name@domain` without the `#` is no longer a channel. Account names and channel names can no longer start with `#`.
 - Before version 1.0, messages and encryption can change between releases while `PROTOCOL_VERSION` stays 1, with nothing kept for older peers. A server and the apps that use it must be built against the same release. A mismatch the version does not catch fails when a message does not decode.
 - Invitations name the conversation's hub, the server that hosts it, inside what is signed. An invitation written before this does not open, and older apps do not open new ones.
 - Reports have a new form: `report` carries a `report` with an id, what it is about, a category, a note and chosen items, is answered with `report_sent`, and `/report` between servers carries the same items. `reported`, `dismiss_report`, `reason` and `quoted` are gone. Apps and servers from before this cannot send or take reports with newer ones.
@@ -16,6 +17,7 @@ What changed in each release of the Heimdall protocol, the wire protocol and end
 
 ### Added
 
+- `heimdall_proto::address`: `channel_address`, `split_channel`, and `typed_channel`, `typed_person` and `typed_address` for what a person types. A person's address may be typed with `@` in front (`@kim@example.org`). A channel typed where a person is asked for, a person typed where a channel is asked for, and a channel's address without its `#` each get a message that says what to type.
 - Federation: `POST /s2s/1/report/withdraw` with a `WithdrawnReport`. When a reporter takes back a report that their server's staff passed on, their server tells the other server, which deletes what its copy held.
 - Server staff: `RemoveFromChannel` and `AllowInChannel` take the full address of an account on another server as well as the name of one of the server's own, for a channel the server hosts. A channel's `removed` list in the staff's list of channels names such accounts by their full address.
 - One logged-in connection per device, carrying the account and its conversations, over QUIC first with the WebSocket as the fallback. The server knows who is in which channel, so it can keep banned accounts out; what is said stays end-to-end encrypted.

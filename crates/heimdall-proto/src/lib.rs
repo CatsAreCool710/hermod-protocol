@@ -62,6 +62,7 @@
 //! Binary keys, MLS messages and sealed notes travel as base64url without
 //! padding.
 
+pub mod address;
 pub mod federation;
 pub mod keys;
 pub mod moderation;
@@ -76,6 +77,10 @@ pub use report::{
     ReportCategory, ReportOutcome, ReportState, ReportedItem, ReportedKind, SentReport,
 };
 
+pub use address::{
+    CHANNEL_SIGN, channel_address, is_channel_address, split_channel, typed_address, typed_channel,
+    typed_person,
+};
 pub use keys::{
     DeviceCert, DeviceList, IdentityInfo, REMOTE_PROOF_SECONDS, SignedDeviceList, channel_room_id,
     channel_room_key, room_id, valid_room, verify_remote_room_proof, verify_room_proof,
@@ -4390,7 +4395,7 @@ mod tests {
         assert_eq!(ServerMessage::from_json(&list.to_json()).unwrap(), list);
         // A channel on a server that could not be asked says why.
         let channel = RoomEvent::Channel {
-            query: "General@example.net".into(),
+            query: "#General@example.net".into(),
             name: None,
             created: false,
             problem: Some(LookupProblem::Unreachable),

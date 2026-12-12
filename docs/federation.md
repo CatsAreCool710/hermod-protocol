@@ -151,9 +151,9 @@ and a `problem`:
 | `refused` | The other server does not talk to the device's server. |
 | `unreachable` | The other server could not be reached or gave an answer that could not be read. Try again later. |
 
-`channel_find` with `General@example.net` works the same way through
+`channel_find` with `#General@example.net` works the same way through
 `/channel`. The answering `channel` event names the channel
-`General@example.net`, or carries the same `problem`. A channel that
+`#General@example.net`, or carries the same `problem`. A channel that
 does not take people from the asking server is answered as no channel
 (see "Which servers a channel takes people from").
 
@@ -240,7 +240,7 @@ What the sending server takes out before it signs the request:
   of a room itself, so the sender gives the number the hub delivered
   the item under, and none for an item it has no such number for.
   `channel` names a public channel that the sender hosts, as
-  `Name@domain`. A conversation that neither server hosts is not
+  `#Name@domain`. A conversation that neither server hosts is not
   named.
 
 The items are the ones the reporter chose, with their recordings. A
@@ -292,7 +292,7 @@ Every room is hosted by one server, its hub:
 
 | Room | Hub |
 |------|-----|
-| Public channel `General@example.org` | `example.org`. The room key comes from the name and that domain. |
+| Public channel `#General@example.org` | `example.org`. The room key comes from the name and that domain. |
 | Invite-only channel | The server of whoever made it. Its link and its invitations name it. |
 | Two contacts | The server of whoever added the other first. The invitation names it. |
 
