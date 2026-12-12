@@ -2604,7 +2604,9 @@ pub enum AdminRequest {
     /// Keep an account out of a channel: its connections are put out of
     /// the room, and it cannot open it again until `AllowInChannel`. The
     /// channel's own members still hold it in their encrypted group until
-    /// one of the channel's staff bans it.
+    /// one of the channel's staff bans it. `name` is the name of an
+    /// account of this server, or the full address of an account of
+    /// another server, for a channel this server hosts.
     RemoveFromChannel {
         room: String,
         name: String,
@@ -2757,7 +2759,8 @@ pub struct ServerChannel {
     pub members: u32,
     /// Connections in it now, not counting anyone invisible.
     pub online: u32,
-    /// Accounts the server keeps out of it.
+    /// Accounts the server keeps out of it: the names of this server's
+    /// accounts, then the full addresses of other servers' accounts.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub removed: Vec<String>,
     /// The server's staff suspended it: nobody opens it.
