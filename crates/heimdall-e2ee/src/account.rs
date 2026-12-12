@@ -245,9 +245,10 @@ impl AccountSecret {
     /// Writes an invitation from this account (`from`) to `to`, whose keys
     /// are `their_keys`, to the room with key `room_key`, sealed so that only
     /// `to`'s devices can read it and nobody can tell who sent it. `hub` is
-    /// the domain of the server that hosts the room: `from`'s for a
-    /// conversation between two people, the channel's for a channel. With
-    /// `profile`, it also gives `to` this account's profile key.
+    /// the domain of the server that hosts the room: for a conversation
+    /// between two people, the server of whoever added first; for a
+    /// channel, the channel's. With `profile`, it also gives `to` this
+    /// account's profile key.
     #[allow(clippy::too_many_arguments)]
     pub fn invite(
         &self,
@@ -290,7 +291,7 @@ impl AccountSecret {
     /// Opens an invitation from the inbox, for this account (`me`). Checks
     /// that it was meant for us, that the identity key it carries signed
     /// it, and that it names a hub: for a conversation between two
-    /// people, the sender's own server. Whether that key really is the
+    /// people, the server of one of the two. Whether that key really is the
     /// sender's (`from`) is for the caller to check, against the directory
     /// or the key it knows for that contact.
     pub fn open_invite(&self, me: &str, sealed: &[u8]) -> anyhow::Result<Invite> {
@@ -327,13 +328,16 @@ impl AccountSecret {
         if heimdall_proto::validate_domain(&invite.hub).ok().as_deref() != Some(&*invite.hub) {
             bail!("an invitation whose hub is not a domain");
         }
-        // Whoever adds first hosts the conversation: an invitation to talk
-        // cannot send its reader to a third server.
-        let from = address_form(&invite.from);
+        // Whoever adds first hosts the conversation, so its hub is the
+        // server of one of the two: an invitation to talk cannot send its
+        // reader to a third server.
+        let (from, to) = (address_form(&invite.from), address_form(&invite.to));
+        let hub = Some(invite.hub.as_str());
         if invite.channel.is_none()
-            && heimdall_proto::split_address(&from).1 != Some(invite.hub.as_str())
+            && heimdall_proto::split_address(&from).1 != hub
+            && heimdall_proto::split_address(&to).1 != hub
         {
-            bail!("an invitation to talk on a server that is not its sender's");
+            bail!("an invitation to talk on a server that is neither person's");
         }
         Ok(invite)
     }
@@ -352,10 +356,10 @@ pub struct Invite {
     /// The sender's published keys, as they say.
     pub identity: IdentityInfo,
     room_key: String,
-    /// The domain of the server that hosts the room, its hub: the
-    /// sender's for a conversation between two people, the channel's for
-    /// a channel. Signed, so no server on the way can point the reader at
-    /// another.
+    /// The domain of the server that hosts the room, its hub: for a
+    /// conversation between two people, the server of whoever added
+    /// first; for a channel, the channel's. Signed, so no server on the
+    /// way can point the reader at another.
     pub hub: String,
     /// For an invite-only channel: its name. The room key is then the
     /// channel's; otherwise it is a contact conversation's.
@@ -656,13 +660,15 @@ mod tests {
         // server, however the address is spelled.
         let opened = sam.open_invite("sam@b.example", &invite(true, "A.Example"));
         assert_eq!(opened.unwrap().hub, "a.example");
-        // Never the reader's, nor a third server's.
-        for elsewhere in ["b.example", "c.example"] {
-            let error = sam
-                .open_invite("sam@b.example", &invite(true, elsewhere))
-                .unwrap_err();
-            assert!(error.to_string().contains("not its sender's"), "{error}");
-        }
+        // Or the reader's, when the reader added first and this
+        // invitation only passes on a new profile key.
+        let opened = sam.open_invite("sam@b.example", &invite(true, "b.example"));
+        assert_eq!(opened.unwrap().hub, "b.example");
+        // Never a third server's.
+        let error = sam
+            .open_invite("sam@b.example", &invite(true, "c.example"))
+            .unwrap_err();
+        assert!(error.to_string().contains("neither person's"), "{error}");
         // A channel is where it is, whoever invites to it.
         let opened = sam.open_invite("sam@b.example", &invite(false, "c.example"));
         assert_eq!(opened.unwrap().hub, "c.example");

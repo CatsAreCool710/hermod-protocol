@@ -137,7 +137,8 @@ relay such as Tor. What is said stays end-to-end encrypted either way.
   on. Your server asks theirs for their keys, without saying who asks, and
   passes your invitation on with your address. Their server sees that you
   left a note for them, as yours does. The invitation names the server
-  that hosts the conversation, yours, inside what you sign.
+  that hosts the conversation, the server of whoever added first, inside
+  what you sign.
 - You can block a person, or everyone on another server. Your server then
   drops their notes. It keeps the list to do so. They are not told.
 - When they add you back, they join the room. Once both have, you can talk.
