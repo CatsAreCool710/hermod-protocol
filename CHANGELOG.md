@@ -21,6 +21,7 @@ What changed in each release of the Heimdall protocol, the wire protocol and end
 
 ### Added
 
+- `ChannelMakers::Admins`, written `"admins"`: a server lets only its Admins and Owners, and not its Moderators, create a kind of channel or put one on the public list.
 - `ChannelInfo::maker_name` is how the maker of a channel in an app's list is called there: "you", or the person's name as the app shows it.
 - `channel_skeleton` says what a channel's name looks like, by the confusable characters of Unicode Technical Standard #39 (the `unicode-security` crate). Two names with one skeleton can be taken for each other: a Cyrillic letter for a Latin one, a capital I for a small l. A server takes one public or listed channel of a skeleton.
 - An invitation to a channel and a link to one can say who made the channel, and a channel's kept staff lists say it for certain (`ChannelState::maker`). The list an app keeps of an account's channels (`ChannelInfo`) carries the server a channel is on, its maker, and the name the account gave it for itself.

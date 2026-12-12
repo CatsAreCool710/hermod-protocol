@@ -3422,13 +3422,16 @@ pub enum ChannelMakers {
     Everyone,
     /// The server's moderators, admins and owners.
     Staff,
+    /// The server's admins and owners, and not its moderators.
+    Admins,
     Nobody,
 }
 
 impl ChannelMakers {
-    pub const ALL: [ChannelMakers; 3] = [
+    pub const ALL: [ChannelMakers; 4] = [
         ChannelMakers::Everyone,
         ChannelMakers::Staff,
+        ChannelMakers::Admins,
         ChannelMakers::Nobody,
     ];
 
@@ -3436,6 +3439,7 @@ impl ChannelMakers {
         match self {
             ChannelMakers::Everyone => "everyone",
             ChannelMakers::Staff => "staff",
+            ChannelMakers::Admins => "admins",
             ChannelMakers::Nobody => "nobody",
         }
     }
@@ -3452,6 +3456,9 @@ impl ChannelMakers {
         match self {
             ChannelMakers::Everyone => true,
             ChannelMakers::Staff => role.is_some(),
+            ChannelMakers::Admins => {
+                matches!(role, Some(ServerRole::Admin | ServerRole::Owner))
+            }
             ChannelMakers::Nobody => false,
         }
     }
@@ -4426,7 +4433,10 @@ mod tests {
         }
         for makers in ChannelMakers::ALL {
             match makers {
-                ChannelMakers::Everyone | ChannelMakers::Staff | ChannelMakers::Nobody => {}
+                ChannelMakers::Everyone
+                | ChannelMakers::Staff
+                | ChannelMakers::Admins
+                | ChannelMakers::Nobody => {}
             }
             assert_eq!(ChannelMakers::named(makers.name()), Some(makers));
             let json = serde_json::to_string(&makers).unwrap();
@@ -4435,6 +4445,12 @@ mod tests {
         assert!(ChannelMakers::Staff.allow(Some(ServerRole::Moderator)));
         assert!(!ChannelMakers::Staff.allow(None));
         assert!(!ChannelMakers::Nobody.allow(Some(ServerRole::Owner)));
+        // Admins and owners, and not moderators.
+        assert!(ChannelMakers::Admins.allow(Some(ServerRole::Owner)));
+        assert!(ChannelMakers::Admins.allow(Some(ServerRole::Admin)));
+        assert!(!ChannelMakers::Admins.allow(Some(ServerRole::Moderator)));
+        assert!(!ChannelMakers::Admins.allow(None));
+        assert_eq!(ChannelMakers::named("Admins"), Some(ChannelMakers::Admins));
     }
 
     #[test]
