@@ -266,6 +266,10 @@ pub struct ChannelInfo {
     /// `None` follows the account's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub local_pinned: Option<bool>,
+    /// Another server hosts the conversation and it cannot be reached
+    /// right now: nothing can be sent there until it is back.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unreachable: bool,
 }
 
 impl ChannelInfo {
@@ -339,6 +343,10 @@ pub struct ContactInfo {
     /// `None` follows the account's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub local_pinned: Option<bool>,
+    /// Another server hosts the conversation and it cannot be reached
+    /// right now: nothing can be sent there until it is back.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unreachable: bool,
 }
 
 impl ContactInfo {

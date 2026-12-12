@@ -203,8 +203,9 @@ with two more fields:
 
 `proof` is then a signature, with the room's auth key, over the label
 `open room on another server`, the challenge the device's own server
-gave it, the room id, the hub's domain, the account's address in lower
-case (`kim@example.net`) and `at` as 8 bytes, big-endian
+gave it, the room id, the hub's domain, the account's address as
+`address_key` spells it (`kim@example.net`: the name as accounts are
+compared, the domain in lower case) and `at` as 8 bytes, big-endian
 (`keys::remote_room_proof_message`). Later requests name the room alone.
 
 - The device's own server checks the proof, and that the room id is the
