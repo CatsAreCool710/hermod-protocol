@@ -3367,6 +3367,13 @@ pub enum AdminRequest {
     Unrestrict {
         name: String,
     },
+    /// Make one of this server's accounts local to it (`local`), or let
+    /// it reach other servers again ([`ServerMessage::LocalAccount`]).
+    /// Set this way, the person cannot change it themself.
+    SetLocalAccount {
+        name: String,
+        local: bool,
+    },
     /// Give one account of this server its own number of invite-only
     /// channels it may have made and still have, in place of
     /// [`ChannelRules::private_per_account`]: `most` of 0 is no limit,
@@ -3632,6 +3639,7 @@ impl AdminRequest {
             | AdminRequest::BlockName { .. }
             | AdminRequest::UnblockName { .. }
             | AdminRequest::SetPrivateChannels { .. }
+            | AdminRequest::SetLocalAccount { .. }
             | AdminRequest::SetChannelMembers { .. } => ServerRole::Admin,
             AdminRequest::State
             | AdminRequest::Channels
@@ -3923,6 +3931,12 @@ pub struct AccountInfo {
     /// Kept out of public channels.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub restricted: bool,
+    /// Local to this server ([`ServerMessage::LocalAccount`]).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub local: bool,
+    /// The server's admins made it local: the person cannot change it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub local_locked: bool,
 }
 
 /// An account's request to be marked as a bot, waiting for an admin.

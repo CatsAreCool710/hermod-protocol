@@ -179,6 +179,11 @@ While an account is local:
   channel that is not on one server only, or a room another server
   follows.
 
+An admin sets it for an account with the admin request
+`set_local_account`. The person's own `set_local_account` is refused
+from then on, until an admin lets the account reach other servers
+again.
+
 Nothing tells another server that an account is local, or that it was
 made local. Devices on other servers that hold a conversation with it
 from before see it as an account that is never there.
