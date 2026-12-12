@@ -23,6 +23,9 @@ See the [README](../README.md#very-experimental).
   stored history.
 - [Privacy design](privacy.md): what the server keeps, and what it can and
   cannot see.
+- [Federation](federation.md): how the servers of two domains talk: the
+  discovery document's `federation` object, signed requests between
+  servers, and what they send each other.
 
 ## Proposals
 

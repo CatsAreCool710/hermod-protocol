@@ -62,6 +62,7 @@
 //! Binary keys, MLS messages and sealed notes travel as base64url without
 //! padding.
 
+pub mod federation;
 pub mod keys;
 pub mod moderation;
 pub mod names;

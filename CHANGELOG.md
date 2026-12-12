@@ -25,3 +25,4 @@ What changed in each release of the Heimdall protocol, the wire protocol and end
 - Voice quality from Ultra low to High, and a channel's rule for the least and most.
 - Bot marks that admins approve, announcements, restarts planned ahead, and the server's time in the welcome.
 - heimdall-build, which names each server or app build by its version, commit and protocol.
+- Federation, off by default: the discovery document's `federation` object with a server's signing keys, signed requests between servers (RFC 9421), and a signed ping.

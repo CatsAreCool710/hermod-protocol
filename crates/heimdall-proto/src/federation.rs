@@ -1,0 +1,295 @@
+//! Federation: what two servers send each other, so that people on
+//! different servers can talk. See `docs/federation.md`.
+//!
+//! A server that federates publishes a [`FederationInfo`] in its discovery
+//! document (`https://DOMAIN/.well-known/heimdall`, field `federation`):
+//! where its server-to-server API is, and the Ed25519 keys it signs with.
+//! Every request from one server to another is an HTTPS request to that
+//! API, signed with HTTP Message Signatures (RFC 9421) and naming its
+//! sender in the [`ORIGIN_HEADER`] header. Nothing here lets a server hear
+//! or read a conversation: what crosses servers is as sealed as what a
+//! device sends its own server.
+
+use serde::{Deserialize, Serialize};
+
+/// The version in the server-to-server API's path: `/s2s/1`.
+pub const S2S_VERSION: u32 = 1;
+
+/// The path of the server-to-server API under a server's own host.
+pub const S2S_PATH: &str = "/s2s/1";
+
+/// The ALPN protocol id of the server-to-server QUIC link.
+pub const S2S_ALPN: &[u8] = b"heimdall-s2s/1";
+
+/// The header naming the server a signed request comes from: its domain.
+/// The signature covers it.
+pub const ORIGIN_HEADER: &str = "heimdall-origin";
+
+/// The `tag` parameter of every server-to-server signature (RFC 9421,
+/// section 2.3), so a signature made for something else is never taken.
+pub const SIGNATURE_TAG: &str = "heimdall-s2s";
+
+/// A signed request is refused when its `created` is more than this many
+/// seconds in the past.
+pub const MAX_SIGNATURE_AGE: i64 = 5 * 60;
+
+/// A signed request is refused when its `created` is more than this many
+/// seconds in the future.
+pub const MAX_SIGNATURE_AHEAD: i64 = 60;
+
+/// The longest a server keeps a peer's discovery document, in seconds,
+/// whatever its `Cache-Control` says.
+pub const MAX_DISCOVERY_AGE: u64 = 24 * 3600;
+
+/// The longest a server trusts a peer's signing key without fetching the
+/// peer's discovery document again, in seconds.
+pub const MAX_KEY_AGE: i64 = 7 * 86_400;
+
+/// How long a revoked key stays listed in `revoked`, in seconds, at least.
+pub const REVOKED_LISTED: i64 = 30 * 86_400;
+
+/// Most signing keys, and most revoked ones, a discovery document may
+/// list: more than rotation and revocation ever leave.
+pub const MAX_SERVER_KEYS: usize = 16;
+
+/// The `federation` object of a discovery document.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FederationInfo {
+    /// The base URL of the server-to-server API, such as
+    /// `https://heimdall.example.org/s2s/1`.
+    pub endpoint: String,
+    /// The keys the server signs with: the newest first.
+    pub keys: Vec<ServerKey>,
+    /// Keys that must no longer be accepted.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub revoked: Vec<RevokedKey>,
+    /// Where the server takes server-to-server QUIC, or none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quic: Option<FederationQuic>,
+    /// Where to send abuse reports and operator mail: a `mailto:` or
+    /// `https://` URL.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub contact: Option<String>,
+    /// The largest message the server takes, in bytes.
+    pub max_frame: usize,
+}
+
+impl FederationInfo {
+    /// The key with this id, if it is listed, not revoked and not expired
+    /// at `now` (seconds since 1970).
+    pub fn key(&self, id: &str, now: i64) -> Option<&ServerKey> {
+        if self.revoked.iter().any(|r| r.id == id) {
+            return None;
+        }
+        self.keys
+            .iter()
+            .take(MAX_SERVER_KEYS)
+            .find(|k| k.id == id && k.expires > now && k.key.len() == 32)
+    }
+}
+
+/// One of a server's signing keys, as published.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ServerKey {
+    /// Its id: what a signature's `keyid` names ([`key_id`]).
+    pub id: String,
+    /// The Ed25519 public key.
+    #[serde(with = "serde_with::As::<crate::B64>")]
+    pub key: Vec<u8>,
+    /// When it stops being accepted, in seconds since 1970.
+    pub expires: i64,
+}
+
+/// A signing key taken out of use before it expired.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RevokedKey {
+    pub id: String,
+    /// When it was revoked, in seconds since 1970.
+    pub at: i64,
+}
+
+/// Where a server takes server-to-server QUIC.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FederationQuic {
+    pub port: u16,
+    /// The host, when it is not the endpoint's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host: Option<String>,
+    /// The SHA-256 of the server's certificate (lowercase hex), when it
+    /// made its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cert_sha256: Option<String>,
+}
+
+/// The id of a signing key: the first 16 bytes of the SHA-256 of
+/// [`crate::keys::signed`] for label `server key` and the public key, as
+/// base64url. A key's id is fixed by the key, so one id never names two
+/// keys.
+pub fn key_id(public_key: &[u8]) -> String {
+    crate::to_b64(&crate::keys::hashed("server key", &[public_key])[..16])
+}
+
+/// A signing key's fingerprint, for an operator to read and compare: the
+/// SHA-256 of the public key, in lowercase hex.
+pub fn key_fingerprint(public_key: &[u8]) -> String {
+    use sha2::Digest;
+    sha2::Sha256::digest(public_key)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+/// Whether servers may federate with `domain`: a valid domain
+/// ([`crate::validate_domain`]) that is not an IP address, and has no port
+/// unless it is a test name (under `.test` or `.localhost`). An error says
+/// what is wrong.
+pub fn federation_domain(raw: &str) -> Result<String, String> {
+    let domain = crate::validate_domain(raw)?;
+    let (host, port) = match domain.rsplit_once(':') {
+        Some((host, _)) => (host, true),
+        None => (domain.as_str(), false),
+    };
+    // A domain's last label is never all digits (RFC 3696), so this is an
+    // IPv4 address or nothing at all.
+    let last = host.rsplit('.').next().unwrap_or("");
+    if last.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(format!("{host} is not a domain name"));
+    }
+    if port && !is_test_domain(&domain) {
+        return Err(format!(
+            "{domain} has a port, which is only for test servers under .test or .localhost"
+        ));
+    }
+    Ok(domain)
+}
+
+/// Whether a domain is a test name: `localhost`, or under `.test` or
+/// `.localhost` (RFC 6761), with or without a port.
+pub fn is_test_domain(domain: &str) -> bool {
+    let host = domain.rsplit_once(':').map_or(domain, |(host, _)| host);
+    host == "localhost" || host.ends_with(".test") || host.ends_with(".localhost")
+}
+
+/// The body of `POST /s2s/1/ping`: a signed request that only proves the
+/// two servers accept each other's signatures.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Ping {
+    /// Random bytes, sent back in the [`Pong`].
+    #[serde(with = "serde_with::As::<crate::B64>")]
+    pub nonce: Vec<u8>,
+}
+
+/// The answer to a [`Ping`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Pong {
+    /// The answering server's domain.
+    pub domain: String,
+    /// Its name and version, as in its discovery document.
+    pub server: String,
+    /// The ping's nonce.
+    #[serde(with = "serde_with::As::<crate::B64>")]
+    pub nonce: Vec<u8>,
+    /// The id of the key the ping was signed with, as the answering server
+    /// checked it.
+    pub key: String,
+}
+
+/// Why a server-to-server request was refused, in the body of a response
+/// that is not a success. `reason` is one short phrase an operator can
+/// act on, such as `unknown key`, `too old` or `seen before`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Refusal {
+    pub reason: String,
+}
+
+/// The reasons a signed request is refused with status 401. Operators
+/// see them in `federation ping` and in the log.
+pub mod refusal {
+    /// No `heimdall-origin` header, or no signature.
+    pub const UNSIGNED: &str = "not signed";
+    /// The sender's discovery document could not be fetched.
+    pub const UNREACHABLE: &str = "could not fetch your discovery document";
+    /// The signature names a key the sender's discovery document does not
+    /// list, or lists as revoked or expired.
+    pub const UNKNOWN_KEY: &str = "unknown key";
+    /// The signature does not check out, or does not cover what it must.
+    pub const BAD_SIGNATURE: &str = "bad signature";
+    /// `@authority` is not one of the receiving server's names.
+    pub const WRONG_HOST: &str = "signed for another host";
+    /// `created` is more than five minutes ago: a clock is wrong.
+    pub const TOO_OLD: &str = "too old";
+    /// `created` is more than a minute ahead: a clock is wrong.
+    pub const TOO_NEW: &str = "from the future";
+    /// The nonce was used before.
+    pub const REPLAYED: &str = "seen before";
+    /// `content-digest` does not match the body.
+    pub const BAD_DIGEST: &str = "content-digest does not match the body";
+    /// Status 403: the receiving server does not federate with the sender.
+    pub const NOT_FEDERATING: &str = "this server does not talk to yours";
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn key_ids_come_from_the_key() {
+        let a = key_id(&[1; 32]);
+        assert_eq!(a, key_id(&[1; 32]));
+        assert_ne!(a, key_id(&[2; 32]));
+        // 16 bytes as base64url.
+        assert_eq!(a.len(), 22);
+        assert_eq!(key_fingerprint(&[1; 32]).len(), 64);
+    }
+
+    #[test]
+    fn federation_domains_have_no_port_outside_tests() {
+        assert_eq!(federation_domain("Example.ORG").unwrap(), "example.org");
+        assert!(federation_domain("example.org:8443").is_err());
+        assert!(federation_domain("example.org.heimdall.test:8443").is_ok());
+        assert!(federation_domain("heimdall.localhost:7373").is_ok());
+        assert!(federation_domain("localhost:7373").is_ok());
+        // Addresses are not domains.
+        assert!(federation_domain("192.0.2.7").is_err());
+        assert!(federation_domain("127.0.0.1:7373").is_err());
+        assert!(federation_domain("").is_err());
+        assert!(federation_domain("not a domain").is_err());
+        assert!(is_test_domain("a.test"));
+        assert!(!is_test_domain("test.example.org"));
+        assert!(!is_test_domain("contest"));
+    }
+
+    #[test]
+    fn a_key_is_found_only_while_it_holds() {
+        let key = |id: &str, expires| ServerKey {
+            id: id.into(),
+            key: vec![7; 32],
+            expires,
+        };
+        let info = FederationInfo {
+            endpoint: "https://heimdall.example.org/s2s/1".into(),
+            keys: vec![key("new", 2000), key("old", 1000), key("gone", 2000)],
+            revoked: vec![RevokedKey {
+                id: "gone".into(),
+                at: 500,
+            }],
+            quic: None,
+            contact: None,
+            max_frame: crate::MAX_FRAME,
+        };
+        assert!(info.key("new", 1500).is_some());
+        assert!(info.key("old", 999).is_some());
+        // Expired, revoked, or never listed.
+        assert!(info.key("old", 1000).is_none());
+        assert!(info.key("gone", 600).is_none());
+        assert!(info.key("other", 600).is_none());
+        // A key of the wrong size is no key.
+        let mut short = info.clone();
+        short.keys[0].key = vec![7; 31];
+        assert!(short.key("new", 1500).is_none());
+        // As JSON it reads back the same, without the empty fields.
+        let json = serde_json::to_string(&info).unwrap();
+        assert!(!json.contains("quic"));
+        assert_eq!(serde_json::from_str::<FederationInfo>(&json).unwrap(), info);
+    }
+}

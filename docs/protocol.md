@@ -48,6 +48,7 @@ saying where the server for that domain is.
 | `web_login` | Whether the web pages, and with them logging in through the browser, are there. An app takes a document without it as `true`. |
 | `quic` | Where QUIC is, or null: `port`, `host` (when not the WebSocket's host) and `cert_sha256` (lowercase hex, when the server made its own certificate). |
 | `oauth` | The address of the OAuth authorization server metadata (RFC 8414), or null. |
+| `federation` | What other servers need to talk to this one, or null where federation is off: see [Federation](federation.md). |
 
 Apps take the WebSocket address and QUIC's certificate only from a
 document fetched over HTTPS, or from a test server on the local network,
