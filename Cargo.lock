@@ -1292,6 +1292,7 @@ dependencies = [
  "thiserror",
  "tls_codec",
  "url",
+ "uuid",
 ]
 
 [[package]]

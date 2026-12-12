@@ -182,44 +182,68 @@ own server. Blocks apply to notes from the account's own server too.
 
 ## Reports across servers
 
-Someone reports a person to the staff of their own server, never to
-another server. The `report` request says whether those staff may pass
-it on: `forward`, and `forward_with_name` if the reporter's address may
-go with it. `hub` names the server that hosts the conversation it
-happened in, if that is another.
-
-```json
-{ "type": "report", "about": "sam@example.net", "room": "...",
-  "hub": "example.net", "reason": "...", "quoted": "...", "forward": true }
-```
+Someone reports a person or a channel to the staff of their own server,
+never to another server ([reports](protocol.md#reports)). The `report`
+request says whether those staff may pass it on: `forward`,
+`forward_with_name` if the reporter's address may go with it, and
+`forward_note` if the reporter's note may. `hub` names the server that
+hosts the conversation it happened in, if that is another.
 
 A moderator who decides to pass it on sends `forward_report` with the
 report's `id`, or the operator runs `heimdall-server report forward ID`.
-The server refuses unless the reporter set `forward`, and passes a
-report on once. It goes to the server the person it is about is on. If
-that person is on the reporter's own server, it goes to the server that
-hosts the conversation. The server sends `/report`:
+The server refuses unless the report is open and its reporter set
+`forward`, and passes a report on once. It goes to the server the
+person or channel it is about is on. If that is the reporter's own
+server, it goes to the server that hosts the conversation. The server
+sends `/report`:
 
 ```json
-{ "about": "sam@example.net", "room": "...", "reason": "...",
-  "quoted": "...", "at": 1765400000 }
+{ "id": "019b0f5e-7c3a-7abc-8def-0123456789ab",
+  "about": { "kind": "person", "address": "sam@example.net" },
+  "category": "harassment",
+  "items": [
+    { "from": "sam@example.net", "at": 1765400000,
+      "kind": "text", "text": "get lost" },
+    { "from": "The reporter", "at": 1765400030,
+      "kind": "text", "text": "stop it" },
+    { "from": "Another member", "at": 1765400060,
+      "kind": "text", "text": "hey now" } ],
+  "at": 1765400100 }
 ```
 
-- `from` is the reporter's address, and is there only if the reporter
-  set `forward_with_name`. Its domain must be the signing server's.
-- `room` is there only when the receiver hosts the conversation.
-  `channel` names a public channel that the sender hosts, as
-  `Name@domain`. A conversation that neither server hosts is not named.
-- `reason` and `quoted` are plain text the reporter wrote or copied, at
-  most 2000 characters each. A report never carries a signed message,
-  so it proves nothing about who said what.
-- The receiver takes a report only about one of its own accounts or a
-  room it hosts. Anything else is refused with status 400 and `that
-  report is about nothing on this server`. A report about an account
-  it does not have is answered like one that was kept, and dropped.
+What the sending server takes out before it signs the request:
+
+- **The reporter.** `from` is the reporter's address, and is there only
+  if the reporter set `forward_with_name`. Its domain must be the
+  signing server's. Without it, the reporter's own items read `The
+  reporter` in place of their address.
+- **Everyone else.** An item from anyone but the reporter and the
+  person reported reads `Another member`, whatever the reporter chose.
+  In a report about a channel, every item but the reporter's reads so.
+- **The note.** `note` is there only if the reporter set
+  `forward_note`.
+- **The conversation.** `room` is there only when the receiver hosts
+  the conversation, and only then do items keep their `seq`. `channel`
+  names a public channel that the sender hosts, as `Name@domain`. A
+  conversation that neither server hosts is not named.
+
+The items are the ones the reporter chose, with their recordings. A
+report never carries a signed message, a signature or a key, so it
+proves nothing about who said what.
+
+- The receiver takes a report only about one of its own accounts, a
+  channel it has, or a room it hosts. Anything else is refused with
+  status 400 and `that report is about nothing on this server`. A
+  report about an account it does not have is answered like one that
+  was kept, and dropped.
+- The receiver checks the sizes as for a report from a device, and
+  refuses one that is too large or has a recording that is not an Ogg
+  file with status 400.
 - The receiver keeps it with its own reports, with the sender's domain
-  as `forwarded_by`, and holds each server to a number of reports an
-  hour.
+  as `forwarded_by`. A report it has from that server with that `id`
+  already is answered like one that was kept.
+- It holds each server to a number of reports an hour, and counts the
+  reports one server passes on about one person in one day as one.
 
 ## Rooms on another server
 

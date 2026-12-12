@@ -308,15 +308,24 @@ the account's devices, since the inbox is the account's own.
   people, sealed. The hosting server holds sealed messages for a server
   it cannot reach for up to 24 hours, then deletes them. Push
   subscriptions never leave a device's own server.
-- Reports: who reported whom, in which conversation, why, and the words
-  the reporter copied in, as plain text. A report never holds a signed
-  message. Where federation is on, a moderator may pass a report on to
-  the server of the reported account, or to the server that hosts the
-  conversation, only if its reporter allowed that. That server then
-  learns the reported address, the reason and the copied words, and
-  that the report came from this server. It learns the reporter's
-  address only if the reporter chose that, and the conversation only if
-  it hosts it.
+- Reports: who reported whom or which channel, in which conversation,
+  what kind of thing happened, the reporter's note, and the items the
+  reporter chose to copy in: words as plain text, and voice messages as
+  plain audio files where the reporter included the recording. The
+  moderators see those items and nothing else of the conversation. A
+  report never holds a signed message, a signature or a key, so it
+  proves nothing about who said what. The server keeps what a report
+  held for a limited time after it is resolved or withdrawn, and a
+  summary without its contents for longer, to weigh later reports.
+  Where federation is on, a moderator may pass a report on to the
+  server of the reported account or channel, or to the server that
+  hosts the conversation, only if its reporter allowed that. That
+  server then learns whom the report is about, what kind of thing
+  happened, the chosen items, and that the report came from this
+  server. It learns the reporter's address only if the reporter chose
+  that, the note only if the reporter chose that, and the conversation
+  only if it hosts it. It never learns anyone else's address: other
+  people's items read "Another member".
 - Which state of a conversation's encryption each connected device has:
   devices tell the room so, to notice a split group (see
   [encryption](encryption.md#noticing-a-split-group)). For a public

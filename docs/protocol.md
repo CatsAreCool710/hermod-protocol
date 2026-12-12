@@ -192,6 +192,7 @@ These are the groups of messages in `ClientMessage` (client to server) and
 | Keys and devices | Publishing the account's identity key, device certificates and signed device list (`set_identity`, `set_device`, `set_device_list`); linking a new device with a code (`link_start`, `link_fetch`, `link_answer`); the sealed recovery copy (`recovery_put`, `recovery_get`). |
 | The vault and inbox | The account's lists and settings, sealed with its key (`vault_get`, `vault_put`, with version checks); sealed notes left by others, such as contact invitations (`inbox`, `inbox_ack`); the people and servers whose notes the account does not take (`block`, answered with `blocked`). |
 | Rooms | Everything about conversations, wrapped in `room` requests and events (below). |
+| Reports | Showing the server's moderators a person or a channel (`report`, answered with `report_sent`), taking a report back (`report_withdraw`, `report_withdrawn`), the account's own reports (`sent_reports`), and being told once that the moderators looked at one (`report_reviewed`). See [reports](#reports). |
 | Echo | The built-in test contact, `Echo`, which plays a turn back (`echo_start`, `echo_end`). |
 | Push | UnifiedPush or Web Push subscriptions for phones that are not connected (`push_subscribe`, `push_unsubscribe`). |
 | Server invitations | Codes that let someone sign up (`invite`: create, list, revoke). |
@@ -235,6 +236,72 @@ turn.
 How the encryption inside rooms works is in
 [how Heimdall encrypts talk](encryption.md); what the server learns from
 all this is in the [privacy design](privacy.md).
+
+### Reports
+
+A report shows the moderators of the reporter's own server a person or
+a channel, and whatever was said that the reporter chose to copy out.
+The types are in `crates/heimdall-proto/src/report.rs`.
+
+```json
+{ "type": "report", "report": {
+    "id": "019b0f5e-7c3a-7abc-8def-0123456789ab",
+    "about": { "kind": "person", "address": "sam@example.org" },
+    "category": "harassment",
+    "note": "This has gone on for a week.",
+    "items": [
+      { "seq": 41, "from": "sam@example.org", "at": 1765400000,
+        "kind": "text", "text": "get lost" },
+      { "from": "sam@example.org", "at": 1765400060,
+        "kind": "voice", "millis": 8000, "audio": "T2dnUw..." }
+    ],
+    "room": "..." } }
+```
+
+- `id` is a UUID of version 7 that the app makes. A report sent twice
+  is kept once.
+- `about` is a person (`person`, with a full `address`), a public
+  channel (`channel`, with `Name@domain`), or an invite-only channel
+  (`private_channel`, with its `room`).
+- `category` is `spam`, `harassment`, `hate`, `sexual`,
+  `impersonation`, `illegal` or `other`.
+- `note` is the reporter's own words, at most 1,000 characters. It may
+  be left out.
+- `items` is what was said, at most 50 items. It may be left out. Each
+  item names who said it and when, as the reporter's device read it. A
+  `text` item holds the words, at most 2,000 characters. A `voice` item
+  holds its length and, if the reporter included it, its recording as
+  a plain Ogg Opus file. A `welcome` item holds a channel's welcome
+  message. `seq` is the server's number for a stored item.
+- `room` is the conversation the items were in, and `hub` the server
+  that hosts it, if that is another.
+- `forward`, `forward_with_name` and `forward_note` say whether the
+  moderators may pass the report on to another server, with the
+  reporter's address, and with the note
+  ([Federation](federation.md#reports-across-servers)).
+
+A report holds plain text and plain audio only. It never holds a signed
+message, a signature, a key, an encrypted frame or a message id, so
+nothing in it can be checked against anyone's keys. It is a claim that
+the moderators weigh, not proof of who said what. The moderators see
+the items the reporter chose and nothing else of the conversation. All
+the recordings in one report are at most 700 KiB together, which keeps
+the message under the frame limit.
+
+The server answers `report_sent` with the `id`, or `error`. The
+reporter takes a report back with `report_withdraw` while it is open;
+the server deletes what it held and answers `report_withdrawn`.
+`sent_reports` lists the account's reports as the server still knows
+them: what each was about, its category, when, and whether it is
+`open`, `resolved` or `withdrawn`. When a moderator resolves a report,
+the server sends `report_reviewed` to the reporter's devices once, with
+the `id` and what it was about. It never says what the moderators did.
+
+Moderators get reports in `admin_state`, without the recordings: a
+voice item says how many bytes the server keeps (`kept_audio`). They
+answer one with `resolve_report` and an `outcome` of `acted`,
+`no_action` or `false`, delete one with `delete_report`, and pass one
+on with `forward_report`.
 
 ## Versioning
 

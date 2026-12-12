@@ -302,33 +302,42 @@ impl std::fmt::Debug for Note {
 
 /// The body of `POST /s2s/1/report`: a report that someone made to the
 /// sending server's staff, which they pass on to the answering server's
-/// because the person it is about, or the channel it happened in, is
-/// there. It is a claim, as every report is: it carries no signed
-/// message, so it proves nothing about who said what. The sending server
-/// takes out who made it unless they chose otherwise, and names nobody
-/// else. Its `Debug` leaves out what it says.
+/// because the person or channel it is about, or the conversation it
+/// happened in, is there. It is a claim, as every report is: it carries
+/// no signed message, so it proves nothing about who said what. The
+/// sending server makes it with [`crate::Report::to_forward`], which
+/// takes out who made it unless they chose otherwise, names nobody else
+/// but the person reported, and leaves the note behind unless the
+/// reporter chose to pass it on. Its `Debug` leaves out what it says.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ForwardedReport {
-    /// The full address of the person it is about.
-    pub about: String,
+    /// The report's id on the sending server, so that one sent twice is
+    /// kept once.
+    pub id: String,
+    /// Whom or what it is about.
+    pub about: crate::ReportAbout,
     /// The reporter's address, on the sending server, if they chose to
     /// be named.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from: Option<String>,
     /// The conversation it happened in, if the answering server hosts
-    /// it. A conversation that neither server hosts is not named.
+    /// it. A conversation that the answering server does not host is
+    /// not named.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub room: Option<String>,
     /// The public channel it happened in, if the sending server hosts
     /// it: `Name@domain`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub channel: Option<String>,
-    /// What the reporter says happened: at most
-    /// [`crate::MAX_REPORT_TEXT`] characters.
-    pub reason: String,
-    /// What was said, as the reporter copied it.
+    pub category: crate::ReportCategory,
+    /// The reporter's note, if they chose to pass it on: at most
+    /// [`crate::MAX_REPORT_NOTE`] characters.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub quoted: Option<String>,
+    pub note: Option<String>,
+    /// What was said, as the reporter chose it, with nobody named but
+    /// the person reported.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub items: Vec<crate::ReportedItem>,
     /// When the report was made: Unix time.
     pub at: i64,
 }
@@ -336,12 +345,14 @@ pub struct ForwardedReport {
 impl std::fmt::Debug for ForwardedReport {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ForwardedReport")
+            .field("id", &self.id)
             .field("about", &self.about)
             .field("from", &self.from.is_some())
             .field("room", &self.room)
             .field("channel", &self.channel)
-            .field("reason", &self.reason.len())
-            .field("quoted", &self.quoted.as_ref().map(String::len))
+            .field("category", &self.category)
+            .field("note", &self.note.as_ref().map(String::len))
+            .field("items", &self.items.len())
             .field("at", &self.at)
             .finish()
     }
