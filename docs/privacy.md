@@ -314,6 +314,11 @@ the account's devices, since the inbox is the account's own.
   these. They are not end-to-end encrypted. The server's record of
   staff actions keeps who did what to which account and when, and the
   reason, for as long as the operator set.
+- Reports to a channel's staff: the reporter's server and each staff
+  member's server see that a sealed note went from the reporter's
+  account to that staff member's account, and when. They do not see
+  what it says, and cannot tell it from an invitation. The note is not
+  signed. It names the reporter only if the reporter chose that.
 - Reports: who reported whom or which channel, in which conversation,
   what kind of thing happened, the reporter's note, and the items the
   reporter chose to copy in: words as plain text, and voice messages as

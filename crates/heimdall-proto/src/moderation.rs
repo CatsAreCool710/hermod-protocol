@@ -91,6 +91,11 @@ pub struct Policy {
     /// name. Set when the channel is made, never changed.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub private: bool,
+    /// The channel's staff take no reports
+    /// ([`crate::report::ChannelReport`]): members' apps then do not
+    /// offer to send them one, and staff's apps drop any that come.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_reports: bool,
 }
 
 /// How clearly voice is sent, from least data to most. Every quality is
@@ -789,6 +794,22 @@ mod tests {
         let read: Admin =
             serde_json::from_str(r#"{"address":"kim@a.example","key":"AAAA"}"#).unwrap();
         assert_eq!(read.level, Level::Owner);
+    }
+
+    #[test]
+    fn rules_that_take_reports_are_written_as_before() {
+        // Leaving the field out keeps the bytes of rules signed before
+        // it existed, so their signatures still hold.
+        let json = serde_json::to_string(&Policy::default()).unwrap();
+        assert!(!json.contains("no_reports"), "{json}");
+        assert!(!serde_json::from_str::<Policy>(&json).unwrap().no_reports);
+        let closed = Policy {
+            no_reports: true,
+            ..Policy::default()
+        };
+        let json = serde_json::to_string(&closed).unwrap();
+        assert!(json.contains(r#""no_reports":true"#), "{json}");
+        assert!(serde_json::from_str::<Policy>(&json).unwrap().no_reports);
     }
 
     #[test]

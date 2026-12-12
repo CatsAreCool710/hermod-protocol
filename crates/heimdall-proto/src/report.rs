@@ -286,6 +286,113 @@ impl std::fmt::Debug for NewReport {
     }
 }
 
+/// What [`ChannelReport::kind`] always is.
+pub const CHANNEL_REPORT: &str = "channel_report";
+
+/// Largest [`ChannelReport`] as JSON, in bytes: what fits in one sealed
+/// inbox note ([`crate::MAX_NOTE`]) once it is sealed (an anonymous
+/// box adds a 32-byte key and a 16-byte tag).
+pub const MAX_CHANNEL_REPORT: usize = crate::MAX_NOTE - 48;
+
+/// A report as it goes to a channel's staff: the same words its reporter
+/// read before sending, sealed to each staff member's inbox key like an
+/// invitation ([`crate::RoomRequest::Deliver`]), so only they can open
+/// it. Unlike an invitation it carries no signature and no key: nothing
+/// in it can be checked, and it proves nothing about who said what or
+/// who sent it. It holds no recording. The servers on the way see that
+/// a note went from the reporter's account to a staff member's, and not
+/// what it says. Its `Debug` leaves out what it says.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChannelReport {
+    /// Always [`CHANNEL_REPORT`]: what tells this note from any other.
+    pub kind: String,
+    /// Made by the reporter's app, a UUID version 7, so that a report
+    /// that comes twice is kept once.
+    pub id: String,
+    /// The channel's room, as its members know it.
+    pub room: String,
+    /// The full address of the person it is about.
+    pub about: String,
+    pub category: ReportCategory,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub note: String,
+    /// What was said, as the reporter chose it, without recordings.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub items: Vec<ReportedItem>,
+    /// The reporter's full address, if they chose to give it. A claim
+    /// like the rest: nothing shows it is true.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
+    /// When it was written: Unix time, by the reporter's clock.
+    pub at: i64,
+}
+
+impl std::fmt::Debug for ChannelReport {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ChannelReport")
+            .field("id", &self.id)
+            .field("room", &self.room)
+            .field("category", &self.category)
+            .field("note", &self.note.len())
+            .field("items", &self.items.len())
+            .field("named", &self.from.is_some())
+            .finish()
+    }
+}
+
+impl ChannelReport {
+    /// What is wrong with it, if anything: its kind and id, that it
+    /// names a room and a person by full address, its sizes, and that it
+    /// carries no recording and no welcome message.
+    pub fn check(&self) -> Result<(), &'static str> {
+        if self.kind != CHANNEL_REPORT {
+            return Err("That is not a report to a channel's staff.");
+        }
+        if !valid_report_id(&self.id) {
+            return Err("That report has no valid id.");
+        }
+        if self.room.is_empty() || self.room.len() > 128 {
+            return Err("That report names no channel.");
+        }
+        let full = |address: &str| {
+            address.len() <= 320
+                && !address.chars().any(char::is_control)
+                && matches!(crate::split_address(address), (name, Some(domain))
+                    if !name.is_empty() && !domain.is_empty())
+        };
+        if !full(&self.about) || self.from.as_deref().is_some_and(|f| !full(f)) {
+            return Err("That report does not name a person by their full address.");
+        }
+        if self
+            .items
+            .iter()
+            .any(|i| i.audio_len() > 0 || matches!(i.kind, ReportedKind::Welcome { .. }))
+        {
+            return Err("A report to a channel's staff holds only text.");
+        }
+        check_report(&self.note, &self.items)
+    }
+
+    /// As the bytes that are sealed, or `None` if it is too large for
+    /// one note ([`MAX_CHANNEL_REPORT`]).
+    pub fn to_bytes(&self) -> Option<Vec<u8>> {
+        serde_json::to_vec(self)
+            .ok()
+            .filter(|bytes| bytes.len() <= MAX_CHANNEL_REPORT)
+    }
+
+    /// Reads one from an opened note. `None` unless it is a report that
+    /// checks out ([`ChannelReport::check`]).
+    pub fn from_bytes(bytes: &[u8]) -> Option<ChannelReport> {
+        if bytes.len() > MAX_CHANNEL_REPORT {
+            return None;
+        }
+        serde_json::from_slice::<ChannelReport>(bytes)
+            .ok()
+            .filter(|report| report.check().is_ok())
+    }
+}
+
 /// Whether `id` is one an app makes for a report: a UUID of version 7,
 /// written the usual way in lower case.
 pub fn valid_report_id(id: &str) -> bool {
@@ -567,6 +674,125 @@ mod tests {
                 kept_audio: 0,
             },
         }
+    }
+
+    fn channel_report() -> ChannelReport {
+        ChannelReport {
+            kind: CHANNEL_REPORT.into(),
+            id: ID.into(),
+            room: "room-1".into(),
+            about: "sam@example.net".into(),
+            category: ReportCategory::Harassment,
+            note: "a secret note".into(),
+            items: vec![text("sam@example.net", "get lost")],
+            from: None,
+            at: 100,
+        }
+    }
+
+    #[test]
+    fn a_channel_report_holds_text_and_nothing_to_check() {
+        let report = channel_report();
+        assert_eq!(report.check(), Ok(()));
+        let bytes = report.to_bytes().unwrap();
+        assert_eq!(ChannelReport::from_bytes(&bytes), Some(report.clone()));
+        // No signature, key or message id goes with it, and no name
+        // unless the reporter gave one.
+        let json = String::from_utf8(bytes).unwrap();
+        for word in ["signature", "key", "from\":\"kim", "identity"] {
+            assert!(!json.contains(word), "{word} in {json}");
+        }
+        // What it says stays out of logs.
+        let shown = format!("{report:?}");
+        assert!(
+            !shown.contains("secret") && !shown.contains("get lost"),
+            "{shown}"
+        );
+
+        let named = ChannelReport {
+            from: Some("kim@example.org".into()),
+            ..report
+        };
+        assert_eq!(
+            ChannelReport::from_bytes(&named.to_bytes().unwrap()),
+            Some(named)
+        );
+    }
+
+    #[test]
+    fn a_channel_report_that_is_not_one_is_not_read() {
+        let bad = [
+            ChannelReport {
+                kind: "invite".into(),
+                ..channel_report()
+            },
+            ChannelReport {
+                id: "1".into(),
+                ..channel_report()
+            },
+            ChannelReport {
+                room: String::new(),
+                ..channel_report()
+            },
+            // A person is named by their full address.
+            ChannelReport {
+                about: "sam".into(),
+                ..channel_report()
+            },
+            ChannelReport {
+                about: "sam@example.net\nTo: everyone".into(),
+                ..channel_report()
+            },
+            ChannelReport {
+                from: Some("@example.org".into()),
+                ..channel_report()
+            },
+            // No recording, and no welcome message.
+            ChannelReport {
+                items: vec![voice("sam@example.net", Some(b"OggS and more".to_vec()))],
+                ..channel_report()
+            },
+            ChannelReport {
+                items: vec![ReportedItem {
+                    seq: None,
+                    from: "sam@example.net".into(),
+                    at: 1,
+                    kind: ReportedKind::Welcome {
+                        text: "hello".into(),
+                    },
+                }],
+                ..channel_report()
+            },
+            ChannelReport {
+                note: "n".repeat(MAX_REPORT_NOTE + 1),
+                ..channel_report()
+            },
+        ];
+        for report in bad {
+            assert!(report.check().is_err(), "{report:?}");
+            let bytes = serde_json::to_vec(&report).unwrap();
+            assert_eq!(ChannelReport::from_bytes(&bytes), None, "{report:?}");
+        }
+        // One that does not fit in a note is not made, and not read.
+        let large = ChannelReport {
+            items: (0..3)
+                .map(|_| text("sam@example.net", &"x".repeat(MAX_REPORT_TEXT)))
+                .collect(),
+            ..channel_report()
+        };
+        assert_eq!(large.check(), Ok(()));
+        assert_eq!(large.to_bytes(), None);
+        assert_eq!(
+            ChannelReport::from_bytes(&serde_json::to_vec(&large).unwrap()),
+            None
+        );
+        // Nor is something else that opens: an invitation, or noise.
+        assert_eq!(ChannelReport::from_bytes(b"{}"), None);
+        assert_eq!(ChannelReport::from_bytes(b"\xff\x00"), None);
+        assert_eq!(
+            ChannelReport::from_bytes(br#"{"from":"kim@example.org","to":"sam@example.org"}"#),
+            None
+        );
     }
 
     fn report() -> Report {

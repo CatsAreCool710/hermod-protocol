@@ -1169,9 +1169,14 @@ pub enum ServerMessage {
         role: Option<ServerRole>,
     },
     /// Answer to `Report`: the server keeps the report with this id
-    /// for its moderators.
+    /// for its staff. With `added_to`, it kept no new report: the
+    /// account had an open report about the same person or channel from
+    /// within the last day, with that id, and what this one held was
+    /// added to it.
     ReportSent {
         id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        added_to: Option<String>,
     },
     /// Answer to `ReportWithdraw`: the report is taken back, and what
     /// it held is deleted.
@@ -1202,11 +1207,6 @@ pub enum ServerMessage {
         at: i64,
         text: String,
     },
-    /// The server's owners renamed it while logged in, or took its name
-    /// away (`None`).
-    ServerName {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        name: Option<String>,
     /// A warning from the server's admins to this account alone
     /// ([`AdminRequest::Warn`]). Not end-to-end encrypted: the server is
     /// its sender. Sent once to the account's own apps: at once if one
@@ -1227,6 +1227,11 @@ pub enum ServerMessage {
         #[serde(default, skip_serializing_if = "String::is_empty")]
         reason: String,
     },
+    /// The server's owners renamed it while logged in, or took its name
+    /// away (`None`).
+    ServerName {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
     },
     /// The message of the day changed while logged in.
     Motd {
@@ -1659,9 +1664,11 @@ impl std::fmt::Debug for ServerMessage {
             ServerMessage::AdminChanged { role } => {
                 f.debug_struct("AdminChanged").field("role", role).finish()
             }
-            ServerMessage::ReportSent { id } => {
-                f.debug_struct("ReportSent").field("id", id).finish()
-            }
+            ServerMessage::ReportSent { id, added_to } => f
+                .debug_struct("ReportSent")
+                .field("id", id)
+                .field("added_to", added_to)
+                .finish(),
             ServerMessage::ReportWithdrawn { id } => {
                 f.debug_struct("ReportWithdrawn").field("id", id).finish()
             }
@@ -1684,13 +1691,6 @@ impl std::fmt::Debug for ServerMessage {
                 .field("at", at)
                 .field("text", text)
                 .finish(),
-            ServerMessage::Motd { motd } => f.debug_struct("Motd").field("motd", motd).finish(),
-            ServerMessage::ServerName { name } => {
-                f.debug_struct("ServerName").field("name", name).finish()
-            }
-            ServerMessage::Keep { keep } => f.debug_struct("Keep").field("keep", keep).finish(),
-            ServerMessage::ProfileSaved => f.write_str("ProfileSaved"),
-            ServerMessage::Blocked { people, domains } => f
             // What the admins wrote to one person is not for a log.
             ServerMessage::Warning { id, at, text } => f
                 .debug_struct("Warning")
@@ -1703,6 +1703,13 @@ impl std::fmt::Debug for ServerMessage {
                 .field("until", until)
                 .field("reason", &reason.len())
                 .finish(),
+            ServerMessage::Motd { motd } => f.debug_struct("Motd").field("motd", motd).finish(),
+            ServerMessage::ServerName { name } => {
+                f.debug_struct("ServerName").field("name", name).finish()
+            }
+            ServerMessage::Keep { keep } => f.debug_struct("Keep").field("keep", keep).finish(),
+            ServerMessage::ProfileSaved => f.write_str("ProfileSaved"),
+            ServerMessage::Blocked { people, domains } => f
                 .debug_struct("Blocked")
                 .field("people", people)
                 .field("domains", domains)
@@ -2215,13 +2222,6 @@ pub enum RoomEvent {
     /// server is not allowed. Sent instead of `Opened`, or when new rules
     /// rule it out; the room is then closed for this connection.
     Banned { room: String },
-    /// A channel admin put this connection out of the room.
-    Kicked { room: String },
-    /// Another connection opened the room.
-    Joined { room: String, sub: u32 },
-    /// Another connection left the room.
-    Left { room: String, sub: u32 },
-    /// The room was deleted, or does not exist any more.
     /// The admins of `server` keep this account out of public channels
     /// ([`AdminRequest::Restrict`]): its own server's, for every public
     /// channel, or those of the server that hosts this one, for the
@@ -2229,6 +2229,13 @@ pub enum RoomEvent {
     /// restricted while it has the room open; the room is then closed
     /// for this connection.
     Restricted { room: String, server: String },
+    /// A channel admin put this connection out of the room.
+    Kicked { room: String },
+    /// Another connection opened the room.
+    Joined { room: String, sub: u32 },
+    /// Another connection left the room.
+    Left { room: String, sub: u32 },
+    /// The room was deleted, or does not exist any more.
     Closed { room: String },
     /// Answer to `Fetch`; `epoch` is `None` when the group does not exist.
     State {
@@ -2611,13 +2618,6 @@ pub enum AdminRequest {
     ForwardReport {
         id: String,
     },
-}
-
-/// A place on the server's staff, from least to most. Each role may do
-/// what the roles below it may.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ServerRole {
     /// Send one account a warning from the server's admins
     /// ([`ServerMessage::Warning`]): at most [`MAX_WARNING_CHARS`]
     /// characters, written by the staff member. Only an account of this
@@ -2667,6 +2667,13 @@ pub enum ServerRole {
     Unrestrict {
         name: String,
     },
+}
+
+/// A place on the server's staff, from least to most. Each role may do
+/// what the roles below it may.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ServerRole {
     /// Reports, closing channels, keeping someone out of one or out of
     /// every public channel, and warning an account.
     Moderator,
@@ -2806,6 +2813,8 @@ impl AdminRequest {
             | AdminRequest::RejectBot { .. }
             | AdminRequest::Disable { .. }
             | AdminRequest::Enable { .. }
+            | AdminRequest::Suspend { .. }
+            | AdminRequest::Unsuspend { .. }
             | AdminRequest::Announce { .. }
             | AdminRequest::SetMotd { .. }
             | AdminRequest::BlockName { .. }
@@ -2813,8 +2822,6 @@ impl AdminRequest {
             AdminRequest::State
             | AdminRequest::Channels
             | AdminRequest::CloseChannel { .. }
-            | AdminRequest::Suspend { .. }
-            | AdminRequest::Unsuspend { .. }
             | AdminRequest::RemoveFromChannel { .. }
             | AdminRequest::AllowInChannel { .. }
             | AdminRequest::ResolveReport { .. }
@@ -3070,6 +3077,12 @@ pub struct AccountInfo {
     /// Marked as a bot.
     #[serde(default)]
     pub bot: bool,
+    /// Suspended until this Unix time, if it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suspended_until: Option<i64>,
+    /// Kept out of public channels.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub restricted: bool,
 }
 
 /// An account's request to be marked as a bot, waiting for an admin.
@@ -3077,12 +3090,6 @@ pub struct AccountInfo {
 pub struct PendingBot {
     pub name: String,
     /// What the bot does and who runs it, as the request said.
-    /// Suspended until this Unix time, if it is.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub suspended_until: Option<i64>,
-    /// Kept out of public channels.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub restricted: bool,
     #[serde(default)]
     pub about: String,
     /// Unix time of the request.
@@ -3652,13 +3659,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn retention_levels_only_lower() {
-        let server = Retention {
-            text_days: 30,
-            text_count: 10_000,
-            voice_hours: 24,
-            voice_count: 50,
-    #[test]
     fn warnings_suspensions_and_restrictions_on_the_wire() {
         let warning = ServerMessage::Warning {
             id: 3,
@@ -3756,6 +3756,31 @@ mod tests {
         assert!(!account.restricted);
     }
 
+    #[test]
+    fn a_report_added_to_an_earlier_one_says_so() {
+        let sent = ServerMessage::ReportSent {
+            id: "b".into(),
+            added_to: Some("a".into()),
+        };
+        assert_eq!(ServerMessage::from_json(&sent.to_json()).unwrap(), sent);
+        let plain = ServerMessage::from_json(r#"{"type":"report_sent","id":"b"}"#).unwrap();
+        assert_eq!(
+            plain,
+            ServerMessage::ReportSent {
+                id: "b".into(),
+                added_to: None
+            }
+        );
+        assert!(!plain.to_json().contains("added_to"));
+    }
+
+    #[test]
+    fn retention_levels_only_lower() {
+        let server = Retention {
+            text_days: 30,
+            text_count: 10_000,
+            voice_hours: 24,
+            voice_count: 50,
         };
         let channel = Retention {
             text_days: 7,

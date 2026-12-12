@@ -289,7 +289,11 @@ the items the reporter chose and nothing else of the conversation. All
 the recordings in one report are at most 700 KiB together, which keeps
 the message under the frame limit.
 
-The server answers `report_sent` with the `id`, or `error`. The
+The server answers `report_sent` with the `id`, or `error`. If the
+account has an open report about the same person or channel that it
+sent within the last day, the server keeps no second report: it adds
+the new items and the new note to the first, and `report_sent` carries
+`added_to` with the first report's id. The
 reporter takes a report back with `report_withdraw` while it is open;
 the server deletes what it held and answers `report_withdrawn`.
 `sent_reports` lists the account's reports as the server still knows
@@ -306,10 +310,46 @@ answer one with `resolve_report` and an `outcome` of `acted`,
 `no_action` or `false`, delete one with `delete_report`, and pass one
 on with `forward_report`.
 
-## Versioning
+#### Reports to a channel's staff
 
-`PROTOCOL_VERSION` goes up whenever the wire format changes incompatibly.
-The client sends its version when it logs in and the server refuses a
+A channel's staff are the members on its signed roster: its Owners,
+Admins and Moderators. They are not the server's admins. A reporter may
+send them the report too, for a person in their channel.
+
+The app writes a `ChannelReport` and seals one copy to each staff
+member's inbox key, as it seals an invitation, and leaves each copy
+with `deliver`:
+
+```json
+{ "kind": "channel_report",
+  "id": "019b0f5e-7c3a-7abc-8def-0123456789ab",
+  "room": "...",
+  "about": "sam@example.org",
+  "category": "harassment",
+  "note": "This has gone on for a week.",
+  "items": [
+    { "from": "sam@example.org", "at": 1765400000,
+      "kind": "text", "text": "get lost" } ],
+  "at": 1765400100 }
+```
+
+- It holds text only: no recording and no welcome message. As JSON it
+  is at most 4,048 bytes, so that the sealed note fits the 4,096-byte
+  limit for notes. The app leaves out the items that do not fit and
+  says so before sending.
+- `from` is the reporter's full address. It is there only if the
+  reporter chose to give it.
+- Nothing in it is signed, and it holds no key. Unlike an invitation,
+  it cannot be checked against anyone's keys. What it says, and who it
+  says wrote it, are claims.
+- A staff member's app keeps it only if the account is on the roster
+  of a channel with that `room`, and the channel's rules take reports.
+  A channel's rules turn reports off with `no_reports`. Apps then do
+  not offer to send one, and staff's apps drop any that come.
+- The servers see that a note went from the reporter's account to a
+  staff member's account. They do not see what it says. The limits on
+  notes from one account apply.
+
 ### Warnings, suspensions and restrictions
 
 Staff act on accounts, never on what was said. Each action is an
@@ -358,6 +398,10 @@ reporter, and neither holds anything from a report unless staff typed
 it. There is no request for appealing. Staff lift a suspension with
 `unsuspend` and a restriction with `unrestrict`.
 
+## Versioning
+
+`PROTOCOL_VERSION` goes up whenever the wire format changes incompatibly.
+The client sends its version when it logs in and the server refuses a
 different one, saying which to update; the apps also check the discovery
 document's `protocol` before connecting. Fields added without breaking
 older peers are optional (absent fields take defaults), so they do not

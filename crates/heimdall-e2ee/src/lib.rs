@@ -58,6 +58,7 @@ use std::time::Duration;
 use account::random32;
 pub use account::{
     AccountSecret, Invite, Link, SafetyWords, link_code, recovery_key, safety_words,
+    seal_channel_report,
 };
 use aes_siv::KeyInit as _;
 use aes_siv::siv::Aes128Siv;

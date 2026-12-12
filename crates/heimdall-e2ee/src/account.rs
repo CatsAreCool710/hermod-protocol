@@ -308,6 +308,18 @@ impl AccountSecret {
             .map_err(|_| anyhow!("could not seal the invitation"))
     }
 
+    /// Opens a report to a channel's staff from the inbox
+    /// ([`seal_channel_report`]). `None` for a note that is not sealed to
+    /// this account or is not such a report. The report carries no
+    /// signature: what it says, and who it says sent it, are claims.
+    pub fn open_channel_report(
+        &self,
+        sealed: &[u8],
+    ) -> Option<heimdall_proto::report::ChannelReport> {
+        let plain = Zeroizing::new(self.inbox().unseal(sealed).ok()?);
+        heimdall_proto::report::ChannelReport::from_bytes(&plain)
+    }
+
     /// Opens an invitation from the inbox, for this account (`me`). Checks
     /// that it was meant for us, that the identity key it carries signed
     /// it, and that it names a hub: for a conversation between two
@@ -440,6 +452,26 @@ impl std::fmt::Debug for Invite {
             .field("profile", &self.profile)
             .finish_non_exhaustive()
     }
+}
+
+/// Seals a report for one of a channel's staff, whose published keys
+/// are `their_keys`, so that only their devices can read it. It is
+/// sealed to their inbox key with a key made for this one note: nothing
+/// in it, or around it, is signed or names its sender.
+pub fn seal_channel_report(
+    their_keys: &IdentityInfo,
+    report: &heimdall_proto::report::ChannelReport,
+) -> anyhow::Result<Vec<u8>> {
+    if !their_keys.verify() {
+        bail!("the staff member's published keys do not check out");
+    }
+    report.check().map_err(|problem| anyhow!(problem))?;
+    let bytes = report
+        .to_bytes()
+        .ok_or_else(|| anyhow!("the report is too large for one note"))?;
+    let key = BoxPublic::from_slice(&their_keys.inbox_key).map_err(|_| anyhow!("bad inbox key"))?;
+    key.seal(&mut rand::rngs::OsRng, &bytes)
+        .map_err(|_| anyhow!("could not seal the report"))
 }
 
 /// A new recovery key: twelve words (BIP39, 128 random bits), for the
@@ -926,6 +958,75 @@ mod tests {
                 .has("device01", &[3; 32])
         );
         assert!(list.open(&bo.identity_key()).is_none());
+    }
+
+    #[test]
+    fn a_report_to_channel_staff_opens_only_for_them_and_is_not_signed() {
+        use heimdall_proto::report::{CHANNEL_REPORT, ChannelReport};
+        use heimdall_proto::{ReportCategory, ReportedItem, ReportedKind};
+        let kim = AccountSecret::generate();
+        let sam = AccountSecret::generate();
+        let report = ChannelReport {
+            kind: CHANNEL_REPORT.into(),
+            id: "019b0f5e-7c3a-7abc-8def-0123456789ab".into(),
+            room: "room-1".into(),
+            about: "bo@a.example".into(),
+            category: ReportCategory::Harassment,
+            note: "It has gone on for a week.".into(),
+            items: vec![ReportedItem {
+                seq: None,
+                from: "bo@a.example".into(),
+                at: 100,
+                kind: ReportedKind::Text {
+                    text: "get lost".into(),
+                },
+            }],
+            from: None,
+            at: 200,
+        };
+        let sealed = seal_channel_report(&sam.identity_info(), &report).unwrap();
+        assert!(sealed.len() <= heimdall_proto::MAX_NOTE);
+        assert_eq!(sam.open_channel_report(&sealed), Some(report.clone()));
+        // Nobody else opens it, and it does not read as an invitation.
+        assert_eq!(kim.open_channel_report(&sealed), None);
+        assert!(sam.open_invite("sam@a.example", &sealed).is_err());
+        // What is sealed is the report alone: no signature, no key of
+        // its sender, nothing that names who sealed it.
+        let plain = sam.inbox().unseal(&sealed).unwrap();
+        assert_eq!(plain, report.to_bytes().unwrap());
+        let json = String::from_utf8(plain).unwrap();
+        assert!(
+            !json.contains("signature") && !json.contains("identity"),
+            "{json}"
+        );
+        // The same report sealed twice gives different bytes, so the
+        // servers on the way cannot match the copies to each other.
+        let again = seal_channel_report(&sam.identity_info(), &report).unwrap();
+        assert_ne!(sealed, again);
+
+        // An invitation does not read as a report.
+        let invite = kim
+            .invite(
+                "kim@a.example",
+                "sam@a.example",
+                &sam.identity_info(),
+                &[7; 32],
+                "a.example",
+                None,
+                None,
+            )
+            .unwrap();
+        assert_eq!(sam.open_channel_report(&invite), None);
+        // One that does not check out is not sealed.
+        let bad = ChannelReport {
+            about: "bo".into(),
+            ..report.clone()
+        };
+        assert!(seal_channel_report(&sam.identity_info(), &bad).is_err());
+        // Nor is one for keys that do not check out.
+        let mut forged = sam.identity_info();
+        forged.inbox_key = kim.identity_info().inbox_key;
+        assert!(seal_channel_report(&forged, &report).is_err());
     }
 
     #[test]
