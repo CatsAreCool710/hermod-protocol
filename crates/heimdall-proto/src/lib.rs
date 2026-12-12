@@ -276,6 +276,11 @@ pub struct ChannelInfo {
     /// right now: nothing can be sent there until it is back.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub unreachable: bool,
+    /// The channel's rules say it takes no reports to its staff
+    /// ([`moderation::Policy::no_reports`]): an app then does not offer
+    /// to send one.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_reports: bool,
 }
 
 impl ChannelInfo {
