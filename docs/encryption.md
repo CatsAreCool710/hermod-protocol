@@ -153,6 +153,26 @@ believed. The app then warns the user once and sends nothing more to
 that conversation, text or voice, until its epoch changes or the
 members who saw another group say they see the same one again.
 
+A mark for another group is a claim that the reader cannot check: it
+is not in that group, and has none of its keys. So a member can post a
+mark for a group that does not exist, and the others are warned and
+stop sending. This cannot be told from a real split by any check on the
+mark, and it is not papered over: a warning that can be argued away
+would not be worth having. Two things limit it:
+
+- The warning names the members who see another group, so the
+  conversation's staff know whom to remove. Removing a member changes
+  the epoch, which ends the warning, and a ban keeps them out.
+- A device that posts a mark for another group and afterwards sends a
+  text message that opens with the keys of the reader's epoch has shown
+  that it is in the reader's group. A text message is signed over the
+  group as its sender has it (RFC 9420, section 6.1), so nobody else
+  can make one in its name, in this group or from another. Its marks
+  count for nothing for the rest of the epoch. "Afterwards" is by the
+  times the device itself signed, in the message and in the mark. Notes
+  and audio do not count: they are sealed with a key every member
+  holds, and their signature does not cover the group.
+
 A device that is invisible posts no marks, as it posts no presence: a
 mark is signed, and would show that the device is connected. It still
 reads the marks of others.
@@ -759,9 +779,12 @@ them.
   It cannot change or reorder what was said, mix it into another turn, or
   play it later than that.
 - A member can post an epoch mark that is false, so that the others are
-  warned of a split that is not there and stop sending. The warning
-  names that member's device as the one that differs, and it ends when
-  an admin takes them out.
+  warned of a split that is not there and stop sending. No check on the
+  mark tells it from a real split: the reader is not in the group the
+  mark claims. The warning names that member as the one who differs,
+  and it ends when the conversation's staff take them out, or when the
+  member sends a text message that shows it is in the reader's group
+  after all (see "Noticing a split group").
 - The server can drop epoch marks, as it can drop any note. Members then
   do not learn of a split from the marks, though they still stop
   understanding each other.

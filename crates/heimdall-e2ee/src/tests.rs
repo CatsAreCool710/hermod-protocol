@@ -1527,9 +1527,11 @@ async fn members_given_different_changes_see_that_the_group_split() {
     assert!(!Device::is_epoch_mark(
         &kim.encrypt(&room(), b"a note").unwrap()
     ));
-    let (who, view) = bo.open_epoch_mark(&lobby(), &mark, now).unwrap();
+    let (who, view, signed) = bo.open_epoch_mark(&lobby(), &mark, now + 7).unwrap();
     assert_eq!(who.address, "kim@example.org");
     assert_eq!(view, GroupView::Same);
+    // When it was signed, not when it was opened.
+    assert_eq!(signed, now);
     // It names nobody and shows nothing to someone without the room's
     // key, and an old one, or one changed on the way, is not taken.
     assert!(!String::from_utf8_lossy(&mark).contains("example.org"));

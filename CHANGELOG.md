@@ -39,3 +39,7 @@ What changed in each release of the Heimdall protocol, the wire protocol and end
 - Blocking a person or everyone on another server, so the account's server drops their notes.
 - Epoch marks: each device tells its conversation which group it sees, with a hash of the MLS epoch authenticator, signed and sealed with the room's key, so members notice when a server gave them different changes for the same epoch (`Device::seal_epoch_mark`, `Device::open_epoch_mark`).
 - Reports across servers: `report` says whether the reporter's server may pass the report on (`forward`, `forward_with_name`, `forward_note`) and which server hosts the conversation (`hub`); staff pass one on with `forward_report`; and it goes to the other server's staff as a signed `/report` request with the items the reporter chose. The reporter's address and note go only if they chose so, their own items read "The reporter", everyone else's but the reported person's read "Another member", and it never holds a signed message.
+
+### Changed
+
+- `Device::open_epoch_mark` also gives when the mark was signed. An app uses it to stop believing a device that says it sees another group and then sends a text message that opens with the keys of the app's own group.

@@ -1939,16 +1939,23 @@ impl Device {
     }
 
     /// Opens another member's epoch mark, at `now` (seconds since 1970):
-    /// who made it, and whether they see the same group as this device
-    /// does. `None` for one that does not open, is not signed by a member
-    /// of the group as this device has it, or is older than
-    /// [`EPOCH_MARK_SECONDS`].
+    /// who made it, whether they see the same group as this device
+    /// does, and when they signed it, by their clock. `None` for one that
+    /// does not open, is not signed by a member of the group as this
+    /// device has it, or is older than [`EPOCH_MARK_SECONDS`].
+    ///
+    /// A mark for another group is a claim that this device cannot
+    /// check: it is not in that group. What it can check is the reverse.
+    /// A text message is signed over the group as its sender has it
+    /// (RFC 9420, section 6.1), so one that opens here with the keys of
+    /// this device's epoch, signed after the mark, shows that its sender
+    /// is in this group, and that the mark was false.
     pub fn open_epoch_mark(
         &mut self,
         key: &RoomKey,
         data: &[u8],
         now: u64,
-    ) -> Option<(Member, GroupView)> {
+    ) -> Option<(Member, GroupView, u64)> {
         let room = key.id();
         let mark: EpochMark =
             serde_json::from_slice(&key.unwrap(data.strip_prefix(EPOCH_MARK)?).ok()?).ok()?;
@@ -1971,7 +1978,7 @@ impl Device {
         } else {
             GroupView::Split
         };
-        Some((member, view))
+        Some((member, view, mark.at))
     }
 
     /// The epoch this device is in and the hash of its authenticator.
