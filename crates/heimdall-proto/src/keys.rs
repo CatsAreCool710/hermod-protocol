@@ -317,6 +317,58 @@ pub fn channel_admin_message(challenge: &[u8], room: &str, action: &str) -> Vec<
     )
 }
 
+/// What a channel admin signs with their own identity key to act as an
+/// admin in a room that another server hosts. As
+/// [`channel_admin_message`], and also the domain of the server that
+/// hosts the room (the hub), the admin's own address, and when (seconds
+/// since 1970): the admin's own server passes the request on, so it is
+/// bound to all of these, and that server cannot use it for another
+/// account, at another hub, or later. The hub checks that the address
+/// is the connection's and one of the channel's staff, that the time is
+/// within [`REMOTE_PROOF_SECONDS`] of its own clock, and that it has
+/// not seen the signature before.
+///
+/// The actions are those of [`channel_admin_message`], but for deleting
+/// a stored item, which is `remove` alone: each server numbers what it
+/// keeps itself, so the admin's server names the item to the hub.
+pub fn remote_channel_admin_message(
+    challenge: &[u8],
+    room: &str,
+    hub: &str,
+    address: &str,
+    at: u64,
+    action: &str,
+) -> Vec<u8> {
+    signed(
+        "channel admin on another server",
+        &[
+            challenge,
+            room.as_bytes(),
+            hub.as_bytes(),
+            address.as_bytes(),
+            &at.to_be_bytes(),
+            action.as_bytes(),
+        ],
+    )
+}
+
+/// What goes where a request carries a channel admin's signature
+/// (`admin` or `signature`), for a room that another server hosts: the
+/// time the admin signed at, 8 bytes big-endian, then the signature
+/// over [`remote_channel_admin_message`].
+pub fn remote_admin_field(at: u64, signature: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(8 + signature.len());
+    out.extend_from_slice(&at.to_be_bytes());
+    out.extend_from_slice(signature);
+    out
+}
+
+/// Splits what [`remote_admin_field`] made: the time and the signature.
+pub fn split_remote_admin_field(field: &[u8]) -> Option<(u64, &[u8])> {
+    let (at, signature) = field.split_first_chunk::<8>()?;
+    Some((u64::from_be_bytes(*at), signature))
+}
+
 /// What a channel admin signs with their identity key to move the channel
 /// from room `from` to room `to`, for members to check wherever it reaches
 /// them. `version` is the version of the channel's rules in the new room:
@@ -355,6 +407,38 @@ pub fn valid_room(id: &str) -> bool {
 mod tests {
     use super::*;
     use ed25519_dalek::{Signer, SigningKey};
+
+    #[test]
+    fn an_admin_action_for_another_server_is_bound_to_where_who_and_when() {
+        let challenge = [4u8; 32];
+        let message = |hub: &str, address: &str, at: u64, action: &str| {
+            remote_channel_admin_message(&challenge, "r", hub, address, at, action)
+        };
+        let signed = message("example.org", "kim@example.net", 1_000, "talk");
+        assert_ne!(signed, channel_admin_message(&challenge, "r", "talk"));
+        assert_ne!(
+            signed,
+            message("example.com", "kim@example.net", 1_000, "talk")
+        );
+        assert_ne!(
+            signed,
+            message("example.org", "sam@example.net", 1_000, "talk")
+        );
+        assert_ne!(
+            signed,
+            message("example.org", "kim@example.net", 1_001, "talk")
+        );
+        assert_ne!(
+            signed,
+            message("example.org", "kim@example.net", 1_000, "close")
+        );
+        let field = remote_admin_field(1_000, &[9; 64]);
+        assert_eq!(
+            split_remote_admin_field(&field),
+            Some((1_000, &[9u8; 64][..]))
+        );
+        assert_eq!(split_remote_admin_field(&[1, 2, 3]), None);
+    }
 
     #[test]
     fn signed_values_carry_their_lengths() {

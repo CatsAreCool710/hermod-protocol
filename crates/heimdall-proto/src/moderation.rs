@@ -30,6 +30,8 @@
 //! member interrupting whoever is talking, and putting a connection out of a room. Bans are enforced by
 //! the members: each takes anyone banned out of the encrypted group, so
 //! they hear nothing more, and holds audio while such a member is in it.
+//! A ban names a whole address, or a whole server as `@domain`
+//! ([`ban_covers`]); a bare name is not a ban ([`valid_ban`]).
 
 use serde::{Deserialize, Serialize};
 
@@ -171,7 +173,39 @@ impl Policy {
 
     /// Whether `address` may be in the channel.
     pub fn allows(&self, address: &str) -> bool {
-        !self.banned.iter().any(|b| crate::same_address(b, address))
+        !self.banned.iter().any(|b| ban_covers(b, address))
+    }
+
+    /// Whether every ban is one a ban can be ([`valid_ban`]).
+    pub fn bans_are_whole(&self) -> bool {
+        self.banned.iter().all(|b| valid_ban(b))
+    }
+}
+
+/// Whether the ban `entry` covers `address`: the address itself, or, for
+/// an entry that is an at sign and a domain (`@example.net`), every
+/// account on that server.
+pub fn ban_covers(entry: &str, address: &str) -> bool {
+    match entry.trim().strip_prefix('@') {
+        Some(domain) => crate::split_address(address)
+            .1
+            .is_some_and(|d| d.eq_ignore_ascii_case(domain.trim())),
+        None => crate::same_address(entry, address),
+    }
+}
+
+/// Whether `entry` can be a ban: a whole address (`kim@example.net`), or
+/// an at sign and a domain (`@example.net`) for everyone on that server.
+/// A bare name is not one: it would mean a different person on every
+/// server.
+pub fn valid_ban(entry: &str) -> bool {
+    let entry = entry.trim();
+    match entry.strip_prefix('@') {
+        Some(domain) => crate::validate_domain(domain).is_ok(),
+        None => {
+            let (name, domain) = crate::split_address(entry);
+            !name.is_empty() && domain.is_some_and(|d| crate::validate_domain(d).is_ok())
+        }
     }
 }
 
@@ -215,7 +249,7 @@ impl SignedPolicy {
                 !p.banned.iter().any(|banned| {
                     admins
                         .iter()
-                        .any(|a| a.level > signer.level && crate::same_address(&a.address, banned))
+                        .any(|a| a.level > signer.level && ban_covers(banned, &a.address))
                 })
             })
     }
@@ -1040,5 +1074,21 @@ mod tests {
         assert!(p.allows("kim@b.example"));
         p.banned.push("Åsa@a.example".into());
         assert!(!p.allows("åsa@a.example"));
+        assert!(p.bans_are_whole());
+
+        // A whole server: everyone there, and nobody elsewhere.
+        p.banned.push("@B.example".into());
+        assert!(!p.allows("kim@b.example"));
+        assert!(!p.allows("Sam@B.EXAMPLE"));
+        assert!(p.allows("kim@c.example"));
+        assert!(p.allows("kim@sub.b.example"));
+        assert!(p.bans_are_whole());
+
+        // A bare name means someone else on every server: not a ban.
+        for bare in ["eve", "eve@", "@", "@not a domain", ""] {
+            assert!(!valid_ban(bare), "{bare}");
+        }
+        p.banned.push("eve".into());
+        assert!(!p.bans_are_whole());
     }
 }

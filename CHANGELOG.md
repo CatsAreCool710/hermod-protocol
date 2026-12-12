@@ -8,6 +8,7 @@ What changed in each release of the Heimdall protocol, the wire protocol and end
 
 - Before version 1.0, messages and encryption can change between releases while `PROTOCOL_VERSION` stays 1, with nothing kept for older peers. A server and the apps that use it must be built against the same release. A mismatch the version does not catch fails when a message does not decode.
 - Invitations name the conversation's hub, the server that hosts it, inside what is signed. An invitation written before this does not open, and older apps do not open new ones.
+- A channel's rules may ban a whole server, written `@example.net`. Apps and servers from before this do not keep such a ban. Servers refuse rules that ban a bare name: a ban names a whole address.
 
 ### Added
 
@@ -30,4 +31,5 @@ What changed in each release of the Heimdall protocol, the wire protocol and end
 - Across servers: looking up accounts and public channels on another server, with the reason when it cannot be asked, and leaving sealed notes such as invitations there, with the sender named.
 - Rooms across servers, without voice: `open` names the server that hosts the room, with a proof bound to the account, that server and the time; a live link between servers carries room requests and events; a delivery queue carries what a room keeps; and devices are told when the hosting server cannot be reached and when messages may be missing.
 - Voice across servers: the hub gives the floor to devices on other servers, audio crosses the live link as binary frames with one copy for each server, a follower passes its own talker's audio straight to its other devices, stored voice messages reach followers as deliveries, and `wake` lets a follower push to its own devices.
+- Channels across servers in full: a channel's staff act from any server, with what they sign for one connection bound to the hub, their address and the time (`keys::remote_channel_admin_message`); a follower holds its own people to a channel's bans; and a ban may name a whole server, as `@example.net`.
 - Blocking a person or everyone on another server, so the account's server drops their notes.

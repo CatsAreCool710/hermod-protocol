@@ -255,13 +255,51 @@ message is a text frame of JSON, tagged with `type`:
   link is closed.
 - The hub takes these requests from a follower: `open`, `leave`,
   `visibility`, `close`, `fetch`, `create`, `commit`, `post`, `nudge`,
-  `message`, `remove`, `set_retention`, `talk_start` and `talk_end`.
-  Everything else is answered with an error. History requests and push
-  watches never reach the hub: the device's own server answers them.
+  `message`, `remove`, `set_retention`, `talk_start`, `talk_end`, and
+  for a channel `set_policy`, `set_admins`, `set_welcome`, `kick`,
+  `close_channel` and `move_channel`. Everything else is answered with
+  an error. History requests and push watches never reach the hub: the
+  device's own server answers them, and a channel is made only on its
+  maker's own server.
 - The hub holds each account to the limits its own accounts have, and
   the follower as a whole to its own.
 - A follower passes an event on only when the connection has that room
   open at that hub.
+
+### A channel's staff on other servers
+
+A channel's staff may be on any server. Its rosters and rules are
+signed by identity keys and checked by the hub and by every member's
+device, so `set_policy`, `set_admins` and `move_channel` cross servers
+as they are.
+
+What staff sign for one connection (taking the floor, `kick`, a
+channel nudge, the welcome message, deleting someone's item,
+`close_channel`, and the `move` of `move_channel`) is signed
+differently for a room on another server
+(`keys::remote_channel_admin_message`): over the challenge of the
+device's own connection, the room, the hub's domain, the admin's own
+address, the time and the action. The field that carries the signature
+then holds the time, 8 bytes big-endian, followed by the signature
+(`keys::remote_admin_field`).
+
+- The hub takes it only if the address is the connection's account and
+  one of the channel's staff with that identity key, the time is within
+  2 minutes of its own clock, and it has not seen the signature before.
+  So the admin's own server cannot use it for another account, at
+  another hub, or again later.
+- To delete a stored item the action is `remove` alone. Each server
+  numbers what it keeps itself, so the admin's server gives the hub its
+  number for the item.
+
+A follower holds its own people to a channel's rules too. It does not
+pass `opened` to an account that the rules it carries ban, and it puts
+such an account's connections out when `channel_changed` brings rules
+that ban it: the device is told `banned`, and the hub `leave`.
+
+A ban in a channel's rules names a whole address, or a whole server as
+an at sign and its domain, `@example.net`, which covers every account
+there. Servers refuse rules that ban a bare name.
 
 ### Voice on the link
 
@@ -309,6 +347,7 @@ for each follower, numbered in rising order, and sends it as
 | `removed` | `seq` | The item the hub numbered `seq` was deleted. |
 | `retention` | `retention` | How much of the room's history its people or its rules have kept. |
 | `closed` | | The room was closed for good. |
+| `moved` | | The channel moved to another room, and the hub deleted what it kept of this one. The follower deletes its copy. |
 | `gap` | `from`, `to` | What happened in the room between these times was dropped from the queue. |
 | `turn` | `seq`, `epoch`, `millis`, `note`, `frames` | A voice message the hub keeps: its sealed talk note and frames, the group epoch it was recorded in and how long it lasted. |
 

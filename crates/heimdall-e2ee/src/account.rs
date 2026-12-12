@@ -178,6 +178,26 @@ impl AccountSecret {
         self.identity().sign(&message).to_bytes().to_vec()
     }
 
+    /// As a channel admin, signs `action` in a room that the server of
+    /// `hub` hosts, at `at`, on a connection of this account's own
+    /// server whose challenge is `challenge`. Gives what goes in the
+    /// request where the signature does
+    /// ([`heimdall_proto::keys::remote_admin_field`]).
+    pub fn sign_remote_admin_action(
+        &self,
+        challenge: &[u8],
+        room: &str,
+        (hub, address): (&str, &str),
+        at: u64,
+        action: &str,
+    ) -> Vec<u8> {
+        let message = heimdall_proto::keys::remote_channel_admin_message(
+            challenge, room, hub, address, at, action,
+        );
+        let signature = self.identity().sign(&message).to_bytes();
+        heimdall_proto::keys::remote_admin_field(at, &signature)
+    }
+
     /// As a channel admin, signs moving the channel from room `from` to
     /// room `to`, with `version` the version of its rules there, for
     /// members to check against the admins they know.

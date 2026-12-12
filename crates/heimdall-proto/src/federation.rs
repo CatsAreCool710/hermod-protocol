@@ -432,6 +432,12 @@ pub enum DeliveryItem {
     Retention { retention: crate::Retention },
     /// The room was closed for good: nothing of it need be kept.
     Closed,
+    /// The channel moved to another room, and the hub deleted what it
+    /// kept of this one: the follower deletes its copy. Devices hear
+    /// where the channel went from the hub
+    /// ([`crate::RoomEvent::Moved`]), on the link or when they next open
+    /// the room.
+    Moved,
     /// The hub could not reach the follower for too long: what happened
     /// in the room between `from` and `to` was not kept for it.
     Gap { from: i64, to: i64 },
@@ -464,6 +470,7 @@ impl std::fmt::Debug for DeliveryItem {
                 .field("retention", retention)
                 .finish(),
             DeliveryItem::Closed => f.write_str("Closed"),
+            DeliveryItem::Moved => f.write_str("Moved"),
             DeliveryItem::Gap { from, to } => f
                 .debug_struct("Gap")
                 .field("from", from)
