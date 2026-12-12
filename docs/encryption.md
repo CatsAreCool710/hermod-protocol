@@ -572,6 +572,15 @@ history over. Anyone else who opens the old room, with an old invitation,
 an old link or the banned person's key on a new account, gets a note they
 cannot open. Stored history on the server stays behind and goes.
 
+The group does not move: the new room starts a new group, and each
+member's device joins it by itself, as it joins any room. A device opens
+nothing that was sealed before it joined. So for the first seconds after
+a move, a device holds the text messages its user writes there until
+the accounts that were connected to the old room are in the new group,
+for 10 seconds at most, and then sends them. A member who was not
+connected when the channel moved joins when its device next connects,
+and cannot open what was sent in the new room before that: see Limits.
+
 ### Welcome messages
 
 A channel's welcome message is sealed for its members, not put in its
@@ -785,6 +794,14 @@ them.
   and it ends when the conversation's staff take them out, or when the
   member sends a text message that shows it is in the reader's group
   after all (see "Noticing a split group").
+- When a channel moves to a new key, a member whose devices were not
+  connected at that moment cannot open what is sent in the channel
+  between the move and their device joining the new room. Nothing can
+  be sealed for a device before it joins, and devices join by
+  themselves, with no key packages kept for others to add them with.
+  Carrying the group itself over to the new room would close this. It
+  is not built: a group is bound to its room, which each member's
+  credential in the group names.
 - The server can drop epoch marks, as it can drop any note. Members then
   do not learn of a split from the marks, though they still stop
   understanding each other.
