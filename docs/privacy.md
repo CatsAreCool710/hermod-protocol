@@ -308,6 +308,20 @@ the account's devices, since the inbox is the account's own.
   people, sealed. The hosting server holds sealed messages for a server
   it cannot reach for up to 24 hours, then deletes them. Push
   subscriptions never leave a device's own server.
+- Reports: who reported whom, in which conversation, why, and the words
+  the reporter copied in, as plain text. A report never holds a signed
+  message. Where federation is on, a moderator may pass a report on to
+  the server of the reported account, or to the server that hosts the
+  conversation, only if its reporter allowed that. That server then
+  learns the reported address, the reason and the copied words, and
+  that the report came from this server. It learns the reporter's
+  address only if the reporter chose that, and the conversation only if
+  it hosts it.
+- Which state of a conversation's encryption each connected device has:
+  devices tell the room so, to notice a split group (see
+  [encryption](encryption.md#noticing-a-split-group)). For a public
+  channel the server can read that; it says nothing the server does not
+  know from passing the changes on.
 - Public channels' names, rules and staff (their addresses and identity
   keys, and which staff member signed each change of rules or staff), and who
   is in them.

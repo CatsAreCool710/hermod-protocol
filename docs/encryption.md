@@ -142,9 +142,20 @@ note. The server passes it on like any note.
 A device takes a mark only from a device in the group as it has it, not
 more than 5 minutes old. A mark for another epoch says nothing: one of
 the two has not caught up. A mark for the same epoch with another
-authenticator means the group split. The app then warns the user at
-once and sends nothing more to that conversation, text or voice, until
-its epoch changes or that member says it sees the same group again.
+authenticator means the group split.
+
+A split is not believed the first time it is seen: a group that is
+being set up again can look like one for a moment. The device answers
+the first sighting with its own mark, to that member alone, and posts
+its mark to the room again 6 seconds later. A split seen again 4
+seconds or more after the first sighting, in the same epoch, is
+believed. The app then warns the user once and sends nothing more to
+that conversation, text or voice, until its epoch changes or the
+members who saw another group say they see the same one again.
+
+A device that is invisible posts no marks, as it posts no presence: a
+mark is signed, and would show that the device is connected. It still
+reads the marks of others.
 
 ### Who belongs
 
@@ -775,5 +786,9 @@ them.
 
 - Announcing a contact's new devices, not only new keys.
 - Dropping the text keys of past epochs by age as well as by count.
-- MIMI, for conversations across servers: it builds on these same MLS
-  groups, with the server of the conversation's domain ordering commits.
+- MIMI, for conversations across servers. [Federation](federation.md)
+  is built on these same MLS groups in the way MIMI lays out, with the
+  conversation's hub ordering commits. The hub is the server that hosts
+  the conversation: for a channel the server it was made on, and for two
+  contacts the server of whoever added the other first. MIMI's own
+  message formats are not used: none of its documents is an RFC yet.
