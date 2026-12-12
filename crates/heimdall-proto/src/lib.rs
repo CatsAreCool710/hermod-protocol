@@ -85,7 +85,9 @@ pub use keys::{
     DeviceCert, DeviceList, IdentityInfo, REMOTE_PROOF_SECONDS, SignedDeviceList, channel_room_id,
     channel_room_key, room_id, valid_room, verify_remote_room_proof, verify_room_proof,
 };
-pub use names::{channel_key, user_key, validate_channel_name, validate_username};
+pub use names::{
+    channel_key, channel_skeleton, user_key, validate_channel_name, validate_username,
+};
 use serde::{Deserialize, Serialize};
 
 /// Bumped whenever the wire format changes incompatibly.

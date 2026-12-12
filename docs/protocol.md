@@ -84,6 +84,15 @@ that other servers can reach. One server has one public channel of a
 name, whatever its reach. An invite-only channel's room comes from a
 random key, handed only to those invited.
 
+Names that are not the same can look the same: a Cyrillic letter for a
+Latin one, a capital I for a small l. A server keeps the skeleton of
+each public name and of each name on its public list, as Unicode
+Technical Standard #39 defines it (`channel_skeleton`), and refuses a
+new public or listed name whose skeleton it has already: "That name
+looks too much like Help, which already exists." Invite-only channels
+that are not on the list are not compared: the server does not know
+their names.
+
 ## Discovery
 
 An app given an address fetches
