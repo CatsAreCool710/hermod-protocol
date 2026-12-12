@@ -2621,7 +2621,10 @@ pub enum RoomEvent {
         problem: Option<LookupProblem>,
     },
     /// Answer to `ChannelFind` and `ChannelCreate`: `name` is the channel as
-    /// stored, `None` if there is none (or, for create, it was taken).
+    /// stored, `None` if there is none (or, for create, a public channel
+    /// has the name already). A create that finds the name on the public
+    /// list as an invite-only channel's answers with that name and
+    /// `invite_only`, and `created` false.
     /// For a channel on another server that could not be asked,
     /// `problem` says why.
     Channel {
