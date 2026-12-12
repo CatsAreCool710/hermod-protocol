@@ -601,18 +601,143 @@ impl std::fmt::Debug for MoveNote {
     }
 }
 
+/// Bytes in a [`JoinTicket`].
+pub const JOIN_TICKET_LEN: usize = 16;
+/// Most join tickets one channel has open at once.
+pub const MOST_JOIN_TICKETS: u32 = 100;
+/// Longest label of a join ticket, in characters.
+pub const MAX_TICKET_LABEL: usize = 64;
+/// Longest a join ticket lasts, in seconds, when it ends at all.
+pub const MOST_TICKET_SECONDS: u32 = 366 * 86400;
+/// Most people one join ticket lets in, when it has a number at all.
+pub const MOST_TICKET_USES: u32 = 100_000;
+/// Days the single-use ticket in a personal invitation lasts.
+pub const INVITATION_TICKET_DAYS: u32 = 30;
+/// Days an account that opened an invite-only channel stays one of its
+/// members for join tickets: it opens the channel again without one.
+pub const JOINED_MEMBER_DAYS: u32 = 365;
+
+/// A join ticket: what lets one more account into an invite-only
+/// channel, with the channel's key. It is random, made on the device of
+/// whoever invites, and goes in the link's fragment and in sealed
+/// invitations. The server that hosts the channel keeps only its
+/// [`JoinTicket::hash`], and sees the ticket itself once, when someone
+/// joins with it. Its `Debug` shows nothing of it.
+#[derive(Clone, PartialEq, Eq)]
+pub struct JoinTicket([u8; JOIN_TICKET_LEN]);
+
+impl JoinTicket {
+    /// A new one, from the system's random numbers.
+    pub fn random() -> JoinTicket {
+        use rand::RngCore;
+        let mut bytes = [0; JOIN_TICKET_LEN];
+        rand::rngs::OsRng.fill_bytes(&mut bytes);
+        JoinTicket(bytes)
+    }
+
+    /// What the server keeps of it: a SHA-256 over a label and the
+    /// ticket, so the hash of a ticket is of no use as anything else.
+    pub fn hash(&self) -> [u8; 32] {
+        keys::hashed("join ticket", &[&self.0])
+    }
+
+    /// As it is written in a link: base64url.
+    pub fn to_text(&self) -> String {
+        to_b64(&self.0)
+    }
+
+    pub fn from_text(text: &str) -> Option<JoinTicket> {
+        from_b64(text)?.try_into().ok().map(JoinTicket)
+    }
+}
+
+impl std::fmt::Debug for JoinTicket {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("JoinTicket(<redacted>)")
+    }
+}
+
+impl Serialize for JoinTicket {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&self.to_text())
+    }
+}
+
+impl<'de> Deserialize<'de> for JoinTicket {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<JoinTicket, D::Error> {
+        let text = String::deserialize(deserializer)?;
+        JoinTicket::from_text(&text).ok_or_else(|| serde::de::Error::custom("not a join ticket"))
+    }
+}
+
+/// Why a join ticket did not let an account into an invite-only channel
+/// ([`RoomEvent::TicketRefused`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TicketRefusal {
+    /// The account is not a member and sent no ticket.
+    Needed,
+    /// The channel has no such ticket: it was revoked, or never made.
+    Unknown,
+    /// It lasted until a time that has passed.
+    Expired,
+    /// It let in as many accounts as it was made for.
+    UsedUp,
+}
+
+/// A join ticket as the channel's server lists it
+/// ([`RoomEvent::Tickets`]): never the ticket, which the server does
+/// not have.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TicketInfo {
+    /// The server's number for it, which revokes it.
+    pub id: u64,
+    /// The address of the account that made it.
+    pub by: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    /// Unix time it was made.
+    pub created_at: u64,
+    /// Unix time it ends, if it ends.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_at: Option<u64>,
+    /// How many more accounts it lets in, if it has a number.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub uses_left: Option<u32>,
+    /// How many accounts joined with it.
+    #[serde(default)]
+    pub used: u32,
+}
+
+/// What a channel's staff sign to make a join ticket whose hash is
+/// `hash`, as the action of [`keys::channel_admin_message`].
+pub fn ticket_create_action(hash: &[u8]) -> String {
+    format!("ticket create {}", to_b64(hash))
+}
+/// What a channel's admins sign to list its join tickets.
+pub const TICKET_LIST_ACTION: &str = "ticket list";
+/// What a channel's admins sign to revoke its join ticket `id`.
+pub fn ticket_revoke_action(id: u64) -> String {
+    format!("ticket revoke {id}")
+}
+/// What a channel's admins sign to revoke all its join tickets.
+pub const TICKET_REVOKE_ALL_ACTION: &str = "ticket revoke-all";
+
 /// A link that adds a channel: its server's domain, its name, and for an
-/// invite-only channel its key. Anyone holding a link to an invite-only
-/// channel can join it until the channel moves to a new key.
+/// invite-only channel its key and a join ticket. The key alone lets
+/// nobody new in: the server that hosts the channel takes a new member
+/// only with a ticket it knows ([`RoomRequest::CreateTicket`]).
 ///
-/// Written `heimdall://channel/DOMAIN/NAME`, with `#KEY` (base64url) for an
-/// invite-only channel. The key is in the fragment, which browsers and
-/// servers do not send on.
+/// Written `heimdall://channel/DOMAIN/NAME`, with `#KEY.TICKET` (each
+/// base64url) for an invite-only channel. Both are in the fragment, which
+/// browsers and servers do not send on.
 #[derive(Clone, PartialEq, Eq)]
 pub struct ChannelLink {
     pub domain: String,
     pub name: String,
     pub key: Option<[u8; 32]>,
+    /// Only with a key.
+    pub ticket: Option<JoinTicket>,
 }
 
 impl std::fmt::Debug for ChannelLink {
@@ -621,6 +746,7 @@ impl std::fmt::Debug for ChannelLink {
             .field("domain", &self.domain)
             .field("name", &self.name)
             .field("private", &self.key.is_some())
+            .field("ticket", &self.ticket.is_some())
             .finish()
     }
 }
@@ -644,6 +770,9 @@ impl std::fmt::Display for ChannelLink {
         )?;
         if let Some(key) = &self.key {
             write!(f, "#{}", to_b64(key))?;
+            if let Some(ticket) = &self.ticket {
+                write!(f, ".{}", ticket.to_text())?;
+            }
         }
         Ok(())
     }
@@ -675,15 +804,29 @@ impl std::str::FromStr for ChannelLink {
         if domain.is_empty() || name.is_empty() {
             return Err(bad());
         }
-        let key = match url.fragment() {
-            None | Some("") => None,
-            Some(f) => Some(
-                from_b64(f)
+        let (key, ticket) = match url.fragment() {
+            None | Some("") => (None, None),
+            Some(f) => {
+                let (key, ticket) = match f.split_once('.') {
+                    Some((key, ticket)) => (key, Some(ticket)),
+                    None => (f, None),
+                };
+                let key = from_b64(key)
                     .and_then(|k| <[u8; 32]>::try_from(k).ok())
-                    .ok_or_else(bad)?,
-            ),
+                    .ok_or_else(bad)?;
+                let ticket = match ticket {
+                    Some(ticket) => Some(JoinTicket::from_text(ticket).ok_or_else(bad)?),
+                    None => None,
+                };
+                (Some(key), ticket)
+            }
         };
-        Ok(ChannelLink { domain, name, key })
+        Ok(ChannelLink {
+            domain,
+            name,
+            key,
+            ticket,
+        })
     }
 }
 
@@ -1922,6 +2065,72 @@ pub enum RoomRequest {
         #[serde(with = "serde_with::As::<crate::B64>")]
         signature: Vec<u8>,
     },
+    /// Make a join ticket for invite-only channel `room`, which this
+    /// connection has open: `hash` is the [`JoinTicket::hash`] of a
+    /// ticket the device made and keeps to itself. It lasts
+    /// `expires_in` seconds if given (at most [`MOST_TICKET_SECONDS`])
+    /// and lets in `uses` accounts if given (at most
+    /// [`MOST_TICKET_USES`]). `label` is a note for those who list the
+    /// tickets, at most [`MAX_TICKET_LABEL`] characters: the server
+    /// keeps it as written. Any member may make one unless the
+    /// channel's rules say otherwise
+    /// ([`moderation::Policy::no_member_invites`]); then `signature` is
+    /// one of the channel's staff's over [`ticket_create_action`].
+    /// Answered with [`RoomEvent::TicketCreated`], or an `Error` naming
+    /// `room` and `create_ticket`.
+    CreateTicket {
+        room: String,
+        #[serde(with = "serde_with::As::<crate::B64>")]
+        hash: Vec<u8>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        label: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        expires_in: Option<u32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        uses: Option<u32>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            with = "serde_with::As::<Option<crate::B64>>"
+        )]
+        signature: Option<Vec<u8>>,
+    },
+    /// List the join tickets of `room` that still let someone in: all
+    /// of them with the `signature` of one of the channel's admins or
+    /// owners over [`TICKET_LIST_ACTION`], otherwise those this account
+    /// made. Answered with [`RoomEvent::Tickets`].
+    ListTickets {
+        room: String,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            with = "serde_with::As::<Option<crate::B64>>"
+        )]
+        signature: Option<Vec<u8>>,
+    },
+    /// Revoke join ticket `id` of `room`: one this account made, or any
+    /// with the `signature` of one of the channel's admins or owners
+    /// over [`ticket_revoke_action`]. Nobody joins with it afterwards;
+    /// those who joined with it stay. Answered with
+    /// [`RoomEvent::TicketsRevoked`].
+    RevokeTicket {
+        room: String,
+        id: u64,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            with = "serde_with::As::<Option<crate::B64>>"
+        )]
+        signature: Option<Vec<u8>>,
+    },
+    /// Revoke every join ticket of `room`: `signature` is one of the
+    /// channel's admins or owners' over [`TICKET_REVOKE_ALL_ACTION`].
+    /// The channel's key stays, nobody is banned, and its members stay.
+    RevokeTickets {
+        room: String,
+        #[serde(with = "serde_with::As::<crate::B64>")]
+        signature: Vec<u8>,
+    },
     /// Leave a sealed note in an account's inbox.
     Deliver {
         to: String,
@@ -1934,6 +2143,13 @@ pub enum RoomRequest {
     /// the proof covers both and the account's address
     /// ([`keys::remote_room_proof_message`]): the device's own server
     /// passes the request on. Later requests name the room alone.
+    ///
+    /// An invite-only channel takes a new member only with `ticket`, a
+    /// join ticket the channel's server knows and that has a use left:
+    /// the server counts one use. An account that is one of the
+    /// channel's members ([`JOINED_MEMBER_DAYS`]) or on its staff needs
+    /// none, and one it sends is not counted. A refusal is
+    /// [`RoomEvent::TicketRefused`].
     Open {
         room: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1948,6 +2164,8 @@ pub enum RoomRequest {
         /// not woken while it listens.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         watch: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ticket: Option<JoinTicket>,
     },
     /// Stop following a room.
     Leave { room: String },
@@ -2279,6 +2497,26 @@ pub enum RoomEvent {
     /// not one of them. Sent instead of `Opened`. `members` is how many
     /// it has.
     ChannelFull { room: String, members: u32 },
+    /// The channel is invite-only and this account is not one of its
+    /// members: the join ticket it sent with `open`, or the lack of
+    /// one, did not let it in. Sent instead of `Opened`.
+    TicketRefused { room: String, why: TicketRefusal },
+    /// Answer to [`RoomRequest::CreateTicket`]: the ticket whose hash is
+    /// `hash` now lets people into `room`, and is listed as `id`.
+    TicketCreated {
+        room: String,
+        id: u64,
+        #[serde(with = "serde_with::As::<crate::B64>")]
+        hash: Vec<u8>,
+    },
+    /// Answer to [`RoomRequest::ListTickets`].
+    Tickets {
+        room: String,
+        tickets: Vec<TicketInfo>,
+    },
+    /// Answer to [`RoomRequest::RevokeTicket`] and
+    /// [`RoomRequest::RevokeTickets`]: how many were revoked.
+    TicketsRevoked { room: String, count: u32 },
     /// A channel admin put this connection out of the room.
     Kicked { room: String },
     /// Another connection opened the room.
@@ -3900,11 +4138,65 @@ mod tests {
     }
 
     #[test]
+    fn join_tickets_are_random_hashed_and_never_shown() {
+        let (a, b) = (JoinTicket::random(), JoinTicket::random());
+        assert_ne!(a, b);
+        assert_ne!(a.hash(), b.hash());
+        assert_eq!(a.hash(), a.clone().hash());
+        // The hash is not the plain SHA-256 of the ticket.
+        use sha2::Digest;
+        let plain: [u8; 32] = sha2::Sha256::digest(from_b64(&a.to_text()).unwrap()).into();
+        assert_ne!(a.hash(), plain);
+        assert_eq!(JoinTicket::from_text(&a.to_text()), Some(a.clone()));
+        assert_eq!(JoinTicket::from_text("short"), None);
+        // In a request it is a string, left out when there is none, and
+        // no `Debug` shows it.
+        let open = RoomRequest::Open {
+            room: "r".into(),
+            hub: None,
+            at: None,
+            auth_key: vec![1],
+            proof: vec![2],
+            watch: None,
+            ticket: Some(a.clone()),
+        };
+        let json = serde_json::to_string(&open).unwrap();
+        assert!(
+            json.contains(&format!(r#""ticket":"{}""#, a.to_text())),
+            "{json}"
+        );
+        assert_eq!(serde_json::from_str::<RoomRequest>(&json).unwrap(), open);
+        assert!(!format!("{open:?}").contains(&a.to_text()));
+        let sent = ClientMessage::Room { request: open };
+        assert!(!format!("{sent:?}").contains(&a.to_text()));
+        let plain = r#"{"type":"open","room":"r","auth_key":"AQ","proof":"Ag"}"#;
+        assert!(matches!(
+            serde_json::from_str::<RoomRequest>(plain).unwrap(),
+            RoomRequest::Open { ticket: None, .. }
+        ));
+        let bad = r#"{"type":"open","room":"r","auth_key":"AQ","proof":"Ag","ticket":"x"}"#;
+        assert!(serde_json::from_str::<RoomRequest>(bad).is_err());
+
+        let refused = RoomEvent::TicketRefused {
+            room: "r".into(),
+            why: TicketRefusal::UsedUp,
+        };
+        let json = serde_json::to_string(&refused).unwrap();
+        assert!(
+            json.contains(r#""ticket_refused""#) && json.contains(r#""used_up""#),
+            "{json}"
+        );
+        assert_eq!(ticket_create_action(&[0xff; 2]), "ticket create __8");
+        assert_eq!(ticket_revoke_action(7), "ticket revoke 7");
+    }
+
+    #[test]
     fn channel_links_round_trip() {
         let public = ChannelLink {
             domain: "example.org".into(),
             name: "Book club / news".into(),
             key: None,
+            ticket: None,
         };
         let text = public.to_string();
         assert!(
@@ -3915,13 +4207,42 @@ mod tests {
 
         let private = ChannelLink {
             key: Some([7; 32]),
-            ..public
+            ..public.clone()
         };
         let text = private.to_string();
         assert!(text.contains('#'), "{text}");
         assert_eq!(text.parse::<ChannelLink>().unwrap(), private);
         // The key is not shown in logs.
         assert!(!format!("{private:?}").contains(&to_b64(&[7; 32])));
+
+        // With a join ticket, after the key in the fragment.
+        let ticket = JoinTicket::random();
+        let invited = ChannelLink {
+            ticket: Some(ticket.clone()),
+            ..private.clone()
+        };
+        let text = invited.to_string();
+        assert!(
+            text.ends_with(&format!("#{}.{}", to_b64(&[7; 32]), ticket.to_text())),
+            "{text}"
+        );
+        assert_eq!(text.parse::<ChannelLink>().unwrap(), invited);
+        let shown = format!("{invited:?} {ticket:?}");
+        assert!(!shown.contains(&ticket.to_text()), "{shown}");
+        // A ticket is nothing without a key, and is never written.
+        let stray = ChannelLink {
+            ticket: Some(ticket.clone()),
+            ..public
+        };
+        assert!(!stray.to_string().contains('#'));
+        for bad in [
+            format!("{}.", private),
+            format!("{}.short", private),
+            format!("{}.{}", private, to_b64(&[1; 17])),
+            format!("heimdall://channel/example.org/x#.{}", ticket.to_text()),
+        ] {
+            assert!(bad.parse::<ChannelLink>().is_err(), "{bad}");
+        }
 
         // Names with characters that mean something in URLs or forms, a
         // line break, and a long name all read back exactly.
@@ -3938,6 +4259,7 @@ mod tests {
                 domain: "example.org".into(),
                 name: name.trim().to_string(),
                 key: Some([3; 32]),
+                ticket: None,
             };
             let text = link.to_string();
             assert!(!text.contains(['\n', ' ', '&', '+']), "{text}");

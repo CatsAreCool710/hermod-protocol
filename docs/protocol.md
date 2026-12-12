@@ -424,6 +424,31 @@ one with `suspended`. Between servers, a server that hosts a suspended
 channel answers another server's `open` for it the same way, and that
 server passes `channel_suspended` on to the device.
 
+An invite-only channel takes a new member only with a join ticket.
+`create_ticket` makes one for a `room` the connection has open: `hash`
+is the hash of a ticket the device made, with `expires_in` (seconds),
+`uses` and `label`, each optional. Any member may send it, unless the
+channel's rules have `no_member_invites`: then it carries the
+`signature` of one of the channel's staff over `ticket create HASH`. It
+is answered with `ticket_created` (`room`, `id`, `hash`). `list_tickets`
+is answered with `tickets`: every open ticket's `id`, `by`, `label`,
+`created_at`, `expires_at`, `uses_left` and `used` for a channel admin
+or owner, who signs `ticket list`, otherwise those the account made.
+`revoke_ticket` (`room`, `id`) revokes one's own ticket, or any with an
+admin's signature over `ticket revoke ID`; `revoke_tickets` revokes all
+of a channel's, with an admin's signature over `ticket revoke-all`. Both
+are answered with `tickets_revoked` and a `count`. A channel has at most
+100 open tickets.
+
+`open` carries the `ticket` (base64url) for an account that is not a
+member yet. The server counts one use and answers `opened`. Without a
+good ticket it answers `ticket_refused` with the `room` and `why`:
+`needed`, `unknown`, `expired` or `used_up`. An account that opened the
+channel in the last 365 days, or is on its staff, needs no ticket, and
+one it sends is not counted. Between servers the server that hosts the
+channel checks the ticket: the other server passes `open` on with the
+ticket and keeps no copy of it.
+
 A channel has only so many members: the accounts that opened it in the
 last 30 days. The most is the hosting server's number for its kind, 100
 for an invite-only channel and 1,000 for a public one as a server

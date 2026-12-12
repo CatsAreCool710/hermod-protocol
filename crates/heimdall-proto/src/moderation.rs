@@ -96,6 +96,12 @@ pub struct Policy {
     /// offer to send them one, and staff's apps drop any that come.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub no_reports: bool,
+    /// Only the channel's staff make join tickets
+    /// ([`crate::RoomRequest::CreateTicket`]): other members cannot
+    /// invite anyone to an invite-only channel. Its server holds them
+    /// to it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_member_invites: bool,
 }
 
 /// How clearly voice is sent, from least data to most. Every quality is

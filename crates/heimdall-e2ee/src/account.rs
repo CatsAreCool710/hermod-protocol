@@ -279,6 +279,7 @@ impl AccountSecret {
         hub: &str,
         channel: Option<&str>,
         profile: Option<&ProfileShare>,
+        ticket: Option<&heimdall_proto::JoinTicket>,
     ) -> anyhow::Result<Vec<u8>> {
         if !their_keys.verify() {
             bail!("{to}'s published keys do not check out");
@@ -287,7 +288,7 @@ impl AccountSecret {
         let signature = self
             .identity()
             .sign(&Invite::signed_message(
-                from, to, time, room_key, hub, channel, profile,
+                from, to, time, room_key, hub, channel, profile, ticket,
             ))
             .to_bytes()
             .to_vec();
@@ -300,6 +301,7 @@ impl AccountSecret {
             hub: hub.to_ascii_lowercase(),
             channel: channel.map(str::to_string),
             profile: profile.cloned(),
+            ticket: ticket.cloned(),
             signature: to_b64(&signature),
         };
         let key =
@@ -349,6 +351,7 @@ impl AccountSecret {
                     &invite.hub,
                     invite.channel.as_deref(),
                     invite.profile.as_ref(),
+                    invite.ticket.as_ref(),
                 ),
                 &signature,
             )
@@ -401,10 +404,15 @@ pub struct Invite {
     /// `to` can read their display name and status message.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub profile: Option<ProfileShare>,
+    /// For an invite-only channel: a join ticket for `to`, which lets
+    /// one account in. Signed with the rest.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ticket: Option<heimdall_proto::JoinTicket>,
     signature: String,
 }
 
 impl Invite {
+    #[allow(clippy::too_many_arguments)]
     fn signed_message(
         from: &str,
         to: &str,
@@ -413,6 +421,7 @@ impl Invite {
         hub: &str,
         channel: Option<&str>,
         profile: Option<&ProfileShare>,
+        ticket: Option<&heimdall_proto::JoinTicket>,
     ) -> Vec<u8> {
         // Always the same fields, each with its length: an empty channel is
         // none (a channel's name is never empty), so an invitation to talk
@@ -421,6 +430,8 @@ impl Invite {
         let time = time.to_be_bytes();
         let hub = hub.to_ascii_lowercase();
         let profile = profile.map(ProfileShare::signed_bytes).unwrap_or_default();
+        // An empty ticket is none: a ticket is never empty.
+        let ticket = ticket.map(|t| t.to_text()).unwrap_or_default();
         signed(
             "invitation",
             &[
@@ -431,6 +442,7 @@ impl Invite {
                 hub.as_bytes(),
                 channel.unwrap_or_default().as_bytes(),
                 &profile,
+                ticket.as_bytes(),
             ],
         )
     }
@@ -450,6 +462,7 @@ impl std::fmt::Debug for Invite {
             .field("hub", &self.hub)
             .field("channel", &self.channel)
             .field("profile", &self.profile)
+            .field("ticket", &self.ticket.is_some())
             .finish_non_exhaustive()
     }
 }
@@ -644,6 +657,7 @@ mod tests {
                 "a.example",
                 None,
                 None,
+                None,
             )
             .unwrap();
         let invite = sam.open_invite("sam@a.example", &sealed).unwrap();
@@ -665,12 +679,33 @@ mod tests {
                 "a.example",
                 Some("Book club"),
                 None,
+                None,
             )
             .unwrap();
         let invite = sam.open_invite("sam@a.example", &sealed).unwrap();
         assert_eq!(invite.channel.as_deref(), Some("Book club"));
         assert_eq!(invite.room_key(), Some(room));
         assert_eq!(invite.profile, None);
+        assert_eq!(invite.ticket, None);
+
+        // One to an invite-only channel carries a join ticket, signed,
+        // and no `Debug` shows it.
+        let ticket = heimdall_proto::JoinTicket::random();
+        let sealed = kim
+            .invite(
+                "kim@a.example",
+                "sam@a.example",
+                &sam.identity_info(),
+                &room,
+                "a.example",
+                Some("Book club"),
+                None,
+                Some(&ticket),
+            )
+            .unwrap();
+        let invite = sam.open_invite("sam@a.example", &sealed).unwrap();
+        assert_eq!(invite.ticket, Some(ticket.clone()));
+        assert!(!format!("{invite:?}").contains(&ticket.to_text()));
 
         // One that gives Kim's profile key carries it, signed.
         let share = ProfileShare::generate(4);
@@ -683,6 +718,7 @@ mod tests {
                 "a.example",
                 None,
                 Some(&share),
+                None,
             )
             .unwrap();
         let invite = sam.open_invite("sam@a.example", &sealed).unwrap();
@@ -704,6 +740,7 @@ mod tests {
                 &room,
                 hub,
                 (!to_talk).then_some("Book club"),
+                None,
                 None,
             )
             .unwrap()
@@ -763,6 +800,7 @@ mod tests {
                 "a.example",
                 None,
                 Some(&ProfileShare::generate(1)),
+                None,
             )
             .unwrap();
         let mut invite = sam.open_invite("sam@a.example", &sealed).unwrap();
@@ -794,6 +832,7 @@ mod tests {
                 "a.example",
                 None,
                 None,
+                None,
             ))
             .to_bytes();
         let invite = Invite {
@@ -805,6 +844,7 @@ mod tests {
             hub: "a.example".into(),
             channel: Some("Lobby".into()),
             profile: None,
+            ticket: None,
             signature: to_b64(&signature),
         };
         let sealed = BoxPublic::from_slice(&sam.identity_info().inbox_key)
@@ -1012,6 +1052,7 @@ mod tests {
                 &sam.identity_info(),
                 &[7; 32],
                 "a.example",
+                None,
                 None,
                 None,
             )

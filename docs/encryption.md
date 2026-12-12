@@ -544,20 +544,49 @@ An **invite-only channel** has a random room key instead, so only those
 given it can join. Its creator's device makes the key, and tells the
 server only the room id and the channel's first roster of admins: the
 server keeps it as a channel (its rosters, rules and bans) without its
-name, and lists it nowhere. Members invite others with a sealed inbox
-invitation carrying the key and the channel's name, signed, or share a
-link (`heimdall://channel/DOMAIN/NAME#KEY`, the key in the fragment).
-Anyone holding the key can invite, as they could pass it on anyway. An
-invitation never adds a channel by itself: it waits for the user to join
-or decline it, unless they chose to join those from contacts they
-verified at once. The rules say whether the channel is invite-only
-(`Policy.private`), and the server refuses rules that change that.
+name, and lists it nowhere. An invitation never adds a channel by
+itself: it waits for the user to join or decline it, unless they chose
+to join those from contacts they verified at once. The rules say whether
+the channel is invite-only (`Policy.private`), and the server refuses
+rules that change that.
+
+The key alone lets nobody new in. A new member needs a **join ticket**
+as well: 16 random bytes that the inviting device makes and keeps to
+itself. The device tells the channel's server only the ticket's hash
+(SHA-256 over a label and the ticket), with how long the ticket lasts,
+how many accounts it lets in, and a label if the person gave one. The
+server keeps the hash with the room's id, who made the ticket, the
+label as written, the expiry and the uses left. Members invite others
+with a link, `heimdall://channel/DOMAIN/NAME#KEY.TICKET`, key and ticket
+both in the fragment, or with a sealed inbox invitation carrying the
+key, the channel's name and a ticket for one account, all signed.
+
+When an account that is not a member opens the room, it sends the
+ticket with its proof of the key. The server hashes it, compares the
+hash with those it keeps for the room without the time taken telling
+anything about them, and counts one use, in one step, so that two
+accounts cannot both take the last use. A ticket that has expired, has
+no use left, or is not known is refused, and so is no ticket at all. An
+account that opened the channel in the last 365 days, or is on its
+staff, opens it without a ticket. The server sees a ticket once, when
+it is used, and learns from it only that it was used to join a room it
+knows by id. It never writes a ticket or its hash to a log or to its
+record of staff actions.
+
+Any member may make a ticket unless the channel's rules say that only
+its staff do (`Policy.no_member_invites`), which only the channel's
+admins and owners set: the server then takes a ticket only with a
+staff member's signature. The channel's admins and owners list the open
+tickets and revoke one or all of them. Revoking changes no key, bans
+nobody, and leaves the members where they are. A channel that moves to
+a new key starts with no tickets: those of its old room do not open the
+new one.
 
 ### Moving a channel to a new key
 
 A key handed around cannot be taken back, so a channel moves instead: to
 shut out someone banned from an invite-only channel (who still holds its
-key, perhaps as a link, and could come back on another account), or to
+key, and may hold a join ticket for another account), or to
 make a channel invite-only or public. An admin's device first looks up
 whoever is in the group and waits until everyone in it checks out, as for
 audio and text: nobody the rules shut out, nobody whose keys or devices

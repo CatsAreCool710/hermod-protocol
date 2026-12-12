@@ -6,6 +6,7 @@ What changed in each release of the Heimdall protocol, the wire protocol and end
 
 ### Breaking changes
 
+- An invite-only channel takes a new member only with a join ticket as well as its key. A channel link is now `heimdall://channel/DOMAIN/NAME#KEY.TICKET`, and a sealed invitation to a channel carries a ticket inside what is signed. Links and invitations made before this let nobody new in, and an invitation written before this does not open.
 - A server's channel rules have two limits on members in place of one: `private_members` for invite-only channels, 100 as a server starts, and `public_members` for public ones, 1,000. The one `members` number is gone, and what it was set to is not read. A change to the settings names them `private_members_per_channel` and `public_members_per_channel`. A channel that is full answers `open` with `channel_full`, which says how many members it has, in place of an error.
 - `ChannelRules::public` now starts as `staff`: on a new server only the staff make public channels until an owner opens that to everyone. `ChannelRules::per_account` counts public channels only.
 - A channel's address is now written `#Name@domain`, as in `#General@example.org`. `channel_find`, its answer, and a report about a public channel carry it that way; `Name@domain` without the `#` is no longer a channel. Account names and channel names can no longer start with `#`.
@@ -19,6 +20,8 @@ What changed in each release of the Heimdall protocol, the wire protocol and end
 
 ### Added
 
+- Join tickets for invite-only channels: `JoinTicket`, `create_ticket`, `list_tickets`, `revoke_ticket`, `revoke_tickets`, the `ticket` of `open`, and the answers `ticket_created`, `tickets`, `tickets_revoked` and `ticket_refused`. A ticket can end after a time and after a number of uses, and can have a label. The server that hosts the channel keeps only its hash.
+- `Policy::no_member_invites`: a channel's admins can keep the making of join tickets to its staff.
 - `set_channel_members`: the server's admins give one channel its own number of members it may have, or put it back on the server's number for its kind. The staff's list of channels shows it as `members_most`.
 - `AdminRequest::SetPrivateChannels`: a server's Admins give one account its own number of invite-only channels, or put it back on the server's number.
 - A pool of invite-only channels for each account: `ChannelRules::private_per_account` (25 to start with, 0 for no limit), changed with `SettingsChange::private_channels_per_account`. `channel_limits` asks the server how many channels of each kind the account has made and may have, answered with a `ChannelPool` for public and for invite-only channels.
