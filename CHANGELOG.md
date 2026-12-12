@@ -11,6 +11,7 @@ What changed in each release of the Heimdall protocol, the wire protocol and end
 - Reports have a new form: `report` carries a `report` with an id, what it is about, a category, a note and chosen items, is answered with `report_sent`, and `/report` between servers carries the same items. `reported`, `dismiss_report`, `reason` and `quoted` are gone. Apps and servers from before this cannot send or take reports with newer ones.
 - Audio between servers goes on the voice link and never on the live link, which is closed for a binary frame. A server from before this cannot talk across servers with a newer one.
 - A channel's rules may list the only servers whose people may be in the channel (`servers`). Apps and servers from before this do not keep anyone out by the list.
+- A channel's staff on another server sign the deletion of someone's item with the item's hash, `remove HASH`, where it was `remove` alone. A hub from before this refuses such a deletion from a newer app, and a newer hub refuses one from an older app.
 - A channel's rules may ban a whole server, written `@example.net`. Apps and servers from before this do not keep such a ban. Servers refuse rules that ban a bare name: a ban names a whole address.
 
 ### Added

@@ -2009,7 +2009,9 @@ pub enum RoomRequest {
     FetchTurn { room: String, seq: u64 },
     /// Delete a stored message or turn: its sender with `token`, whose
     /// SHA-256 is the `owner` it was sent with; a channel admin any, with
-    /// `admin` signed by that admin (action `remove <seq>`).
+    /// `admin` signed by that admin (action `remove <seq>`; for a room
+    /// that another server hosts, [`keys::remote_remove_action`], which
+    /// names the item by its hash).
     Remove {
         room: String,
         seq: u64,

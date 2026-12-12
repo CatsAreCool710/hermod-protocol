@@ -358,9 +358,15 @@ then holds the time, 8 bytes big-endian, followed by the signature
   2 minutes of its own clock, and it has not seen the signature before.
   So the admin's own server cannot use it for another account, at
   another hub, or again later.
-- To delete a stored item the action is `remove` alone. Each server
-  numbers what it keeps itself, so the admin's server gives the hub its
-  number for the item.
+- To delete a stored item the action is `remove`, a space, and the
+  item's hash in base64 (`keys::remote_remove_action`). The hash is the
+  SHA-256 of the item as every server keeps it and every device gets
+  it: a message's sealed data, or a voice message's sealed talk note
+  (`keys::item_hash`). Each server numbers what it keeps itself, so the
+  admin's server gives the hub its number for the item in `seq`. The
+  hub takes the signature only if the item it numbers `seq` has that
+  hash, so the admin's server cannot point the deletion at another
+  item.
 
 A follower holds its own people to a channel's rules too. It does not
 pass `opened` to an account that the rules it carries ban, and it puts

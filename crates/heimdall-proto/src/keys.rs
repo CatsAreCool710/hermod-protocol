@@ -329,8 +329,9 @@ pub fn channel_admin_message(challenge: &[u8], room: &str, action: &str) -> Vec<
 /// not seen the signature before.
 ///
 /// The actions are those of [`channel_admin_message`], but for deleting
-/// a stored item, which is `remove` alone: each server numbers what it
-/// keeps itself, so the admin's server names the item to the hub.
+/// a stored item, which is [`remote_remove_action`]: each server
+/// numbers what it keeps itself, so the action names the item by its
+/// hash, not by a number.
 pub fn remote_channel_admin_message(
     challenge: &[u8],
     room: &str,
@@ -350,6 +351,25 @@ pub fn remote_channel_admin_message(
             action.as_bytes(),
         ],
     )
+}
+
+/// The hash a stored item is named by where numbers will not do: the
+/// SHA-256 of the item as every server keeps it and every device gets
+/// it. That is a message's sealed data, or a voice message's sealed
+/// talk note.
+pub fn item_hash(sealed: &[u8]) -> Vec<u8> {
+    use sha2::Digest;
+    sha2::Sha256::digest(sealed).to_vec()
+}
+
+/// The action a channel's staff sign to delete a stored item of a room
+/// that another server hosts: `remove` and the item's [`item_hash`] in
+/// base64. The admin's own server passes the request on and gives the
+/// hub its number for the item; the hub takes the signature only for
+/// the item with this hash, so that server cannot point the deletion
+/// at another item.
+pub fn remote_remove_action(hash: &[u8]) -> String {
+    format!("remove {}", crate::to_b64(hash))
 }
 
 /// What goes where a request carries a channel admin's signature
@@ -431,6 +451,18 @@ mod tests {
         assert_ne!(
             signed,
             message("example.org", "kim@example.net", 1_000, "close")
+        );
+        // A deletion names the item by what is kept of it, so one
+        // signed for an item is not one for another.
+        let hash = item_hash(b"sealed message");
+        assert_eq!(hash.len(), 32);
+        assert_ne!(hash, item_hash(b"sealed messagf"));
+        let action = remote_remove_action(&hash);
+        assert_eq!(action, format!("remove {}", crate::to_b64(&hash)));
+        assert_ne!(action, remote_remove_action(&item_hash(b"another")));
+        assert_ne!(
+            message("example.org", "kim@example.net", 1_000, &action),
+            message("example.org", "kim@example.net", 1_000, "remove")
         );
         let field = remote_admin_field(1_000, &[9; 64]);
         assert_eq!(
