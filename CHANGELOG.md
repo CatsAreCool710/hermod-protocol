@@ -18,6 +18,7 @@ What changed in each release of the Heimdall protocol, the wire protocol and end
 
 ### Added
 
+- `AdminRequest::SetPrivateChannels`: a server's Admins give one account its own number of invite-only channels, or put it back on the server's number.
 - A pool of invite-only channels for each account: `ChannelRules::private_per_account` (25 to start with, 0 for no limit), changed with `SettingsChange::private_channels_per_account`. `channel_limits` asks the server how many channels of each kind the account has made and may have, answered with a `ChannelPool` for public and for invite-only channels.
 - `heimdall_proto::address`: `channel_address`, `split_channel`, and `typed_channel`, `typed_person` and `typed_address` for what a person types. A person's address may be typed with `@` in front (`@kim@example.org`). A channel typed where a person is asked for, a person typed where a channel is asked for, and a channel's address without its `#` each get a message that says what to type.
 - Federation: `POST /s2s/1/report/withdraw` with a `WithdrawnReport`. When a reporter takes back a report that their server's staff passed on, their server tells the other server, which deletes what its copy held.

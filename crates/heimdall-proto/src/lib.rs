@@ -2726,6 +2726,15 @@ pub enum AdminRequest {
     Unrestrict {
         name: String,
     },
+    /// Give one account of this server its own number of invite-only
+    /// channels it may have made and still have, in place of
+    /// [`ChannelRules::private_per_account`]: `most` of 0 is no limit,
+    /// and none goes back to the server's number.
+    SetPrivateChannels {
+        name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        most: Option<u32>,
+    },
 }
 
 /// A place on the server's staff, from least to most. Each role may do
@@ -2929,7 +2938,8 @@ impl AdminRequest {
             | AdminRequest::Announce { .. }
             | AdminRequest::SetMotd { .. }
             | AdminRequest::BlockName { .. }
-            | AdminRequest::UnblockName { .. } => ServerRole::Admin,
+            | AdminRequest::UnblockName { .. }
+            | AdminRequest::SetPrivateChannels { .. } => ServerRole::Admin,
             AdminRequest::State
             | AdminRequest::Channels
             | AdminRequest::CloseChannel { .. }
