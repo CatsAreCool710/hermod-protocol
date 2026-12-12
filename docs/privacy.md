@@ -308,6 +308,12 @@ the account's devices, since the inbox is the account's own.
   people, sealed. The hosting server holds sealed messages for a server
   it cannot reach for up to 24 hours, then deletes them. Push
   subscriptions never leave a device's own server.
+- Warnings, suspensions and restrictions: the text of a warning until
+  the account has it, a suspension's time and reason, and whether an
+  account is kept out of public channels. The server's staff write
+  these. They are not end-to-end encrypted. The server's record of
+  staff actions keeps who did what to which account and when, and the
+  reason, for as long as the operator set.
 - Reports: who reported whom or which channel, in which conversation,
   what kind of thing happened, the reporter's note, and the items the
   reporter chose to copy in: words as plain text, and voice messages as

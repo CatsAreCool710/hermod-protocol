@@ -196,8 +196,8 @@ These are the groups of messages in `ClientMessage` (client to server) and
 | Echo | The built-in test contact, `Echo`, which plays a turn back (`echo_start`, `echo_end`). |
 | Push | UnifiedPush or Web Push subscriptions for phones that are not connected (`push_subscribe`, `push_unsubscribe`). |
 | Server invitations | Codes that let someone sign up (`invite`: create, list, revoke). |
-| Administration | For server admins (`admin`): sign-up requests, bot marks, disabling and enabling accounts, announcements and the message of the day. Owners (`owner`), who are admins too, may also set the sign-up mode and the server's longest turn (`set_talk_limit`), choose the admins (`set_admin`), and plan or call off a restart. The server refuses an owner's request from anyone else. |
-| From the server | Announcements, the message of the day, notices, errors, a planned restart, and `restarting` (below). |
+| Administration | For server admins (`admin`): sign-up requests, bot marks, disabling and enabling accounts, warning, suspending and keeping an account out of public channels ([below](#warnings-suspensions-and-restrictions)), announcements and the message of the day. Owners (`owner`), who are admins too, may also set the sign-up mode and the server's longest turn (`set_talk_limit`), choose the admins (`set_admin`), and plan or call off a restart. The server refuses an owner's request from anyone else. |
+| From the server | Announcements, the message of the day, notices, errors, a warning to one account (`warning`), a suspension (`suspended`), a planned restart, and `restarting` (below). |
 
 ### Rooms
 
@@ -310,6 +310,54 @@ on with `forward_report`.
 
 `PROTOCOL_VERSION` goes up whenever the wire format changes incompatibly.
 The client sends its version when it logs in and the server refuses a
+### Warnings, suspensions and restrictions
+
+Staff act on accounts, never on what was said. Each action is an
+`admin` request, and the server answers with a line for the one who
+asked, or an `error`.
+
+| Request | Least role | What it does |
+|---------|-----------|--------------|
+| `warn` with `name` and `text` | Moderator | Sends the account a `warning`: `id`, `at` and the `text`, at most 1,000 characters. The server sends it once to the account's own apps, at once if one is logged in and at the next login otherwise. Only an account of this server can be warned. |
+| `suspend` with `name`, `seconds` and `reason` | Admin | The account cannot log in for `seconds` from now, from one minute to five years. Its connections get `suspended` and are closed. The suspension ends by itself. |
+| `unsuspend` with `name` | Admin | Ends a suspension early. |
+| `restrict` with `name` and `reason` | Moderator | Keeps the account out of public channels. |
+| `unrestrict` with `name` | Moderator | Lets it into public channels again. |
+
+`warn`, `suspend` and `restrict` may carry `report`, the id of the
+report they answer. The server notes it in its record of staff actions.
+
+`suspended` carries `until`, a Unix time, and the `reason` if staff
+gave one, at most 500 characters. A login that would otherwise have
+worked gets `suspended` in place of `welcome`. A device keeps its login
+while the account is suspended: the same token works again once the
+time has passed. While it is suspended the account is not in the
+directory, as a disabled account is not, so other people's apps take
+its devices out of their conversations until it is back.
+
+A restricted account gets `restricted` in place of `opened` for a
+public channel, and for each public channel it has open when it is
+restricted. `restricted` carries the `room` and `server`, the domain of
+the server whose staff restricted it. The server also refuses to create
+a public channel for the account. Contacts and invite-only channels are
+not touched.
+
+- For an account of its own, a server keeps it out of every public
+  channel, wherever the channel is hosted: it does not pass the
+  account's `open` on to another server.
+- With the full address of an account on another server, such as
+  `kim@example.net`, a server keeps that account out of the public
+  channels it hosts itself. The account's own server is not told why.
+- The restriction is enforced by the server only. The account's
+  devices stay in a channel's encrypted group until one of the
+  channel's staff bans the account.
+
+A warning and a suspension's reason are written by staff and are not
+end-to-end encrypted: the server is their sender. Neither names a
+reporter, and neither holds anything from a report unless staff typed
+it. There is no request for appealing. Staff lift a suspension with
+`unsuspend` and a restriction with `unrestrict`.
+
 different one, saying which to update; the apps also check the discovery
 document's `protocol` before connecting. Fields added without breaking
 older peers are optional (absent fields take defaults), so they do not

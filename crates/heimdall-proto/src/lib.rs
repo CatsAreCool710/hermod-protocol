@@ -498,6 +498,20 @@ pub fn is_item_id(id: &str) -> bool {
 /// Longest announcement or message of the day, in characters.
 pub const MAX_ANNOUNCEMENT_CHARS: usize = 2000;
 
+/// Longest warning to one account ([`AdminRequest::Warn`]), in
+/// characters.
+pub const MAX_WARNING_CHARS: usize = 1000;
+
+/// Longest reason given with a suspension or with keeping an account
+/// out of public channels, in characters.
+pub const MAX_REASON_CHARS: usize = 500;
+
+/// The shortest and the longest suspension ([`AdminRequest::Suspend`]),
+/// in seconds: a minute, and five years. An account that should stay out
+/// for good is disabled.
+pub const MIN_SUSPEND_SECONDS: u64 = 60;
+pub const MAX_SUSPEND_SECONDS: u64 = 5 * 366 * 86_400;
+
 /// The loudest a conversation or a person can be set to play, in percent.
 pub const MAX_VOLUME: u16 = 200;
 
@@ -1193,6 +1207,26 @@ pub enum ServerMessage {
     ServerName {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         name: Option<String>,
+    /// A warning from the server's admins to this account alone
+    /// ([`AdminRequest::Warn`]). Not end-to-end encrypted: the server is
+    /// its sender. Sent once to the account's own apps: at once if one
+    /// is logged in, at its next login otherwise.
+    Warning {
+        id: i64,
+        at: i64,
+        text: String,
+    },
+    /// The server's admins suspended this account until `until` (Unix
+    /// time), and may have said why. Sent instead of `Welcome` to a login
+    /// that would otherwise have worked, and to the account's
+    /// connections when it is suspended, which are then closed. A device
+    /// keeps its login: it works again once the time has passed or an
+    /// admin lifts the suspension ([`AdminRequest::Unsuspend`]).
+    Suspended {
+        until: i64,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        reason: String,
+    },
     },
     /// The message of the day changed while logged in.
     Motd {
@@ -1657,6 +1691,18 @@ impl std::fmt::Debug for ServerMessage {
             ServerMessage::Keep { keep } => f.debug_struct("Keep").field("keep", keep).finish(),
             ServerMessage::ProfileSaved => f.write_str("ProfileSaved"),
             ServerMessage::Blocked { people, domains } => f
+            // What the admins wrote to one person is not for a log.
+            ServerMessage::Warning { id, at, text } => f
+                .debug_struct("Warning")
+                .field("id", id)
+                .field("at", at)
+                .field("text", &text.len())
+                .finish(),
+            ServerMessage::Suspended { until, reason } => f
+                .debug_struct("Suspended")
+                .field("until", until)
+                .field("reason", &reason.len())
+                .finish(),
                 .debug_struct("Blocked")
                 .field("people", people)
                 .field("domains", domains)
@@ -2176,6 +2222,13 @@ pub enum RoomEvent {
     /// Another connection left the room.
     Left { room: String, sub: u32 },
     /// The room was deleted, or does not exist any more.
+    /// The admins of `server` keep this account out of public channels
+    /// ([`AdminRequest::Restrict`]): its own server's, for every public
+    /// channel, or those of the server that hosts this one, for the
+    /// channels there. Sent instead of `Opened`, or when the account is
+    /// restricted while it has the room open; the room is then closed
+    /// for this connection.
+    Restricted { room: String, server: String },
     Closed { room: String },
     /// Answer to `Fetch`; `epoch` is `None` when the group does not exist.
     State {
@@ -2565,9 +2618,59 @@ pub enum AdminRequest {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ServerRole {
-    /// Reports, closing channels, and keeping someone out of one.
+    /// Send one account a warning from the server's admins
+    /// ([`ServerMessage::Warning`]): at most [`MAX_WARNING_CHARS`]
+    /// characters, written by the staff member. Only an account of this
+    /// server. `report` names the report it answers, if one.
+    Warn {
+        name: String,
+        text: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        report: Option<String>,
+    },
+    /// Suspend an account of this server for `seconds` from now
+    /// ([`MIN_SUSPEND_SECONDS`] to [`MAX_SUSPEND_SECONDS`]): it cannot
+    /// log in until then, and its sessions end at once
+    /// ([`ServerMessage::Suspended`]). The suspension lifts by itself.
+    /// `reason` is told to the person: at most [`MAX_REASON_CHARS`]
+    /// characters, or empty. Suspending a suspended account sets the new
+    /// time and reason.
+    Suspend {
+        name: String,
+        seconds: u64,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        reason: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        report: Option<String>,
+    },
+    /// End an account's suspension early.
+    Unsuspend {
+        name: String,
+    },
+    /// Keep an account out of public channels: the server opens none for
+    /// it, puts it out of those it has open
+    /// ([`RoomEvent::Restricted`]), and lets it create none. Contacts and
+    /// invite-only channels are untouched. `name` is an account of this
+    /// server, kept out of every public channel wherever it is hosted,
+    /// or the full address of an account on another server, kept out of
+    /// the public channels this server hosts. The account's devices
+    /// stay in a channel's encrypted group until one of the channel's
+    /// staff bans it.
+    Restrict {
+        name: String,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        reason: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        report: Option<String>,
+    },
+    /// Let an account into public channels again.
+    Unrestrict {
+        name: String,
+    },
+    /// Reports, closing channels, keeping someone out of one or out of
+    /// every public channel, and warning an account.
     Moderator,
-    /// That, and accounts (sign-ups, bots, disabling), blocking channel
+    /// That, and accounts (sign-ups, bots, suspending, disabling), blocking channel
     /// names, announcements and the message of the day.
     Admin,
     /// Everything: the server's settings, its staff, and restarts.
@@ -2710,11 +2813,16 @@ impl AdminRequest {
             AdminRequest::State
             | AdminRequest::Channels
             | AdminRequest::CloseChannel { .. }
+            | AdminRequest::Suspend { .. }
+            | AdminRequest::Unsuspend { .. }
             | AdminRequest::RemoveFromChannel { .. }
             | AdminRequest::AllowInChannel { .. }
             | AdminRequest::ResolveReport { .. }
             | AdminRequest::DeleteReport { .. }
-            | AdminRequest::ForwardReport { .. } => ServerRole::Moderator,
+            | AdminRequest::ForwardReport { .. }
+            | AdminRequest::Warn { .. }
+            | AdminRequest::Restrict { .. }
+            | AdminRequest::Unrestrict { .. } => ServerRole::Moderator,
         }
     }
 }
@@ -2969,6 +3077,12 @@ pub struct AccountInfo {
 pub struct PendingBot {
     pub name: String,
     /// What the bot does and who runs it, as the request said.
+    /// Suspended until this Unix time, if it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suspended_until: Option<i64>,
+    /// Kept out of public channels.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub restricted: bool,
     #[serde(default)]
     pub about: String,
     /// Unix time of the request.
@@ -3544,6 +3658,104 @@ mod tests {
             text_count: 10_000,
             voice_hours: 24,
             voice_count: 50,
+    #[test]
+    fn warnings_suspensions_and_restrictions_on_the_wire() {
+        let warning = ServerMessage::Warning {
+            id: 3,
+            at: 1_700_000_000,
+            text: "Stop sending the same message to every channel.".into(),
+        };
+        let json = warning.to_json();
+        assert!(json.contains(r#""type":"warning""#), "{json}");
+        assert_eq!(ServerMessage::from_json(&json).unwrap(), warning);
+        // What the admins wrote to one person stays out of logs.
+        let shown = format!("{warning:?}");
+        assert!(!shown.contains("every channel"), "{shown}");
+
+        let suspended = ServerMessage::Suspended {
+            until: 1_700_600_000,
+            reason: "Threats in Lobby.".into(),
+        };
+        let json = suspended.to_json();
+        assert!(json.contains(r#""type":"suspended""#), "{json}");
+        assert_eq!(ServerMessage::from_json(&json).unwrap(), suspended);
+        assert!(!format!("{suspended:?}").contains("Threats"));
+        // Without a reason the field is left out, and read as none.
+        let bare = ServerMessage::from_json(r#"{"type":"suspended","until":5}"#).unwrap();
+        assert_eq!(
+            bare,
+            ServerMessage::Suspended {
+                until: 5,
+                reason: String::new()
+            }
+        );
+        assert!(!bare.to_json().contains("reason"));
+
+        let restricted = RoomEvent::Restricted {
+            room: "r".into(),
+            server: "example.org".into(),
+        };
+        let json = serde_json::to_string(&restricted).unwrap();
+        assert!(json.contains(r#""restricted""#), "{json}");
+        assert_eq!(
+            serde_json::from_str::<RoomEvent>(&json).unwrap(),
+            restricted
+        );
+    }
+
+    #[test]
+    fn account_actions_need_the_right_role() {
+        let name = || "kim".to_string();
+        let moderator = [
+            AdminRequest::Warn {
+                name: name(),
+                text: "Stop.".into(),
+                report: None,
+            },
+            AdminRequest::Restrict {
+                name: name(),
+                reason: String::new(),
+                report: None,
+            },
+            AdminRequest::Unrestrict { name: name() },
+        ];
+        for request in moderator {
+            assert_eq!(request.needs(), ServerRole::Moderator, "{request:?}");
+        }
+        let admin = [
+            AdminRequest::Suspend {
+                name: name(),
+                seconds: 7 * 86_400,
+                reason: String::new(),
+                report: None,
+            },
+            AdminRequest::Unsuspend { name: name() },
+        ];
+        for request in admin {
+            assert_eq!(request.needs(), ServerRole::Admin, "{request:?}");
+        }
+        // The shape on the wire, and what is left out when empty.
+        let suspend = ClientMessage::Admin(AdminRequest::Suspend {
+            name: name(),
+            seconds: 3600,
+            reason: String::new(),
+            report: None,
+        });
+        let json = suspend.to_json();
+        assert!(json.contains(r#""seconds":3600"#), "{json}");
+        assert!(
+            !json.contains("reason") && !json.contains("report"),
+            "{json}"
+        );
+        assert_eq!(ClientMessage::from_json(&json).unwrap(), suspend);
+        // An account list from before these read as not suspended and
+        // not restricted.
+        let account: AccountInfo =
+            serde_json::from_str(r#"{"name":"kim","disabled":false}"#).unwrap();
+        assert_eq!(account.suspended_until, None);
+        assert!(!account.restricted);
+    }
+
         };
         let channel = Retention {
             text_days: 7,
