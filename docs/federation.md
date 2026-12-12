@@ -540,7 +540,9 @@ for each follower, numbered in rising order, and sends it as
   follower none of whose people opened the room for that long.
 - The hub retries a follower it cannot reach, waiting longer each time,
   up to 5 minutes. It keeps a delivery for 24 hours, and no more than
-  its size cap for each follower. What it drops it replaces with a
+  its size cap for each follower and its size cap for all followers
+  together: past that one, the follower most is kept for loses its
+  oldest. What it drops it replaces with a
   `gap` for each room, which the follower passes to its devices as a
   `gap` event with the hub's domain and the two times, now and each
   time the room is opened.
