@@ -266,11 +266,50 @@ pub struct ChannelQuery {
 }
 
 /// The answer to a [`ChannelQuery`]: the channel's name as it is spelled,
-/// or none if there is no such public channel.
+/// or none if there is no such public channel and no invite-only
+/// channel on the public list by that name.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChannelAnswer {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    /// The name is an invite-only channel's, on the public list: joined
+    /// with an invitation, never by the name.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub invite_only: bool,
+}
+
+/// The body of `POST /s2s/1/channels`: asks for the answering server's
+/// public list of channels. It has no fields.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChannelListQuery {}
+
+/// The answer to a [`ChannelListQuery`]: the public channels and the
+/// listed invite-only channels that take people from the asking server,
+/// by name, at most [`crate::MOST_LISTED_CHANNELS`]; `more` if there
+/// are more.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChannelListAnswer {
+    #[serde(default)]
+    pub channels: Vec<crate::ListedChannel>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub more: bool,
+}
+
+/// The body of `POST /s2s/1/ask`: an account of the asking server asks
+/// the admins of a listed invite-only channel on the answering server
+/// to let it in ([`crate::RoomRequest::AskToJoin`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AskQuery {
+    /// The asker's address, on the asking server.
+    pub from: String,
+    /// The channel's name, without the domain.
+    pub name: String,
+}
+
+/// The answer to an [`AskQuery`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AskAnswer {
+    pub result: crate::AskResult,
 }
 
 /// The body of `POST /s2s/1/inbox`: a sealed note for the inbox of an
@@ -810,7 +849,11 @@ mod tests {
         assert!(format!("{note:?}").ends_with("data: 3 }"));
         assert_eq!(serde_json::from_str::<Note>(&json).unwrap(), note);
         assert_eq!(
-            serde_json::to_string(&ChannelAnswer { name: None }).unwrap(),
+            serde_json::to_string(&ChannelAnswer {
+                name: None,
+                invite_only: false,
+            })
+            .unwrap(),
             "{}"
         );
     }
