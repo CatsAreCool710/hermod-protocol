@@ -999,6 +999,9 @@ pub enum ClientMessage {
     /// List the reports this account sent that the server still knows
     /// of. Answered with `SentReports`.
     SentReports,
+    /// Ask how many channels this account has made here and still has,
+    /// and how many it may have. Answered with `ChannelLimits`.
+    ChannelLimits,
     /// Talk to Echo.
     EchoStart,
     /// Stop talking to Echo; the playback follows.
@@ -1210,6 +1213,12 @@ pub enum ServerMessage {
     /// Answer to `SentReports`, newest first.
     SentReports {
         reports: Vec<SentReport>,
+    },
+    /// Answer to `ChannelLimits`: the channels this account made here
+    /// and still has, of each kind, beside the most it may have.
+    ChannelLimits {
+        public: ChannelPool,
+        private: ChannelPool,
     },
     /// For server staff: the server's channels, answer to
     /// [`AdminRequest::Channels`].
@@ -1552,6 +1561,7 @@ impl std::fmt::Debug for ClientMessage {
                 f.debug_struct("ReportWithdraw").field("id", id).finish()
             }
             ClientMessage::SentReports => f.write_str("SentReports"),
+            ClientMessage::ChannelLimits => f.write_str("ChannelLimits"),
             ClientMessage::BotRequest { bot, about } => f
                 .debug_struct("BotRequest")
                 .field("bot", bot)
@@ -1702,6 +1712,11 @@ impl std::fmt::Debug for ServerMessage {
             ServerMessage::SentReports { reports } => f
                 .debug_struct("SentReports")
                 .field("reports", &reports.len())
+                .finish(),
+            ServerMessage::ChannelLimits { public, private } => f
+                .debug_struct("ChannelLimits")
+                .field("public", public)
+                .field("private", private)
                 .finish(),
             ServerMessage::ServerChannels { channels } => f
                 .debug_struct("ServerChannels")
@@ -2820,17 +2835,42 @@ impl ChannelMakers {
     }
 }
 
+/// How many channels of one kind an account has made on its server and
+/// still has, beside how many it may have ([`ServerMessage::ChannelLimits`]).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChannelPool {
+    /// Whether this account may make channels of this kind at all
+    /// ([`ChannelRules::public`], [`ChannelRules::private`]).
+    pub allowed: bool,
+    /// Those it made and that still exist.
+    pub used: u32,
+    /// The most it may have; 0 for no limit, as for the server's staff.
+    pub most: u32,
+}
+
+/// The invite-only channels one account may have made and still have,
+/// unless the owners set another number.
+pub const PRIVATE_CHANNELS_PER_ACCOUNT: u32 = 25;
+
 /// The server's rules for channels, set by its owners.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChannelRules {
-    #[serde(default)]
+    /// Who may make public channels: the server's staff, unless the
+    /// owners open it to everyone.
+    #[serde(default = "ChannelRules::public_makers")]
     pub public: ChannelMakers,
     #[serde(default)]
     pub private: ChannelMakers,
-    /// Most channels one account may have made and still have; 0 for no
-    /// limit. Server staff are not limited.
+    /// Most public channels one account may have made and still have; 0
+    /// for no limit. Server staff are not limited.
     #[serde(default)]
     pub per_account: u32,
+    /// Most invite-only channels one account may have made and still
+    /// have; 0 for no limit. Counted apart from the public ones. Server
+    /// staff are not limited, and the server's admins can give one
+    /// account another number.
+    #[serde(default = "ChannelRules::private_pool")]
+    pub private_per_account: u32,
     /// Most members of one channel ([`ServerChannel::members`]); 0 for no
     /// limit.
     #[serde(default)]
@@ -2839,6 +2879,29 @@ pub struct ChannelRules {
     /// None unless the owners name some.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub auto_join: Vec<String>,
+}
+
+impl ChannelRules {
+    fn public_makers() -> ChannelMakers {
+        ChannelMakers::Staff
+    }
+
+    fn private_pool() -> u32 {
+        PRIVATE_CHANNELS_PER_ACCOUNT
+    }
+}
+
+impl Default for ChannelRules {
+    fn default() -> Self {
+        ChannelRules {
+            public: Self::public_makers(),
+            private: ChannelMakers::default(),
+            per_account: 0,
+            private_per_account: Self::private_pool(),
+            members: 0,
+            auto_join: Vec::new(),
+        }
+    }
 }
 
 /// Most channels a server may have everyone join.
@@ -2968,7 +3031,10 @@ impl ServerSettings {
             return Err("a server's name is one line, trimmed".into());
         }
         let c = &self.channels;
-        if c.per_account > MOST_CHANNEL_LIMIT || c.members > MOST_CHANNEL_LIMIT {
+        if [c.per_account, c.private_per_account, c.members]
+            .iter()
+            .any(|limit| *limit > MOST_CHANNEL_LIMIT)
+        {
             return Err(format!(
                 "channel limits can be at most {MOST_CHANNEL_LIMIT}, or 0 for none"
             ));
@@ -3029,6 +3095,9 @@ impl ServerSettings {
         if let Some(v) = change.channels_per_account {
             c.per_account = v;
         }
+        if let Some(v) = change.private_channels_per_account {
+            c.private_per_account = v;
+        }
         if let Some(v) = change.members_per_channel {
             c.members = v;
         }
@@ -3070,8 +3139,12 @@ pub struct SettingsChange {
     pub public_channels: Option<ChannelMakers>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub private_channels: Option<ChannelMakers>,
+    /// Most public channels one account may have; 0 for no limit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub channels_per_account: Option<u32>,
+    /// Most invite-only channels one account may have; 0 for no limit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub private_channels_per_account: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub members_per_channel: Option<u32>,
     /// The whole list, replacing the one before; empty for none.
@@ -3093,6 +3166,7 @@ impl SettingsChange {
         self.public_channels.is_some()
             || self.private_channels.is_some()
             || self.channels_per_account.is_some()
+            || self.private_channels_per_account.is_some()
             || self.members_per_channel.is_some()
             || self.auto_join.is_some()
     }
@@ -3479,8 +3553,61 @@ mod settings_tests {
             })
             .unwrap();
         assert_eq!(next.channels.private, ChannelMakers::Staff);
-        assert_eq!(next.channels.public, ChannelMakers::Everyone);
+        // Public channels are the staff's to make until an owner opens
+        // them up, and invite-only ones have a pool of their own.
+        assert_eq!(next.channels.public, ChannelMakers::Staff);
         assert_eq!(next.channels.per_account, 5);
+        assert_eq!(next.channels.private_per_account, 25);
+        let opened = next
+            .changed(&SettingsChange {
+                public_channels: Some(ChannelMakers::Everyone),
+                private_channels_per_account: Some(3),
+                ..SettingsChange::default()
+            })
+            .unwrap();
+        assert_eq!(opened.channels.public, ChannelMakers::Everyone);
+        assert_eq!(
+            (
+                opened.channels.per_account,
+                opened.channels.private_per_account
+            ),
+            (5, 3)
+        );
+        // Rules written before the pool existed get it as it starts,
+        // and keep who they said may make public channels.
+        let old: ChannelRules =
+            serde_json::from_str(r#"{"public":"everyone","private":"everyone","per_account":2}"#)
+                .unwrap();
+        assert_eq!(
+            (old.public, old.per_account, old.private_per_account),
+            (ChannelMakers::Everyone, 2, 25)
+        );
+        assert_eq!(
+            serde_json::from_str::<ChannelRules>("{}").unwrap(),
+            ChannelRules::default()
+        );
+        let pool_too_big = SettingsChange {
+            private_channels_per_account: Some(MOST_CHANNEL_LIMIT + 1),
+            ..SettingsChange::default()
+        };
+        assert!(settings().changed(&pool_too_big).is_err());
+        let limits = ServerMessage::ChannelLimits {
+            public: ChannelPool {
+                allowed: false,
+                used: 0,
+                most: 0,
+            },
+            private: ChannelPool {
+                allowed: true,
+                used: 2,
+                most: 25,
+            },
+        };
+        assert_eq!(ServerMessage::from_json(&limits.to_json()).unwrap(), limits);
+        assert_eq!(
+            ClientMessage::from_json(&ClientMessage::ChannelLimits.to_json()).unwrap(),
+            ClientMessage::ChannelLimits
+        );
         assert_eq!(next.channels.auto_join, ["Lobby"]);
         // None to join by default.
         assert!(settings().channels.auto_join.is_empty());

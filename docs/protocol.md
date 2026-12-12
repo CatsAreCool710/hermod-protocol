@@ -221,6 +221,7 @@ These are the groups of messages in `ClientMessage` (client to server) and
 | The vault and inbox | The account's lists and settings, sealed with its key (`vault_get`, `vault_put`, with version checks); sealed notes left by others, such as contact invitations (`inbox`, `inbox_ack`); the people and servers whose notes the account does not take (`block`, answered with `blocked`). |
 | Rooms | Everything about conversations, wrapped in `room` requests and events (below). |
 | Reports | Showing the server's admins a person or a channel (`report`, answered with `report_sent`), taking a report back (`report_withdraw`, `report_withdrawn`), the account's own reports (`sent_reports`), and being told once that the admins looked at one (`report_reviewed`). See [reports](#reports). |
+| Channel limits | How many channels the account has made on its server and still has, and how many it may have, for public and for invite-only channels apart (`channel_limits`, answered with `channel_limits`: `public` and `private`, each with `allowed`, `used` and `most`, where a `most` of 0 is no limit). A server counts only the channels its own accounts made on it. |
 | Echo | The built-in test contact, `Echo`, which plays a turn back (`echo_start`, `echo_end`). |
 | Push | UnifiedPush or Web Push subscriptions for phones that are not connected (`push_subscribe`, `push_unsubscribe`). |
 | Server invitations | Codes that let someone sign up (`invite`: create, list, revoke). |
