@@ -178,7 +178,7 @@ Audio is binary:
 | Server to client (`AudioDown`) | `0x02`, a 4-byte big-endian stream number, a 4-byte big-endian frame number, then the payload. |
 
 Each payload is one packet of sound, sealed with SFrame (RFC 9605): at
-most 1,500 bytes. The packet is Opus, 48 kHz mono, 20 to 60 ms long, or
+most 1,500 bytes. The packet is Opus, 48 kHz mono, 10 to 60 ms long, or
 at the lowest quality Codec2, 120 ms long; the talk's sealed note names
 the codec. The frame numbers are not authenticated; receivers order
 frames by the sealed frame's own counter.
@@ -301,23 +301,34 @@ turn.
 - **Voice quality.** There are six qualities, each a constant bitrate:
   `ultra-low` (Codec2, 1,600 bit/s, 120 ms packets), `very-low` (Opus,
   8 kbit/s, 60 ms), `low` (12 kbit/s, 60 ms), `medium` (16 kbit/s,
-  40 ms), `standard` (24 kbit/s, 20 ms) and `high` (48 kbit/s, 20 ms).
-  Three settings choose one, each within the one before. The server's
+  40 ms), `standard` (24 kbit/s) and `high` (48 kbit/s). A packet of
+  `standard` or `high` voice is 10 ms long, or 20 ms where the person
+  chose that or the server allows none shorter. Short packets are heard
+  10 ms sooner and cost twice as many packets. An Opus packet says its
+  own length, so an app plays either, and both in one room.
+  Three settings choose a quality, each within the one before. The server's
   Owners set the highest the server allows in the rooms it hosts
   (`voice_quality` in its settings, `high` as a server starts). A
   channel's staff set the lowest and the highest in its signed rules.
   Each device has its own choice. `opened` gives the server's limit as
-  `quality` beside the talk time limit, and `limits` gives both to
-  every connection in a room when an Owner changes either. A device
-  talks at its own choice, brought within the channel's range and then
-  down to the server's limit. The server cannot see the quality of
-  sealed sound. It holds each talk to the bytes a second the highest
-  quality sends and half as much again (an `ultra-low` packet carries
+  `quality` beside the talk time limit, and the shortest packets it
+  allows as `packet_ms`, 10 or 20. `limits` gives all three to every
+  connection in a room when one of them changes. A device talks at its
+  own choice, brought within the channel's range and then down to the
+  server's limit, in packets no shorter than the server allows. The
+  server cannot see the quality of sealed sound. It holds each talk to
+  the bytes a second the highest quality sends in the shortest packets
+  it allows, and a quarter as much again (an `ultra-low` packet carries
   each Codec2 frame twice, 48 bytes; sealing adds up to 44 to every
-  packet), with two seconds' worth at
-  once for what a device held while it waited for the floor, and drops
-  the sound past that. For a room another server hosts, that server's
-  limit is the one that counts.
+  packet), with two seconds' worth at once for what a device held while
+  it waited for the floor, and drops the sound past that. So it sees a
+  talk above its highest quality when the talk's packets are as short
+  as it allows. A talk at `high` in 20 ms packets sends less than one
+  at `standard` in 10 ms packets may, and a server that allows 10 ms
+  packets lets it through. The server also counts packets: 150 a second
+  for each account where it allows 10 ms packets, and 75 where it does
+  not. For a room another server hosts, that server's limits are the
+  ones that count.
 - **Messages, nudges and stored history.** Sealed text messages,
   nudges, fetching stored history and missed voice turns, deleting stored
   items, and each conversation's history setting.

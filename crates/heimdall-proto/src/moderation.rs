@@ -172,11 +172,73 @@ pub enum VoiceQuality {
     Low,
     /// Opus at 16 kbit/s, wide band, in 40 ms packets.
     Medium,
-    /// Opus at 24 kbit/s, in 20 ms packets.
+    /// Opus at 24 kbit/s, in 10 ms or 20 ms packets
+    /// ([`PacketLength`]).
     #[default]
     Standard,
-    /// Opus at 48 kbit/s, full band, in 20 ms packets.
+    /// Opus at 48 kbit/s, full band, in 10 ms or 20 ms packets.
     High,
+}
+
+/// How much sound one packet of standard or high quality carries. The
+/// lower qualities have one length each.
+///
+/// A short packet leaves the microphone sooner, so what is said is
+/// heard sooner: 10 ms less waits in the talker's app. It costs twice
+/// as many packets, and each packet carries about 107 bytes besides
+/// the voice, so about 43 kbit/s more for the talker and for each
+/// listener. A person chooses, and a server may hold everyone to long
+/// packets ([`crate::RoomEvent::Opened`]). An app plays either: an
+/// Opus packet says its own length.
+///
+/// On the wire it is the number of milliseconds, 10 or 20.
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
+#[serde(try_from = "u32", into = "u32")]
+pub enum PacketLength {
+    /// 10 ms: least delay.
+    #[default]
+    Short,
+    /// 20 ms: less data.
+    Long,
+}
+
+impl PacketLength {
+    pub const ALL: [PacketLength; 2] = [PacketLength::Short, PacketLength::Long];
+
+    /// The sound in one packet, in ms.
+    pub const fn ms(self) -> u32 {
+        match self {
+            PacketLength::Short => 10,
+            PacketLength::Long => 20,
+        }
+    }
+
+    /// The length of that many ms, if packets come in it.
+    pub fn of_ms(ms: u32) -> Option<Self> {
+        Self::ALL.into_iter().find(|l| l.ms() == ms)
+    }
+
+    /// Whether this is the length a server allows when it says
+    /// nothing, for leaving it out of a message.
+    pub fn is_short(&self) -> bool {
+        *self == PacketLength::Short
+    }
+}
+
+impl TryFrom<u32> for PacketLength {
+    type Error = String;
+
+    fn try_from(ms: u32) -> Result<Self, Self::Error> {
+        Self::of_ms(ms).ok_or_else(|| format!("voice packets are 10 or 20 ms long, not {ms}"))
+    }
+}
+
+impl From<PacketLength> for u32 {
+    fn from(length: PacketLength) -> u32 {
+        length.ms()
+    }
 }
 
 impl VoiceQuality {
@@ -222,13 +284,14 @@ impl VoiceQuality {
         }
     }
 
-    /// How much sound one packet carries, in ms.
-    pub const fn packet_ms(self) -> u32 {
+    /// How much sound one packet carries, in ms, where standard and
+    /// high quality go in packets of `length`.
+    pub const fn packet_ms(self, length: PacketLength) -> u32 {
         match self {
             VoiceQuality::UltraLow => 120,
             VoiceQuality::VeryLow | VoiceQuality::Low => 60,
             VoiceQuality::Medium => 40,
-            VoiceQuality::Standard | VoiceQuality::High => 20,
+            VoiceQuality::Standard | VoiceQuality::High => length.ms(),
         }
     }
 
@@ -236,26 +299,30 @@ impl VoiceQuality {
     /// ultra low packet carries its three Codec2 frames and the three
     /// of the packet before, so that one lost packet plays from the
     /// next: twice what its bitrate says.
-    pub const fn packet_bytes(self) -> u32 {
+    pub const fn packet_bytes(self, length: PacketLength) -> u32 {
         match self {
             VoiceQuality::UltraLow => 48,
-            _ => self.bitrate() * self.packet_ms() / 8_000,
+            _ => self.bitrate() * self.packet_ms(length) / 8_000,
         }
     }
 
     /// What a talk at this quality sends in a second, in bytes of
     /// sealed sound: each packet's sound and what sealing adds to it.
-    pub const fn bytes_a_second(self) -> u32 {
-        (self.packet_bytes() + AUDIO_SEAL_ROOM) * 1000 / self.packet_ms()
+    pub const fn bytes_a_second(self, length: PacketLength) -> u32 {
+        (self.packet_bytes(length) + AUDIO_SEAL_ROOM) * 1000 / self.packet_ms(length)
     }
 
     /// The most sealed sound a talk at this quality may send in a
-    /// second, in bytes of payload: what it sends, and half as much
-    /// again. A server holds a talk to this for the highest quality it
-    /// allows ([`crate::ServerSettings::voice_quality`]). It cannot see
-    /// the quality itself, as sound is sealed, only how much is sent.
-    pub const fn most_bytes_a_second(self) -> u32 {
-        self.bytes_a_second() * 3 / 2
+    /// second, in bytes of payload: what it sends, and a quarter as
+    /// much again. A server holds a talk to this for the highest
+    /// quality it allows ([`crate::ServerSettings::voice_quality`]),
+    /// in the shortest packets it allows. It cannot see the quality
+    /// itself, as sound is sealed, only how much is sent. So it sees a
+    /// talk above its highest quality when the talk's packets are as
+    /// short as it allows: one at high quality in long packets sends
+    /// less than one at standard quality in short ones may.
+    pub const fn most_bytes_a_second(self, length: PacketLength) -> u32 {
+        self.bytes_a_second(length) * 5 / 4
     }
 
     /// One step less data, if there is one.
@@ -960,23 +1027,75 @@ mod tests {
     fn a_higher_quality_sends_more_than_the_one_below_may() {
         // What each quality sends in a second: its sound, and what
         // sealing adds to each packet.
-        let sends = |q: VoiceQuality| q.bytes_a_second();
-        for q in VoiceQuality::ALL {
-            assert!(sends(q) < q.most_bytes_a_second(), "{q:?}");
+        for length in PacketLength::ALL {
+            let sends = |q: VoiceQuality| q.bytes_a_second(length);
+            let most = |q: VoiceQuality| q.most_bytes_a_second(length);
+            for q in VoiceQuality::ALL {
+                // A fifth more than a talk sends is still let through.
+                assert!(sends(q) * 6 / 5 < most(q), "{q:?} {length:?}");
+            }
+            // A server that allows Standard sees a talk at High, and
+            // one that allows Medium a talk at Standard, in packets
+            // as short as it allows.
+            assert!(sends(VoiceQuality::High) > most(VoiceQuality::Standard));
+            assert!(sends(VoiceQuality::Standard) > most(VoiceQuality::Medium));
+            assert!(sends(VoiceQuality::Medium) > most(VoiceQuality::VeryLow));
+            assert!(sends(VoiceQuality::VeryLow) > most(VoiceQuality::UltraLow));
         }
-        // A server that allows Standard sees a talk at High, and one
-        // that allows Medium a talk at Standard.
-        let most = |q: VoiceQuality| q.most_bytes_a_second();
-        assert!(sends(VoiceQuality::High) > most(VoiceQuality::Standard));
-        assert!(sends(VoiceQuality::Standard) > most(VoiceQuality::Medium));
-        assert!(sends(VoiceQuality::Medium) > most(VoiceQuality::VeryLow));
-        assert!(sends(VoiceQuality::VeryLow) > most(VoiceQuality::UltraLow));
-        assert_eq!(most(VoiceQuality::High), 12_300);
+        let (short, long) = (PacketLength::Short, PacketLength::Long);
+        // Short packets cost more: twice the sealing in a second.
+        assert_eq!(VoiceQuality::Standard.bytes_a_second(long), 5_200);
+        assert_eq!(VoiceQuality::Standard.bytes_a_second(short), 7_400);
+        assert_eq!(VoiceQuality::High.bytes_a_second(long), 8_200);
+        assert_eq!(VoiceQuality::High.bytes_a_second(short), 10_400);
+        assert_eq!(VoiceQuality::High.most_bytes_a_second(short), 13_000);
+        assert_eq!(VoiceQuality::High.most_bytes_a_second(long), 10_250);
+        // What a server that allows short packets cannot see: high
+        // quality in long ones, where it allows standard.
+        assert!(
+            VoiceQuality::High.bytes_a_second(long)
+                < VoiceQuality::Standard.most_bytes_a_second(short)
+        );
+        // The lower qualities have one length each.
+        for q in [
+            VoiceQuality::UltraLow,
+            VoiceQuality::VeryLow,
+            VoiceQuality::Low,
+            VoiceQuality::Medium,
+        ] {
+            assert_eq!(q.packet_ms(short), q.packet_ms(long), "{q:?}");
+        }
         // Ultra low sends each Codec2 frame twice: 48 bytes a packet.
-        assert_eq!(VoiceQuality::UltraLow.packet_bytes(), 48);
-        assert_eq!(VoiceQuality::Standard.packet_bytes(), 60);
-        assert_eq!(VoiceQuality::Low.packet_bytes(), 90);
-        assert_eq!(most(VoiceQuality::UltraLow), 1_149);
+        assert_eq!(VoiceQuality::UltraLow.packet_bytes(short), 48);
+        assert_eq!(VoiceQuality::Standard.packet_bytes(long), 60);
+        assert_eq!(VoiceQuality::Standard.packet_bytes(short), 30);
+        assert_eq!(VoiceQuality::High.packet_bytes(short), 60);
+        assert_eq!(VoiceQuality::Low.packet_bytes(short), 90);
+        assert_eq!(VoiceQuality::UltraLow.most_bytes_a_second(short), 957);
+    }
+
+    #[test]
+    fn a_packet_length_goes_over_the_network_as_its_milliseconds() {
+        assert_eq!(serde_json::to_string(&PacketLength::Short).unwrap(), "10");
+        assert_eq!(serde_json::to_string(&PacketLength::Long).unwrap(), "20");
+        assert_eq!(
+            serde_json::from_str::<PacketLength>("20").unwrap(),
+            PacketLength::Long
+        );
+        for other in ["0", "5", "15", "40", "\"10\"", "-10"] {
+            assert!(
+                serde_json::from_str::<PacketLength>(other).is_err(),
+                "{other}"
+            );
+        }
+        // The longer of two is the one both allow.
+        assert_eq!(
+            PacketLength::Short.max(PacketLength::Long),
+            PacketLength::Long
+        );
+        assert_eq!(PacketLength::default(), PacketLength::Short);
+        assert_eq!(PacketLength::of_ms(10), Some(PacketLength::Short));
+        assert_eq!(PacketLength::of_ms(30), None);
     }
 
     #[test]

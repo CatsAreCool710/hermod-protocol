@@ -26,7 +26,7 @@ a message saying so; delete it and link the device again.
 - **Text** is sent as MLS application messages (`PrivateMessage`, RFC 9420
   section 6.3): each has a key of its own, used once, is signed by the
   sending device, is padded, and has its sender encrypted too.
-- **SFrame** (RFC 9605) seals each 20 ms Opus frame with AES-128-GCM, as
+- **SFrame** (RFC 9605) seals each packet of voice with AES-128-GCM, as
   RFC 9605 section 5.2 describes for MLS: a base key is exported from the
   group's current epoch, and each frame's key is derived from it and the
   frame's key id (section 4.4.2). The key id names the epoch, the sender's

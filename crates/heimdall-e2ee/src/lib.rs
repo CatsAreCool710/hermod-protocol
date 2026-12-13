@@ -95,7 +95,8 @@ const SFRAME_LABEL: &str = "SFrame 1.0 Base Key";
 /// What sealing adds to an audio frame, in bytes: the epoch byte, the
 /// wrap's SIV tag, SFrame's header and its GCM tag. 41 at first; SFrame's
 /// counter takes a byte more past 256 frames and past 65,536, and only
-/// passes 16 million after some 90 hours of talk. For working out what
+/// passes 16 million after some 46 hours of talk in the shortest
+/// packets, 100 a second. For working out what
 /// each quality costs on the wire.
 pub const AUDIO_SEAL_BYTES: usize = 44;
 
@@ -207,7 +208,8 @@ impl Kind {
 
 /// A frame counter that has gone this far back from the newest one heard
 /// with its key is refused, even if it was never heard: datagrams can come
-/// out of order, but not by more than this many frames (2.56 s of audio).
+/// out of order, but not by more than this many frames (1.28 s of audio
+/// in the shortest packets).
 const REPLAY_WINDOW: usize = 128;
 
 /// Audio keys of earlier epochs are kept this long, counted in epochs, for

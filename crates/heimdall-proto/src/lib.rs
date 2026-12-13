@@ -13,7 +13,7 @@
 //! room; what is said stays end-to-end encrypted.
 //!
 //! Control messages are JSON, and audio is binary ([`AudioUp`],
-//! [`AudioDown`]): one 20 ms Opus frame sealed with SFrame (RFC 9605) each.
+//! [`AudioDown`]): one packet of voice sealed with SFrame (RFC 9605) each.
 //!
 //! # Transports
 //!
@@ -110,14 +110,16 @@ pub const MAX_FRAME: usize = 1024 * 1024;
 
 /// Opus is always coded at 48 kHz mono.
 pub const SAMPLE_RATE: u32 = 48_000;
-/// Length of the shortest audio frame the apps send. An Opus packet says
-/// its own length, from 20 to 120 ms: at low quality the apps send 60 ms
-/// ones, a third as many, and at very low quality 60 ms Codec2 packets
-/// (the codec is named in the turn's sealed note). The server cannot
-/// tell, as audio is sealed, so it counts frames as the shortest and caps
-/// bytes too.
-pub const FRAME_MS: u32 = 20;
-/// Samples in one 20 ms mono frame at 48 kHz.
+/// Length of the shortest audio packet the apps send. An Opus packet
+/// says its own length, from 10 to 120 ms: at standard and high quality
+/// the apps send 10 ms ones, or 20 ms ones where the person or the
+/// server chose those ([`moderation::PacketLength`]), at medium quality
+/// 40 ms ones, at low and very low quality 60 ms ones, and at ultra low
+/// quality 120 ms Codec2 packets (the codec is named in the talk's
+/// sealed note). The server cannot tell, as audio is sealed, so it
+/// counts packets as the shortest it allows and caps bytes too.
+pub const FRAME_MS: u32 = 10;
+/// Samples in one 10 ms mono frame at 48 kHz.
 pub const FRAME_SAMPLES: usize = (SAMPLE_RATE / 1000 * FRAME_MS) as usize;
 /// Largest payload accepted in one audio message. Opus never produces more
 /// than 1275 bytes per frame; the rest is room for the SFrame header and tag.
@@ -3783,6 +3785,12 @@ pub enum RoomEvent {
         /// allows ([`ServerSettings::voice_quality`]).
         #[serde(default = "highest_quality")]
         quality: moderation::VoiceQuality,
+        /// The shortest packets of standard and high quality voice the
+        /// server that hosts the room allows, in ms: 10, or 20 where
+        /// its operator holds everyone to long packets. An app sends
+        /// none shorter.
+        #[serde(default)]
+        packet_ms: moderation::PacketLength,
         /// For a channel: its admins and rules.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         channel: Option<moderation::ChannelState>,
@@ -3808,13 +3816,14 @@ pub enum RoomEvent {
         accept: Option<Box<JoinAccept>>,
     },
     /// The server that hosts the room changed what it allows there: the
-    /// talk time limit, in seconds, as `opened` gives it, and the
-    /// highest voice quality. Sent to every connection in the room. A
-    /// talk already on goes on as it started.
+    /// talk time limit, in seconds, the highest voice quality and the
+    /// shortest voice packets, as `opened` gives them. Sent to every
+    /// connection in the room. A talk already on goes on as it started.
     Limits {
         room: String,
         talk_limit: u32,
         quality: moderation::VoiceQuality,
+        packet_ms: moderation::PacketLength,
     },
     /// A channel's admins or rules changed.
     ChannelChanged {
@@ -7156,6 +7165,7 @@ mod tests {
             retention,
             last,
             quality,
+            packet_ms,
             ..
         } = opened
         else {
@@ -7163,6 +7173,7 @@ mod tests {
         };
         assert_eq!((retention, last), (Retention::ANY, 0));
         assert_eq!(quality, moderation::VoiceQuality::High);
+        assert_eq!(packet_ms, moderation::PacketLength::Short);
     }
 
     #[test]
@@ -7269,6 +7280,7 @@ mod tests {
                 room: "r".into(),
                 talk_limit: 30,
                 quality: moderation::VoiceQuality::Low,
+                packet_ms: moderation::PacketLength::Long,
             },
             RoomEvent::Opened {
                 room: "r".into(),
@@ -7277,6 +7289,7 @@ mod tests {
                 others: vec![2],
                 talk_limit: 60,
                 quality: moderation::VoiceQuality::Medium,
+                packet_ms: moderation::PacketLength::Long,
                 channel: Some(moderation::ChannelState {
                     rosters: vec![moderation::SignedRoster {
                         roster: vec![1; 8],
@@ -7953,7 +7966,7 @@ mod tests {
 
     #[test]
     fn frame_size() {
-        assert_eq!(FRAME_SAMPLES, 960);
+        assert_eq!(FRAME_SAMPLES, 480);
     }
 
     /// What is shown of a message in a log holds no push endpoint or
