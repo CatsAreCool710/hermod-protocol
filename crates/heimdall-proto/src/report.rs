@@ -809,7 +809,7 @@ mod tests {
             items: vec![
                 text("Sam@Example.net", "get lost"),
                 text("KIM@example.org", "stop it"),
-                text("bo@example.edu", "hey now"),
+                text("bo@example.com", "hey now"),
                 voice("sam@example.net", Some(b"OggS and more".to_vec())),
             ],
             room: Some("r".into()),
@@ -838,12 +838,12 @@ mod tests {
         let to = |r: &Report| r.other_server("example.org");
         assert_eq!(to(&about("sam@example.org", None)), None);
         assert_eq!(
-            to(&about("sam@Example.NET", Some("example.edu"))).as_deref(),
+            to(&about("sam@Example.NET", Some("example.com"))).as_deref(),
             Some("example.net")
         );
         assert_eq!(
-            to(&about("sam@EXAMPLE.org", Some("example.edu"))).as_deref(),
-            Some("example.edu")
+            to(&about("sam@EXAMPLE.org", Some("example.com"))).as_deref(),
+            Some("example.com")
         );
         // A channel on another server, and an invite-only one that
         // another server hosts.
@@ -854,8 +854,8 @@ mod tests {
         assert_eq!(to(&channel).as_deref(), Some("example.net"));
         channel.about = ReportAbout::PrivateChannel { room: "r".into() };
         assert_eq!(to(&channel), None);
-        channel.hub = Some("example.edu".into());
-        assert_eq!(to(&channel).as_deref(), Some("example.edu"));
+        channel.hub = Some("example.com".into());
+        assert_eq!(to(&channel).as_deref(), Some("example.com"));
         // One that came from another server is not passed on again.
         let mut passed = about("sam@example.net", None);
         passed.forwarded_by = Some("example.com".into());
