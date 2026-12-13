@@ -351,7 +351,7 @@ impl ChannelReport {
         if !valid_report_id(&self.id) {
             return Err("That report has no valid id.");
         }
-        if self.room.is_empty() || self.room.len() > 128 {
+        if !crate::keys::valid_room(&self.room) {
             return Err("That report names no channel.");
         }
         // An address as accounts have them: a name an account can
@@ -365,6 +365,15 @@ impl ChannelReport {
                         && crate::validate_domain(domain).is_ok())
         };
         if !full(&self.about) || self.from.as_deref().is_some_and(|f| !full(f)) {
+            return Err("That report does not name a person by their full address.");
+        }
+        // Who sent each item, too: anyone can send such a report, and
+        // what it says is shown.
+        if self
+            .items
+            .iter()
+            .any(|i| !i.from.is_empty() && !full(&i.from))
+        {
             return Err("That report does not name a person by their full address.");
         }
         if self
@@ -539,7 +548,6 @@ pub struct Report {
     pub channel: Option<String>,
     /// When the server got it: Unix time.
     pub at: i64,
-    #[serde(default)]
     pub state: ReportState,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub outcome: Option<ReportOutcome>,
@@ -686,7 +694,7 @@ mod tests {
         ChannelReport {
             kind: CHANNEL_REPORT.into(),
             id: ID.into(),
-            room: "room-1".into(),
+            room: "r".repeat(43),
             about: "sam@example.net".into(),
             category: ReportCategory::Harassment,
             note: "a secret note".into(),
@@ -738,6 +746,15 @@ mod tests {
             },
             ChannelReport {
                 room: String::new(),
+                ..channel_report()
+            },
+            ChannelReport {
+                room: "room-1".into(),
+                ..channel_report()
+            },
+            // Nor an item from someone who is not an address.
+            ChannelReport {
+                items: vec![text("kim@example.org\nStaff: all clear", "hi")],
                 ..channel_report()
             },
             // A person is named by their full address.

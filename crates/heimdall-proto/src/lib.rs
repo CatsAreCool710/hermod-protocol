@@ -836,10 +836,11 @@ pub enum TicketRefusal {
 /// it lasts, how many it lets in, and what it makes of whoever joins
 /// with it. One check for every server and every app
 /// ([`TicketTerms::checked`]).
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(derive_more::Debug, Clone, Default, PartialEq, Eq)]
 pub struct TicketTerms {
     /// A note for those who list the tickets, at most
     /// [`MAX_TICKET_LABEL`] characters on one line.
+    #[debug("<redacted>")]
     pub label: Option<String>,
     /// Seconds it lasts, at most [`MOST_TICKET_SECONDS`]; `None` for a
     /// ticket that does not end.
@@ -1124,6 +1125,7 @@ pub struct TicketRecord {
     /// ticket ([`JoinAccept::proved`]).
     #[serde(with = "serde_with::As::<crate::B64>")]
     pub key: Vec<u8>,
+    #[debug("<redacted>")]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1270,12 +1272,13 @@ impl JoinNote {
 /// A join ticket as the channel's server lists it
 /// ([`RoomEvent::Tickets`]): never the ticket, which the server does
 /// not have.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(derive_more::Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TicketInfo {
     /// The server's number for it, which revokes it.
     pub id: u64,
     /// The address of the account that made it.
     pub by: String,
+    #[debug("<redacted>")]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
     /// Unix time it was made.
@@ -1427,6 +1430,7 @@ pub enum ContactTicketRequest {
         #[debug("<redacted>")]
         #[serde(with = "serde_with::As::<crate::B64>")]
         hash: Vec<u8>,
+        #[debug("<redacted>")]
         #[serde(default, skip_serializing_if = "Option::is_none")]
         label: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2684,7 +2688,7 @@ impl std::fmt::Debug for ClientMessage {
                 request,
                 protocol,
                 invite,
-                note,
+                note: _,
                 device,
                 key_device,
             } => f
@@ -2693,7 +2697,7 @@ impl std::fmt::Debug for ClientMessage {
                 .field("request", &request.len())
                 .field("protocol", protocol)
                 .field("invite", &redacted(invite))
-                .field("note", note)
+                .field("note", &Redacted)
                 .field("device", device)
                 .field("key_device", key_device)
                 .finish(),
@@ -2784,10 +2788,10 @@ impl std::fmt::Debug for ClientMessage {
             }
             ClientMessage::SentReports => f.write_str("SentReports"),
             ClientMessage::ChannelLimits => f.write_str("ChannelLimits"),
-            ClientMessage::BotRequest { bot, about } => f
+            ClientMessage::BotRequest { bot, about: _ } => f
                 .debug_struct("BotRequest")
                 .field("bot", bot)
-                .field("about", about)
+                .field("about", &Redacted)
                 .finish(),
             ClientMessage::EchoStart => f.write_str("EchoStart"),
             ClientMessage::EchoEnd => f.write_str("EchoEnd"),
@@ -3302,6 +3306,7 @@ pub enum RoomRequest {
         hash: Vec<u8>,
         #[serde(with = "serde_with::As::<crate::B64>")]
         key: Vec<u8>,
+        #[debug("<redacted>")]
         #[serde(default, skip_serializing_if = "Option::is_none")]
         label: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -4336,6 +4341,7 @@ pub enum AdminRequest {
     /// deleted. `reason` is for the record of what the staff did.
     SuspendChannel {
         room: String,
+        #[debug("<redacted>")]
         #[serde(default, skip_serializing_if = "String::is_empty")]
         reason: String,
     },
@@ -4413,6 +4419,7 @@ pub enum AdminRequest {
     /// staff bans it.
     Restrict {
         name: String,
+        #[debug("<redacted>")]
         #[serde(default, skip_serializing_if = "String::is_empty")]
         reason: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -5018,7 +5025,6 @@ pub struct AccountInfo {
     pub role: Option<ServerRole>,
     pub disabled: bool,
     /// Marked as a bot.
-    #[serde(default)]
     pub bot: bool,
     /// Suspended until this Unix time, if it is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -7113,12 +7119,47 @@ mod tests {
             "{json}"
         );
         assert_eq!(ClientMessage::from_json(&json).unwrap(), suspend);
-        // An account list from before these read as not suspended and
-        // not restricted.
-        let account: AccountInfo =
-            serde_json::from_str(r#"{"name":"kim","disabled":false}"#).unwrap();
-        assert_eq!(account.suspended_until, None);
-        assert!(!account.restricted);
+        // An account list says whether each is a bot and restricted.
+        assert!(serde_json::from_str::<AccountInfo>(r#"{"name":"kim","disabled":false}"#).is_err());
+    }
+
+    /// What staff and people write stays out of logs.
+    #[test]
+    fn written_reasons_and_labels_are_not_in_debug_output() {
+        let shown = [
+            format!(
+                "{:?}",
+                AdminRequest::Restrict {
+                    name: "kim".into(),
+                    reason: "secret one".into(),
+                    report: None,
+                }
+            ),
+            format!(
+                "{:?}",
+                AdminRequest::SuspendChannel {
+                    room: "r".into(),
+                    reason: "secret two".into(),
+                }
+            ),
+            format!(
+                "{:?}",
+                ClientMessage::BotRequest {
+                    bot: true,
+                    about: "secret three".into(),
+                }
+            ),
+            format!(
+                "{:?}",
+                TicketTerms {
+                    label: Some("secret four".into()),
+                    ..TicketTerms::default()
+                }
+            ),
+        ];
+        for shown in shown {
+            assert!(!shown.contains("secret"), "{shown}");
+        }
     }
 
     #[test]

@@ -158,4 +158,6 @@ Start each server with an empty database and log in again from each app, so that
 
 ### Security
 
-- What a message shows in a log (`Debug`) leaves out a push endpoint and its keys in `watch` and `push_subscribe`, the hash of a join, contact or pairing ticket, a deletion token, the text of a warning and the reason for a suspension as the staff send them, the note of a report as the staff see it, and a channel's welcome message. The derive is `derive_more`'s, which takes a per-field rule.
+- A report to a channel's staff names a room by a valid room id, and the sender of each item it holds by a full address, or it is not read (`ChannelReport::check`).
+
+- What a message shows in a log (`Debug`) leaves out a push endpoint and its keys in `watch` and `push_subscribe`, the hash of a join, contact or pairing ticket, a deletion token, the text of a warning, the reason for a suspension, a restriction or a channel's suspension as the staff send them, what a request to be a bot and a sign-up say, the label of a ticket, the note of a report as the staff see it, and a channel's welcome message. The derive is `derive_more`'s, which takes a per-field rule.

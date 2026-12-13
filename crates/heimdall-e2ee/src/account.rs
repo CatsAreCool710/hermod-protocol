@@ -1178,7 +1178,7 @@ mod tests {
         let report = ChannelReport {
             kind: CHANNEL_REPORT.into(),
             id: "019b0f5e-7c3a-7abc-8def-0123456789ab".into(),
-            room: "room-1".into(),
+            room: "r".repeat(43),
             about: "bo@a.example".into(),
             category: ReportCategory::Harassment,
             note: "It has gone on for a week.".into(),
