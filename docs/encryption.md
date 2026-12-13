@@ -33,9 +33,10 @@ rest: accounts, devices, rooms and what the server can see.
   SFrame header, which names the sender's place in the group, cannot be
   read by the server, live or from what it stores (see Talks).
 - Suite: `MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519`.
-- Opus runs at a constant bitrate, so every sealed frame is the same size
-  and the sizes do not give away what is said (with variable bitrate they
-  can, even encrypted).
+- Opus runs at a constant bitrate, and Codec2 has frames of one size.
+  So the size of a sealed packet does not follow the speech in it and
+  does not give away what is said (with a variable bitrate it can, even
+  encrypted). [Limits](#limits) says what the sizes and times do tell.
 - **Signatures** outside MLS (device certificates, device lists, channel
   rosters and rules, staff actions, invitations, room proofs) are Ed25519
   over a structure built like MLS's `SignWithLabel` (RFC 9420 section
@@ -1057,6 +1058,40 @@ them.
   standard.
 - The server sees which accounts are in which room while connected, and
   when and for how long someone talks there (see `privacy.md`).
+- The server sees the size and the time of every voice packet. They
+  tell it the settings of the talk and nothing of the words:
+  - **Sizes.** Every quality is a constant bitrate: Opus is set to a
+    hard constant bitrate (not variable, not constrained variable),
+    and Codec2 frames are 8 bytes each. A packet's sound is as many
+    bytes as its quality and its length make, whatever is said in it:
+    30 bytes for 10 ms at standard quality, 60 for 20 ms. Sealing adds
+    41 to 45 bytes, by how many packets the device has sealed since
+    it started and how often its key store has started. Two talks
+    with the same settings, one of speech and one of silence, give
+    packets of the same sizes. Tests hold this for the encoder and
+    for sealing.
+  - **Silence.** The apps do not skip silence. Opus's own silence
+    saving (DTX) is off, and noise suppression makes gaps quiet but
+    still sends them. From the first packet of a talk to the last,
+    packets leave at an even pace, so the server does not learn where
+    the pauses between words are.
+  - **Starts and ends.** The server learns when a talk starts and
+    ends. With a push-to-talk key that is when you hold the key. With
+    **Voice activity** on, the app starts a talk when you start to
+    speak and ends it when you have been quiet for the hang time you
+    set. So the server learns your pauses that are longer than the
+    hang time. Use a push-to-talk key where that matters.
+  - **Quality and packet length.** The size and pace of packets show
+    which quality and which packet length a talk uses. Both are
+    settings. When you leave them to the app, it changes them only by
+    what it measures of the network: packets lost, the round trip and
+    how much it varies, and how fast the connection takes data. It
+    never looks at the sound to choose. So a change tells the server
+    that your connection got worse or better, which it mostly sees
+    anyway, and nothing of what you say. A change happens between two
+    packets, and every packet after it is again one size.
+  - **A talk's length.** How many packets a talk has says how long it
+    is, live and in stored history.
 - A member who leaves a channel deletes its keys but stays listed in the
   group until another member takes it out, which they only do once its
   account no longer checks out.
