@@ -721,6 +721,19 @@ server that hands on no `accept`. The server that hosts a channel
 stays the gate for who may join it; what it cannot do is have the
 members' devices take a forged ticket for a member's.
 
+A device judges a join as it applies the change that made it, and not
+later. A device that comes into the group afterwards does not judge
+the joins before its own, and nothing a server could hand it would
+let it do that without taking out members who joined properly. The
+record and `accept` say who made the ticket and who joined with it.
+They do not say that the maker had a device in the group at that
+time, and the group as it is now does not say so either: the maker
+may have left since, may have new keys, or may have become a guest or
+a Listener. So a later device relies on the devices that were in the
+group at the time, which took out a newcomer whose ticket did not
+check out. It judges every join from its own on, which includes a
+new join by an account that was taken out.
+
 #### Guest passes
 
 A ticket made with `guest` is a guest pass: whoever joins with it is a
