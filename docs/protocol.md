@@ -312,8 +312,9 @@ turn.
   channel's staff set the lowest and the highest in its signed rules.
   Each device has its own choice. `opened` gives the server's limit as
   `quality` beside the talk time limit, and the shortest packets it
-  allows as `packet_ms`, 10 or 20. `limits` gives all three to every
-  connection in a room when one of them changes. A device talks at its
+  allows as `packet_ms`, 10 or 20 (`voice_packet_ms` in its settings,
+  10 as a server starts). `limits` gives all three to every connection
+  in a room when an Owner changes one of them. A device talks at its
   own choice, brought within the channel's range and then down to the
   server's limit, in packets no shorter than the server allows. The
   server cannot see the quality of sealed sound. It holds each talk to

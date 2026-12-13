@@ -3787,9 +3787,9 @@ pub enum RoomEvent {
         quality: moderation::VoiceQuality,
         /// The shortest packets of standard and high quality voice the
         /// server that hosts the room allows, in ms: 10, or 20 where
-        /// its operator holds everyone to long packets. An app sends
-        /// none shorter.
-        #[serde(default)]
+        /// its Owners hold everyone to long packets
+        /// ([`ServerSettings::voice_packet_ms`]). An app sends none
+        /// shorter.
         packet_ms: moderation::PacketLength,
         /// For a channel: its admins and rules.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -4747,6 +4747,12 @@ pub struct ServerSettings {
     /// ([`moderation::VoiceQuality::most_bytes_a_second`]).
     #[serde(default = "highest_quality")]
     pub voice_quality: moderation::VoiceQuality,
+    /// The shortest packets of standard and high quality voice anyone
+    /// sends in a conversation this server hosts, in ms: 10, or 20 for
+    /// half as many packets, each heard 10 ms later
+    /// ([`moderation::PacketLength`]). The server tells a device with
+    /// `opened` and `limits`, and counts packets and bytes by it.
+    pub voice_packet_ms: moderation::PacketLength,
     /// The most history kept for those who were away. Lowering it
     /// deletes what is past the new limit at the next sweep.
     pub history: Retention,
@@ -4861,6 +4867,9 @@ impl ServerSettings {
         if let Some(v) = change.voice_quality {
             next.voice_quality = v;
         }
+        if let Some(v) = change.voice_packet_ms {
+            next.voice_packet_ms = v;
+        }
         let h = &mut next.history;
         for (to, v) in [
             (&mut h.text_days, change.text_days),
@@ -4923,6 +4932,8 @@ pub struct SettingsChange {
     pub talk_seconds: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub voice_quality: Option<moderation::VoiceQuality>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub voice_packet_ms: Option<moderation::PacketLength>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text_days: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -5553,6 +5564,7 @@ mod settings_tests {
             signups: SignupMode::Closed,
             talk_seconds: 60,
             voice_quality: moderation::VoiceQuality::High,
+            voice_packet_ms: moderation::PacketLength::Short,
             history: Retention::NONE,
             invites: InviteRules {
                 members: false,
@@ -5572,12 +5584,16 @@ mod settings_tests {
                 name: Some("  The  Hilltop ".into()),
                 talk_seconds: Some(600),
                 voice_quality: Some(moderation::VoiceQuality::Medium),
+                voice_packet_ms: Some(moderation::PacketLength::Long),
                 ..Default::default()
             })
             .unwrap();
         assert_eq!(named.name.as_deref(), Some("The Hilltop"));
         assert_eq!(named.talk_seconds, 600);
         assert_eq!(named.voice_quality, moderation::VoiceQuality::Medium);
+        assert_eq!(named.voice_packet_ms, moderation::PacketLength::Long);
+        // A length that packets do not come in is no change at all.
+        assert!(serde_json::from_str::<SettingsChange>(r#"{"voice_packet_ms":15}"#).is_err());
         // Settings kept from before the quality was one of them allow
         // any.
         let mut old = serde_json::to_value(&now).unwrap();
@@ -7158,7 +7174,7 @@ mod tests {
         assert!(!Retention::NONE.keeps_text());
         // Missing from an older message: no limit of its own.
         let opened: RoomEvent = serde_json::from_str(
-            r#"{"type":"opened","room":"r","sub":1,"exists":true,"others":[]}"#,
+            r#"{"type":"opened","room":"r","sub":1,"exists":true,"others":[],"packet_ms":10}"#,
         )
         .unwrap();
         let RoomEvent::Opened {
