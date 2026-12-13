@@ -182,10 +182,27 @@ Audio is binary:
 | Server to client (`AudioDown`) | `0x02`, a 4-byte big-endian stream number, a 4-byte big-endian frame number, then the payload. |
 
 Each payload is one packet of sound, sealed with SFrame (RFC 9605): at
-most 1,500 bytes. The packet is Opus, 48 kHz mono, 10 to 60 ms long, or
-at the lowest quality Codec2, 120 ms long; the talk's sealed note names
-the codec. The frame numbers are not authenticated; receivers order
-frames by the sealed frame's own counter.
+most 1,500 bytes. The talk's sealed note names what the packet is, as
+`codec`:
+
+- `opus` (left out of the note): one Opus packet, 48 kHz mono, 10 to
+  40 ms long. `standard` and `high` quality.
+- `opus_twice`: one Opus packet of 40 or 60 ms, and after it the packet
+  before it, each half the payload. `medium`, `low` and `very_low`
+  quality.
+- `codec2_1600`: three Codec2 frames of 8 bytes, 120 ms, and after them
+  the three of the packet before. `ultra_low` quality.
+
+Where a packet carries the one before it, a receiver that lost that
+one plays it from the copy. A talk's first packet has none before it:
+an `opus_twice` packet then carries itself twice, so that every packet
+of the talk is one size, and a `codec2_1600` packet carries its own
+three frames only. `opus` packets carry Opus's own smaller copy of the
+packet before (in-band FEC). Opus leaves that copy out below about
+18 kbit/s, which is why the lower qualities carry the whole packet.
+
+The frame numbers are not authenticated; receivers order frames by the
+sealed frame's own counter.
 
 ## Logging in
 
@@ -306,7 +323,9 @@ turn.
 - **Voice quality.** There are six qualities, each a constant bitrate:
   `ultra_low` (Codec2, 1,600 bit/s), `very_low` (Opus, 8 kbit/s), `low`
   (12 kbit/s), `medium` (16 kbit/s), `standard` (24 kbit/s) and `high`
-  (48 kbit/s).
+  (48 kbit/s). The four lowest send each packet's sound twice (see
+  [Messages](#messages)), so `medium` sends more bytes of sound a second
+  than `standard`: 4,000 and 3,000.
   Three settings choose a quality, each within the one before. The server's
   Owners set the highest the server allows in the rooms it hosts
   (`voice_quality` in its settings, `high` as a server starts). A
@@ -345,13 +364,18 @@ turn.
   The server cannot see the quality or the length of sealed sound. It
   counts the sound in each packet: the packet's size without the 45
   bytes that sealing adds at most (it adds 41 to 45). It holds each
-  account to the sound a second that the highest quality it allows
-  sends, and a quarter as much again: 3,750 bytes for `standard`, which
-  sends 3,000 (an `ultra_low` packet carries each Codec2 frame twice,
-  48 bytes in 120 ms). That is the same in packets of any length, so a
-  talk may change its packets as it goes, and a talk above the
-  server's highest quality is seen in packets of any length. The
-  server also counts packets: what the shortest packets it allows come
+  account to the most sound a second that the highest quality it
+  allows, or any below it, sends, and a quarter as much again. In
+  bytes a second the qualities send 400, 2,000, 3,000, 4,000, 3,000 and
+  6,000, from `ultra_low` to `high`, so the limits are 500, 2,500,
+  3,750, 5,000, 5,000 and 7,500. That is the same in packets of any
+  length, so a talk may change its packets as it goes.
+  The limit is on data. A changed app could send `standard` quality
+  sound where `low` or `medium` is the highest allowed, as that is no
+  more data than the limit. Nothing but `high` sends more than the
+  limit for `standard`, `medium` or `low`, so that is what a server
+  sees and drops there.
+  The server also counts packets: what the shortest packets it allows come
   to in a second, and half as many again (150 for 10 ms packets, 75
   for 20 ms ones, and for 40 ms ones 75 where `high` is allowed and 37
   where it is not). It lets two seconds' worth through at once, for

@@ -1064,7 +1064,10 @@ them.
     hard constant bitrate (not variable, not constrained variable),
     and Codec2 frames are 8 bytes each. A packet's sound is as many
     bytes as its quality and its length make, whatever is said in it:
-    30 bytes for 10 ms at standard quality, 60 for 20 ms. Sealing adds
+    30 bytes for 10 ms at standard quality, 60 for 20 ms. Where a
+    packet carries the packet before it too (every quality below
+    standard), that copy is the same size, and the first packet of a
+    talk carries itself twice. Sealing adds
     41 to 45 bytes, by how many packets the device has sealed since
     it started and how often its key store has started. Two talks
     with the same settings, one of speech and one of silence, give
