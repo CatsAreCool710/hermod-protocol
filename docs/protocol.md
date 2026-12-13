@@ -376,19 +376,24 @@ turn.
   limits beside the talk time limit: the highest quality as `quality`
   and the shortest packets as `packet_ms`. `limits` gives all three to
   every connection in a room when an Owner changes one of them.
-  The server cannot see the quality or the length of sealed sound. It
-  counts the sound in each packet: the packet's size without the 45
-  bytes that sealing adds at most (it adds 41 to 45). It holds each
-  account to the most sound a second that the highest quality it
-  allows, or any below it, sends, and a quarter as much again. In
+  A talk says its quality: `talk_start` carries it as `quality`. The
+  server that hosts the room refuses a talk above the highest quality
+  that it or the channel's rules allow, whatever its packet length:
+  where `medium` is the highest, `standard` is refused in 10, 20 and
+  40 ms packets alike.
+  The server cannot see the quality or the length of sealed sound, so
+  it also counts the sound in each packet: the packet's size without
+  the 45 bytes that sealing adds at most (it adds 41 to 45). It holds
+  each talk to the most sound a second that the quality it says, or
+  any below it, sends, and a quarter as much again. In
   bytes a second the qualities send 300, 400, 2,000, 3,000, 4,000,
   3,000 and 6,000, from `minimal` to `high`, so the limits are 375,
   500, 2,500, 3,750, 5,000, 5,000 and 7,500. That is the same in packets of any
   length, so a talk may change its packets as it goes.
-  The limit is on data. A changed app could send `standard` quality
-  sound where `low` or `medium` is the highest allowed, as that is no
-  more data than the limit. A server sees and drops `high` above any
-  lower limit, and `medium` above `low`.
+  The count is a backstop. A changed app could say one quality and
+  send another that is no more data, such as `standard` in 40 ms
+  packets said as `medium`. An app that keeps to the protocol says
+  the quality it sends.
   The server also counts packets: what the shortest packets it allows come
   to in a second, and half as many again (150 for 10 ms packets, 75
   for 20 ms ones, and for 40 ms ones 75 where `high` is allowed and 37

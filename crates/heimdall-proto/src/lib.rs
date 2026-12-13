@@ -3485,10 +3485,17 @@ pub enum RoomRequest {
     /// `admin`, signed by one of its admins with their identity key
     /// ([`keys::channel_admin_message`], action `talk`), takes the floor
     /// from whoever has it.
+    ///
+    /// `quality` is the voice quality the talk is sent at. The server
+    /// that hosts the room refuses a talk above the highest quality it
+    /// allows ([`ServerSettings::voice_quality`]) or the channel's rules
+    /// allow ([`moderation::Policy::quality`]), whatever its packet
+    /// length, and holds the talk's sound to what that quality sends.
     TalkStart {
         room: String,
         #[serde(with = "serde_with::As::<crate::B64>")]
         note: Vec<u8>,
+        quality: moderation::VoiceQuality,
         #[serde(
             default,
             skip_serializing_if = "Option::is_none",

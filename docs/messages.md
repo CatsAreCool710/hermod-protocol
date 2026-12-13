@@ -160,7 +160,7 @@ How to read the tables:
 | `create` | `room`, `group_info` (bytes), `closable` | Starts the group of an open room at epoch 0. Answer: `accepted` or `rejected`. |
 | `commit` | `room`, `epoch`, `commit` (bytes), `group_info` (bytes) | A commit made in `epoch`. Answer: `accepted` or `rejected`. The others get `committed`. |
 | `post` | `room`, optional `to`, `data` (bytes) | A sealed note for the room's other connections, or for connection `to`. They get `posted`. |
-| `talk_start` | `room`, `note` (bytes), optional `admin` (bytes), optional `owner` (bytes) | Asks for the floor. `note` is the sealed talk note. `admin` is a staff signature that takes the floor. `owner` is the hash of the token that deletes the recording. Answer: `talk_granted`, `busy` or `listen_only`. |
+| `talk_start` | `room`, `note` (bytes), `quality`, optional `admin` (bytes), optional `owner` (bytes) | Asks for the floor. `note` is the sealed talk note. `quality` is the voice quality the talk is sent at: the server refuses a quality above the highest that it or the channel's rules allow, at any packet length, and holds the talk's sound to what that quality sends. `admin` is a staff signature that takes the floor. `owner` is the hash of the token that deletes the recording. Answer: `talk_granted`, `busy` or `listen_only`. |
 | `set_policy` | `room`, `policy` | New signed rules. The room gets `channel_changed`. Rules that are not newer are answered with `rules_outdated`. |
 | `set_admins` | `room`, `roster`, `policy` | The next signed staff list, with the rules signed again under it. The room gets `channel_changed`. |
 | `close_channel` | `room`, `signature` (bytes) | An Owner of the channel deletes it. The room gets `closed`. |
