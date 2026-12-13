@@ -20,31 +20,43 @@ use precis_profiles::{Nickname, UsernameCaseMapped, UsernameCasePreserved};
 
 use crate::MAX_NAME_CHARS;
 
+/// Why `name` cannot be a name, if it holds a sign that addresses keep
+/// for themselves: `@` anywhere (`name@domain`), or `#` or `&` in front
+/// (`#Name@domain`, `&Name`).
+fn reserved_sign(name: &str) -> Result<(), String> {
+    let name = name.trim();
+    if name.contains('@') {
+        return Err("name cannot contain @".into());
+    }
+    if name.starts_with(crate::CHANNEL_SIGN) {
+        return Err("name cannot start with #".into());
+    }
+    if name.starts_with(crate::LOCAL_CHANNEL_SIGN) {
+        return Err("name cannot start with &".into());
+    }
+    Ok(())
+}
+
 /// Checks an account name and returns it as it is stored: as typed, in
 /// normal form. Names are 1 to [`MAX_NAME_CHARS`] characters.
+///
+/// The reserved signs are looked for in the name as typed, as stored
+/// and as compared: normal form turns a wide or small `@`, `#` or `&`
+/// into the sign itself.
 pub fn validate_username(raw: &str) -> Result<String, String> {
     let name = raw.trim();
     if name.is_empty() {
         return Err("name is empty".into());
     }
-    if name.contains('@') {
-        // Reserved for addresses: name@domain.
-        return Err("name cannot contain @".into());
-    }
-    if name.starts_with(crate::CHANNEL_SIGN) {
-        // Reserved for channels: #Name@domain.
-        return Err("name cannot start with #".into());
-    }
-    if name.starts_with(crate::LOCAL_CHANNEL_SIGN) {
-        // Reserved for channels on one server only: &Name.
-        return Err("name cannot start with &".into());
-    }
+    reserved_sign(name)?;
     let name = UsernameCasePreserved::new()
         .enforce(name)
         .map_err(|_| "name has characters that account names cannot have (such as spaces)")?;
+    reserved_sign(&name)?;
     // Whatever is stored must also have a form to compare by.
-    if UsernameCaseMapped::new().enforce(name.as_ref()).is_err() {
-        return Err("name has characters that account names cannot have".into());
+    match UsernameCaseMapped::new().enforce(name.as_ref()) {
+        Ok(key) => reserved_sign(&key)?,
+        Err(_) => return Err("name has characters that account names cannot have".into()),
     }
     if name.chars().count() > MAX_NAME_CHARS {
         return Err(format!("name is longer than {MAX_NAME_CHARS} characters"));
@@ -53,27 +65,20 @@ pub fn validate_username(raw: &str) -> Result<String, String> {
 }
 
 /// Checks a channel name and returns it as it is stored: as typed, with
-/// spaces at the ends dropped and runs of spaces made one.
+/// spaces at the ends dropped and runs of spaces made one. The reserved
+/// signs are looked for as in [`validate_username`].
 pub fn validate_channel_name(raw: &str) -> Result<String, String> {
     if raw.trim().is_empty() {
         return Err("name is empty".into());
     }
-    if raw.contains('@') {
-        return Err("name cannot contain @".into());
-    }
-    if raw.trim_start().starts_with(crate::CHANNEL_SIGN) {
-        // The sign goes in front of the name in an address, and is not
-        // part of it.
-        return Err("name cannot start with #".into());
-    }
-    if raw.trim_start().starts_with(crate::LOCAL_CHANNEL_SIGN) {
-        return Err("name cannot start with &".into());
-    }
+    reserved_sign(raw)?;
     let name = Nickname::new()
         .enforce(raw)
         .map_err(|_| "name has characters that channel names cannot have")?;
-    if channel_compare_form(&name).is_none() {
-        return Err("name has characters that channel names cannot have".into());
+    reserved_sign(&name)?;
+    match channel_compare_form(&name) {
+        Some(key) => reserved_sign(&key)?,
+        None => return Err("name has characters that channel names cannot have".into()),
     }
     if name.chars().count() > MAX_NAME_CHARS {
         return Err(format!("name is longer than {MAX_NAME_CHARS} characters"));
@@ -132,6 +137,41 @@ pub fn channel_skeleton(name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A wide or small form of `@`, `#` or `&` becomes the sign itself
+    /// when the name is put in normal form. A name is held to the rule
+    /// for the reserved signs as it is stored, not only as it was
+    /// typed: otherwise `kim\u{ff20}example.net` is stored as an
+    /// account named `kim@example.net`, which reads as someone on
+    /// another server.
+    #[test]
+    fn a_reserved_sign_in_a_wide_or_small_form_is_refused_like_the_sign() {
+        for at in ['\u{ff20}', '\u{fe6b}'] {
+            let name = format!("kim{at}example.net");
+            assert!(validate_username(&name).is_err(), "{name:?}");
+            assert!(validate_channel_name(&name).is_err(), "{name:?}");
+        }
+        for sign in ['\u{ff03}', '\u{fe5f}', '\u{ff06}', '\u{fe60}'] {
+            let name = format!("{sign}General");
+            assert!(validate_username(&name).is_err(), "{name:?}");
+            assert!(validate_channel_name(&name).is_err(), "{name:?}");
+            let name = format!("  {sign}General");
+            assert!(validate_channel_name(&name).is_err(), "{name:?}");
+        }
+        // Whatever is taken comes back unchanged when it is checked
+        // again, as servers and apps do with names they are sent.
+        for name in ["Kim", "k\u{ff49}m", "a#b", "a&b"] {
+            let stored = validate_username(name).unwrap();
+            assert_eq!(validate_username(&stored).as_deref(), Ok(stored.as_str()));
+        }
+        for name in ["Book Club", "Caf\u{e9} \u{ff21}", "a#b", "a & b"] {
+            let stored = validate_channel_name(name).unwrap();
+            assert_eq!(
+                validate_channel_name(&stored).as_deref(),
+                Ok(stored.as_str())
+            );
+        }
+    }
 
     #[test]
     fn names_that_look_alike_have_one_skeleton() {

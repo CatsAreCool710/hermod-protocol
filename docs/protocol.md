@@ -74,6 +74,10 @@ link to a channel that other servers can reach starts
   (RFC 8266): nearly any text, spaces included, compared without case
   after normalisation. A name has no `@` in it and does not start with
   `#` or `&`.
+- The rule for `@`, `#` and `&` holds for a name as typed, as stored
+  and as compared, for account names too. Normalisation turns a wide or
+  small form of a sign, such as U+FF20, into the sign itself, so those
+  forms are refused where the sign is.
 - Domains are letters, digits, dots and hyphens, with an optional
   `:port`, in lower case.
 
