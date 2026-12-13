@@ -1119,7 +1119,7 @@ them.
   ticket it once joined with, or with the ticket a move carried, for as
   long as the ticket's maker is in the channel or on its staff: the
   members' devices cannot count a ticket's uses, and no time in it is
-  one they can trust. Kick and change key closes this for the account
+  one they can trust. **Kick and change key** closes this for the account
   that is kicked. It costs a move: every member's device changes keys,
   and a member who was not connected misses what is sent until their
   device joins. A ban holds without it.
@@ -1170,7 +1170,7 @@ them.
   happens when you remove a contact. A member who leaves a channel can
   still open your profile until then, and so can anyone who left your
   conversations, though they get no new versions from presence notes.
-- "Can hear" counts a device that left a public channel until someone takes
+- Who can hear counts a device that left a public channel until someone takes
   it out of the group (see above), as it is still in the group.
 - Being invisible hides presence from the others in your rooms, not from
   the server, and not your membership: your devices stay in the groups.
