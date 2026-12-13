@@ -362,11 +362,18 @@ The items are the ones the reporter chose, with their recordings. A
 report never carries a signed message, a signature or a key, so it
 proves nothing about who said what.
 
-- The receiver takes a report only about one of its own accounts, a
-  channel it has, or a room it hosts. Anything else is refused with
-  status 400 and `that report is about nothing on this server`. A
-  report about an account it does not have is answered like one that
-  was kept, and dropped.
+- The receiver takes a report only about an address on its own
+  domain, or about something in a room it hosts. Anything else is
+  refused with status 400 and `that report is about nothing on this
+  server`.
+- The receiver answers `{}` before it keeps the report. It looks up
+  whether it has the account or the channel only afterwards, and drops
+  a report about one it does not have. So neither the answer nor the
+  time it takes says whether an account or a channel is there.
+- Reports and withdrawals wait in one line, at most 256 of them, and
+  the receiver works through them in the order they came. While the
+  line is full it answers status 503, and the sender tries again
+  later.
 - The receiver checks the sizes as for a report from a device, its own
   limit on a report's size included, and refuses one that is too large
   or has a recording that is not an Ogg file with status 400.
@@ -397,7 +404,9 @@ passed the report on to:
   as withdrawn, for as long as it keeps other summaries.
 - A copy the receiver's staff resolved already stays as it is.
 - The answer is `{}` in every case, also when the receiver has no such
-  report.
+  report. It is given before the receiver looks for its copy. A
+  withdrawal that comes right behind its report waits behind it in the
+  same line, so it finds the report kept.
 - The sender tries again, at most every five minutes, until the
   receiver answers or the sender no longer keeps the report's summary.
 
@@ -446,6 +455,15 @@ compared, the domain in lower case) and `at` as 8 bytes, big-endian
 
 The answer is the usual `opened`. Its `last` is the newest item the
 device's own server keeps for the room, numbered by that server.
+
+A hub starts no room for an account of another server. Such an account
+opens only a room that one of the hub's own accounts started: the
+person who makes a channel, or who adds a contact first, is on the hub.
+For a room the hub has nothing of, the account gets the error "You do
+not have access to that conversation.", the same words as for a wrong
+key and as for a channel that lives on the hub only. The hub looks up
+the same things before each of these answers, and it does not start to
+follow the room for the account's server.
 
 When the hub cannot be asked, the device gets `unreachable` instead:
 
@@ -506,7 +524,12 @@ not taken: the link is closed.
 A channel's staff may be on any server. Its rosters and rules are
 signed by identity keys and checked by the hub and by every member's
 device, so `set_policy`, `set_admins` and `move_channel` cross servers
-as they are.
+as they are. One thing does not: a `move_channel` that gives the
+channel a public name. The hub refuses it from an account of another
+server before it looks at the name, with "Only an account of
+example.org can make a channel public there.", so the answer is the
+same for a name that is free, a name a channel has, and a name too
+like one. An Owner on the hub makes the channel public.
 
 What staff sign for one connection (taking the floor, `kick`, a
 channel nudge, the welcome message, deleting someone's item,
@@ -562,10 +585,12 @@ other servers. Such a channel is not part of federation at all:
   servers can reach. A server that asks for `#General@example.org`
   therefore looks at another room than `&General` has.
 
-One limit: the name of a public channel gives its room's key, so
-another server that guesses the name of a local public channel can try
-to open its room, and learns from the refusal that the room is in use.
-It gets nothing else. An invite-only channel's room cannot be guessed.
+The name of a public channel gives its room's key, so another server
+can try to open the room of a local public channel whose name it
+guesses. It learns nothing from that: the refusal is the one for a
+room the hub has nothing of ("Opening", above), and a report that
+names the room is answered like one that names a room the hub does not
+host. An invite-only channel's room cannot be guessed.
 
 An Owner opens a local channel with `move_channel` and `open`. The
 channel moves to a new room: for a public channel the room its name
