@@ -372,6 +372,10 @@ struct Group {
     /// kept in the key store (`heimdall_frames`), which is what counts
     /// after a restart or once a key is dropped from here.
     receive: HashMap<(u64, u64), Received>,
+    /// The members whose credentials check out, as of an epoch: who is
+    /// in a group changes only with its epoch, and checking a member
+    /// means checking two signatures.
+    checked: Option<(u64, Vec<Member>)>,
 }
 
 impl Group {
@@ -382,6 +386,7 @@ impl Group {
             epochs: VecDeque::new(),
             send_keys: [None, None],
             receive: HashMap::new(),
+            checked: None,
         };
         group.refresh_keys(room, crypto);
         group
@@ -2025,15 +2030,26 @@ impl Device {
         Some((epoch, authenticator))
     }
 
-    /// The group's members whose credentials check out.
+    /// The group's members whose credentials check out. They are checked
+    /// once an epoch: an app asks at every talk who can hear it, and
+    /// must not keep the talk waiting while it checks a large channel's
+    /// members again.
     pub fn members(&mut self, room: &str) -> Vec<Member> {
-        match self.group(room) {
-            Some(g) if g.mls.is_active() => g
-                .mls
-                .members()
-                .filter_map(|m| Member::check(room, &m))
-                .collect(),
-            _ => Vec::new(),
+        let Some(g) = self.group(room).filter(|g| g.mls.is_active()) else {
+            return Vec::new();
+        };
+        let epoch = g.mls.epoch().as_u64();
+        match &g.checked {
+            Some((of, members)) if *of == epoch => members.clone(),
+            _ => {
+                let members: Vec<Member> = g
+                    .mls
+                    .members()
+                    .filter_map(|m| Member::check(room, &m))
+                    .collect();
+                g.checked = Some((epoch, members.clone()));
+                members
+            }
         }
     }
 
