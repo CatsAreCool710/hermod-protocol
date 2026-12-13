@@ -101,8 +101,10 @@ share and adapt it, crediting Jeremiah Ticket and the Heimdall
 contributors. The code examples in the documentation may also be used
 under the code's licenses. [NOTICE](NOTICE) says the same.
 
-The Heimdall server and desktop and terminal apps are under the same two
-licenses.
+The protocol crates are permissive so that anyone may build their own
+compatible app or server. The Heimdall server is under the GNU Affero
+General Public License, version 3 or later, and the Heimdall apps and
+their engine under the GNU General Public License, version 3 or later.
 
 ## Contributing
 
