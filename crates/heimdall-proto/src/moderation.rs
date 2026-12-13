@@ -399,15 +399,6 @@ impl Policy {
                     .any(|s| s.trim().eq_ignore_ascii_case(domain.trim())))
     }
 
-    /// How far the channel reaches, by its rules.
-    pub fn reach(&self) -> crate::Reach {
-        if self.local_to.is_some() {
-            crate::Reach::Local
-        } else {
-            crate::Reach::Federated
-        }
-    }
-
     /// Whether the rules make the account at `address` a Listener.
     /// Its place on the channel's staff, if it has one, counts first.
     pub fn lists_listener(&self, address: &str) -> bool {
@@ -1749,12 +1740,10 @@ mod tests {
     #[test]
     fn a_channel_on_one_server_only_takes_nobody_from_another() {
         let mut p = Policy::default();
-        assert_eq!(p.reach(), crate::Reach::Federated);
         // Rules that can be reached from other servers say nothing of it.
         assert!(!serde_json::to_string(&p).unwrap().contains("local_to"));
 
         p.local_to = Some("a.example".into());
-        assert_eq!(p.reach(), crate::Reach::Local);
         assert!(p.allows("kim@A.example"));
         assert!(p.takes_server("a.EXAMPLE"));
         assert!(!p.allows("sam@b.example"));
