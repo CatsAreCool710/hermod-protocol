@@ -1761,6 +1761,14 @@ pub enum ServerMessage {
     },
     /// The planned restart was called off.
     RestartCancelled,
+    /// Answer to [`AdminRequest::PairTicket`]: the server took the
+    /// pairing ticket with this hash, which ends at `expires_at` (Unix
+    /// time).
+    PairTicketCreated {
+        #[serde(with = "serde_with::As::<B64>")]
+        hash: Vec<u8>,
+        expires_at: u64,
+    },
     /// This account's place on the server's staff changed while it was
     /// logged in. Offer what it may do now, or stop.
     AdminChanged {
@@ -2299,6 +2307,13 @@ impl std::fmt::Debug for ServerMessage {
                 .field("reason", reason)
                 .finish(),
             ServerMessage::RestartCancelled => f.write_str("RestartCancelled"),
+            ServerMessage::PairTicketCreated {
+                hash: _,
+                expires_at,
+            } => f
+                .debug_struct("PairTicketCreated")
+                .field("expires_at", expires_at)
+                .finish_non_exhaustive(),
             ServerMessage::AdminChanged { role } => {
                 f.debug_struct("AdminChanged").field("role", role).finish()
             }
@@ -3668,6 +3683,21 @@ pub enum AdminRequest {
         name: String,
         local: bool,
     },
+    /// Take a pairing ticket ([`federation::PairingTicket`]) the owner's
+    /// device made: `hash` is the ticket's hash, which is all the server
+    /// keeps, and `expires_in` how long it lasts in seconds, at most
+    /// [`federation::MOST_PAIR_TICKET_SECONDS`], or
+    /// [`federation::PAIR_TICKET_SECONDS`] if none. The ticket pairs
+    /// one other server with this one, once: each goes on the other's
+    /// allow list. Owners only. Answered with
+    /// [`ServerMessage::PairTicketCreated`], or an `Error` when
+    /// federation is off.
+    PairTicket {
+        #[serde(with = "serde_with::As::<B64>")]
+        hash: Vec<u8>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        expires_in: Option<u32>,
+    },
     /// Give one account of this server its own number of invite-only
     /// channels it may have made and still have, in place of
     /// [`ChannelRules::private_per_account`]: `most` of 0 is no limit,
@@ -3917,6 +3947,7 @@ impl AdminRequest {
     pub fn needs(&self) -> ServerRole {
         match self {
             AdminRequest::SetSettings { .. }
+            | AdminRequest::PairTicket { .. }
             | AdminRequest::SetRole { .. }
             | AdminRequest::PlanRestart { .. }
             | AdminRequest::CancelRestart => ServerRole::Owner,

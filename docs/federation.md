@@ -89,7 +89,8 @@ remembers a bounded number of nonces. When that many are remembered it
 answers 503 with `Retry-After` until some have run out.
 
 Responses are not signed: the request went over HTTPS to the URL the
-peer's own discovery document named.
+peer's own discovery document named. The one exception is the answer to
+`/pair` (below).
 
 A refusal is JSON, `{ "reason": "..." }` (`Refusal`). With status 401 the
 reason is one of: `not signed`, `could not fetch your discovery
@@ -105,6 +106,7 @@ All but the last are `POST`, with a JSON body, under `endpoint`.
 | Path | Body | Answer | What it does |
 |------|------|--------|--------------|
 | `/ping` | `Ping` | `Pong` | Proves the two servers accept each other's signatures. |
+| `/pair` | `PairRequest` | `PairAnswer`, signed | Pairs the two servers with a pairing ticket the receiver made: each puts the other on its allow list (below). |
 | `/keys-changed` | none | none | The sender's keys changed: fetch its discovery document again. Signed with a key the new document lists. |
 | `/directory` | `DirectoryQuery` | `DirectoryAnswer` | What the receiver publishes of up to 32 of its accounts: keys, device certificates, the signed device list, the sealed profile. |
 | `/channel` | `ChannelQuery` | `ChannelAnswer` | Whether the receiver has a public channel by that name, and how it is spelled. |
@@ -116,6 +118,61 @@ All but the last are `POST`, with a JSON body, under `endpoint`.
 | `/wake` | `Wake` | `{}` | Someone started talking in a room the sender hosts. The receiver wakes its people's devices that watch the room. Sent to a follower with no live link, at most once a minute for a room. |
 | `/quic-ticket` | `{}` | `QuicTicket` | A ticket that opens one voice link to the receiver (below). Status 404 with `this server takes no QUIC` when it takes none. |
 | `/ws` | none (`GET`, a WebSocket upgrade) | The live link | Room requests and events for rooms the receiver hosts (below). It carries no audio. |
+
+## Pairing two servers
+
+Two servers whose federation is on can pair with a ticket, so that
+neither operator edits an allow list by hand.
+
+A **pairing ticket** is written `heimdall-pair:DOMAIN#TICKET`
+(`PairingTicket`): the domain of the server that made it, and 16 random
+bytes in base64url. An owner of that server makes it, on the server's
+command line or in an app (`AdminRequest::PairTicket`, which sends the
+hash of a ticket the device made). The server keeps only the ticket's
+hash, its end (30 minutes unless said otherwise, a day at most) and who
+made it. A ticket pairs one server, once.
+
+The owner gives the ticket to the other server's operator, out of band.
+That operator's server then sends `POST /pair` to the server the ticket
+names, with a `PairRequest`: the ticket and a random nonce. The request
+is signed as every request is, which proves the sender's domain.
+
+The receiving server:
+
+1. Refuses a sender it blocks (403, `this server does not talk to
+   yours`). Its allow list is not asked: this is the one request it
+   takes from a domain that is not on it. While it has no open pairing
+   ticket, it refuses every such sender the same way before it fetches
+   anything.
+2. Checks the signature, age, nonce and digest as for any request.
+3. Compares the ticket's hash with the open tickets' in constant time.
+   A ticket it did not make or that was revoked is refused with 403 and
+   `not a pairing ticket this server made`, one whose time is over with
+   `that pairing ticket has expired`, and one that paired a server
+   already with `that pairing ticket was used before`.
+4. Uses the ticket up, puts the sender's domain on its allow list, and
+   writes the pairing to its audit record.
+5. Answers with a `PairAnswer`: its own domain, the sender's domain, and
+   the request's nonce. The answer is signed with HTTP Message
+   Signatures: algorithm `ed25519`, `keyid` one of the keys its
+   discovery document lists, `tag="heimdall-s2s-pair"`, covering
+   `@status` and `content-digest`, with `created` and `nonce`.
+
+The sender checks the answer's signature against the keys in the other
+server's discovery document, its `content-digest`, that `created` is
+within the usual limits, and that the answer names both domains and
+carries the nonce it sent. Only then does it put the other server on
+its own allow list and write the pairing to its audit record. Both
+domains are proven: the sender's by the request's signature, the
+receiver's by the answer's.
+
+Pairing changes the allow lists and nothing else. A server whose
+`federation.mode` is `open` talks to every server that is not blocked,
+so for it the allow list entry matters only if the mode is changed to
+`allowlist` later. A block wins over an allow list entry, so pairing
+never lifts a block. A server whose federation is off has no
+server-to-server API and makes no pairing tickets, so nothing pairs
+with it. Pairing tickets are never logged.
 
 ## Looking up accounts and channels
 

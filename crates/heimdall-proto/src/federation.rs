@@ -210,6 +210,91 @@ pub struct Pong {
     pub key: String,
 }
 
+/// The path of the request that pairs two servers, under the
+/// server-to-server API.
+pub const PAIR_PATH: &str = "/pair";
+
+/// The `tag` of the signature on the answer to a pairing request.
+pub const PAIR_ANSWER_TAG: &str = "heimdall-s2s-pair";
+
+/// How long a pairing ticket lasts unless its maker says otherwise, in
+/// seconds: 30 minutes.
+pub const PAIR_TICKET_SECONDS: u32 = 1800;
+
+/// The longest a pairing ticket lasts, in seconds: a day.
+pub const MOST_PAIR_TICKET_SECONDS: u32 = 86_400;
+
+/// What a pairing ticket starts with, as an operator passes it on.
+const PAIR_PREFIX: &str = "heimdall-pair:";
+
+/// A pairing ticket as one server's owner gives it to another server's
+/// operator: `heimdall-pair:example.org#TICKET`. It names the server
+/// that made it and holds a random secret, of which that server keeps
+/// only the hash ([`crate::JoinTicket::hash`]). It pairs one server,
+/// once, before it ends. Its `Debug` shows nothing of the secret.
+#[derive(Clone, PartialEq, Eq)]
+pub struct PairingTicket {
+    /// The domain of the server that made it.
+    pub domain: String,
+    pub ticket: crate::JoinTicket,
+}
+
+impl std::fmt::Debug for PairingTicket {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PairingTicket")
+            .field("domain", &self.domain)
+            .finish_non_exhaustive()
+    }
+}
+
+impl std::fmt::Display for PairingTicket {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{PAIR_PREFIX}{}#{}", self.domain, self.ticket.to_text())
+    }
+}
+
+impl std::str::FromStr for PairingTicket {
+    type Err = &'static str;
+
+    fn from_str(text: &str) -> Result<PairingTicket, &'static str> {
+        const NOT_ONE: &str = "That is not a pairing ticket. One reads like heimdall-pair:example.org#, followed by letters and digits.";
+        let rest = text.trim().strip_prefix(PAIR_PREFIX).ok_or(NOT_ONE)?;
+        let (domain, ticket) = rest.split_once('#').ok_or(NOT_ONE)?;
+        Ok(PairingTicket {
+            domain: federation_domain(domain).map_err(|_| NOT_ONE)?,
+            ticket: crate::JoinTicket::from_text(ticket).ok_or(NOT_ONE)?,
+        })
+    }
+}
+
+/// The body of `POST /s2s/1/pair`: the server that holds a pairing
+/// ticket asks the one that made it to pair. The request is signed as
+/// every request is, which proves the sender's domain. It is the one
+/// request a server takes from a domain that is not on its allow list.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PairRequest {
+    pub ticket: crate::JoinTicket,
+    /// Random bytes, sent back in the [`PairAnswer`].
+    #[serde(with = "serde_with::As::<crate::B64>")]
+    pub nonce: Vec<u8>,
+}
+
+/// The answer to a [`PairRequest`] that was taken: the answering server
+/// now talks to the sender. Unlike other answers it is signed (RFC
+/// 9421, covering `@status` and `content-digest`, tag
+/// [`PAIR_ANSWER_TAG`]), which proves the answering server's domain to
+/// the sender.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PairAnswer {
+    /// The answering server's domain.
+    pub domain: String,
+    /// The domain it paired with: the sender's.
+    pub peer: String,
+    /// The request's nonce.
+    #[serde(with = "serde_with::As::<crate::B64>")]
+    pub nonce: Vec<u8>,
+}
+
 /// Most names one [`DirectoryQuery`] may ask about.
 pub const MAX_DIRECTORY_BATCH: usize = 32;
 
@@ -685,11 +770,81 @@ pub mod refusal {
     /// Why a voice link is closed when its ticket is not one the hub
     /// gave, was used before, or is too old.
     pub const BAD_TICKET: &str = "not a ticket this server gave";
+    /// Status 403 to a pairing request: the ticket is not one this
+    /// server made, or it was revoked.
+    pub const PAIR_UNKNOWN: &str = "not a pairing ticket this server made";
+    /// Status 403 to a pairing request: the ticket's time is over.
+    pub const PAIR_EXPIRED: &str = "that pairing ticket has expired";
+    /// Status 403 to a pairing request: the ticket paired a server
+    /// already.
+    pub const PAIR_USED: &str = "that pairing ticket was used before";
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_pairing_ticket_is_written_as_documented() {
+        let ticket = crate::JoinTicket::from_text("AAECAwQFBgcICQoLDA0ODw").unwrap();
+        let pairing = PairingTicket {
+            domain: "example.org".into(),
+            ticket: ticket.clone(),
+        };
+        let text = pairing.to_string();
+        assert_eq!(text, "heimdall-pair:example.org#AAECAwQFBgcICQoLDA0ODw");
+        assert_eq!(text.parse::<PairingTicket>().as_ref(), Ok(&pairing));
+        assert_eq!(
+            format!("  {text}\n").parse::<PairingTicket>().as_ref(),
+            Ok(&pairing)
+        );
+        // Its domain is read as domains are.
+        assert_eq!(
+            "heimdall-pair:Example.ORG#AAECAwQFBgcICQoLDA0ODw"
+                .parse::<PairingTicket>()
+                .unwrap()
+                .domain,
+            "example.org"
+        );
+        for bad in [
+            "",
+            "example.org#AAECAwQFBgcICQoLDA0ODw",
+            "heimdall-pair:example.org",
+            "heimdall-pair:example.org#",
+            "heimdall-pair:example.org#short",
+            "heimdall-pair:#AAECAwQFBgcICQoLDA0ODw",
+            "heimdall-pair:192.0.2.1#AAECAwQFBgcICQoLDA0ODw",
+            "heimdall://channel/example.org/Den#AAECAwQFBgcICQoLDA0ODw",
+        ] {
+            assert!(bad.parse::<PairingTicket>().is_err(), "{bad}");
+        }
+        // Nothing of the secret is in what is logged.
+        let shown = format!("{pairing:?}");
+        assert!(
+            shown.contains("example.org") && !shown.contains("AAEC"),
+            "{shown}"
+        );
+        let request = PairRequest {
+            ticket,
+            nonce: vec![1, 2, 3],
+        };
+        assert!(!format!("{request:?}").contains("AAEC"));
+        let json = serde_json::to_string(&request).unwrap();
+        assert_eq!(
+            json,
+            r#"{"ticket":"AAECAwQFBgcICQoLDA0ODw","nonce":"AQID"}"#
+        );
+        assert_eq!(serde_json::from_str::<PairRequest>(&json).unwrap(), request);
+        let answer = PairAnswer {
+            domain: "example.org".into(),
+            peer: "example.net".into(),
+            nonce: vec![1, 2, 3],
+        };
+        assert_eq!(
+            serde_json::to_string(&answer).unwrap(),
+            r#"{"domain":"example.org","peer":"example.net","nonce":"AQID"}"#
+        );
+    }
 
     #[test]
     fn a_withdrawn_report_names_only_its_id() {
