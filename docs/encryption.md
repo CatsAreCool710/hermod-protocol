@@ -773,6 +773,17 @@ joined with a listen-only ticket. The Admin's device then signs rules
 that list the account under `kept` with the time, and devices no
 longer hold the account to a signature from before that time.
 
+What the joiner signed names the room. When the channel moves to a new
+key (below), the signature says nothing of the new room. So the Admin's
+device that moves the channel puts every account in the group that it
+holds to a listen-only ticket on the list of Listeners in the rules it
+signs for the new room. From then on the account is a Listener by the
+staff's signature, as one the staff listed, on every member's device.
+To make it a full member, an Admin's device takes it off the list and
+sends `clear_listener` too, since the server still has it as one who
+joined with a listen-only ticket. An Admin's device lists only the
+accounts whose signature it was handed: see Limits.
+
 ### Moving a channel to a new key
 
 A key handed around cannot be taken back, so a channel moves instead: to

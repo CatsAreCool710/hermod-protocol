@@ -99,6 +99,7 @@ What changed in each release of the Heimdall protocol, the wire protocol and end
 
 ### Changed
 
+- The documents say what an Admin's device does for accounts that joined with a listen-only ticket when it moves a channel to a new key: it lists them as Listeners in the rules it signs for the new room, because what they signed names the old one. Nothing on the wire changes.
 - `Device::members` checks a group's members once an epoch and gives the same answer until the epoch changes. It checked two signatures for every member at every call, and an app calls it when a talk starts: in a large channel that kept the first sound of every talk waiting.
 - A report to a channel's staff (`ChannelReport`) names the person it is about, and its reporter if it names one, by an address and nothing else: a name an account can have and a domain a server can have, with no spaces. `ChannelReport::check` refuses anything else, where it took any text of up to 320 bytes with an `@` in it. The copy has an id of its own, not the id of the report the reporter's server keeps.
 - `validate_domain` reads the host as `url` does and holds it to what DNS takes with `idna`, in place of rules of its own. It now refuses a label of more than 63 bytes, a name of more than 253, a label that starts or ends with a hyphen, and a number that `url` reads as an IPv4 address written another way, such as `0x7f000001` or `127.1`.

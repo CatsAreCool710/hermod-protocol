@@ -898,13 +898,20 @@ signature's. A device gets the `accept` with `passes` or with the
 change that brought the account into the group, and keeps it while
 the room is open: a server that later leaves the account out of
 `passes` frees nobody. The server's word alone makes nobody a
-Listener.
+Listener. An `accept` names its room, so it holds nobody in the room a
+channel moves to: the Admin's device that sends `move_channel` puts
+each account in the group that it holds to a listen-only ticket on the
+`listeners` of the rules it signs for the new room.
 
 `clear_listener` (`room`, `who`), signed by an Admin or Owner over
 `listener clear ADDRESS`, has the server forget that the account
 joined with a listen-only ticket, and is answered with `passes` to the
 room. The Admin's device also signs new rules that list the account
-under `kept` with the time, as for a guest it keeps.
+under `kept` with the time, as for a guest it keeps. For an account on
+the `listeners` of an invite-only channel's rules, an Admin's device
+sends `clear_listener` as well as the rules without it: the account
+may have joined with a listen-only ticket before the channel moved,
+which the server still holds it to.
 
 A channel has only so many members: the accounts that opened it in the
 last 30 days. The most is the hosting server's number for its kind, 100
