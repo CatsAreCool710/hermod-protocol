@@ -1674,7 +1674,13 @@ fn an_account_signs_tickets_and_joins() {
         ..Default::default()
     };
     let ticket = heimdall_proto::JoinTicket::random();
-    let record = kim.sign_ticket("r", "kim@example.org", &ticket, &terms, 5);
+    let record = kim.sign_ticket(
+        "r",
+        "kim@example.org",
+        (&ticket.hash(), &ticket.key()),
+        &terms,
+        5,
+    );
     assert!(record.holds("r", &kim.identity_key()));
     assert!(!record.holds("r", &AccountSecret::generate().identity_key()));
     assert_eq!(record.terms(), terms);

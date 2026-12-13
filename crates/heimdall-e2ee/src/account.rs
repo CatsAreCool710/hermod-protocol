@@ -228,23 +228,23 @@ impl AccountSecret {
         }
     }
 
-    /// Signs the join ticket `ticket` that this account, at `address`,
-    /// makes for `room` at `made`: its hash, its key and every term
+    /// Signs a join ticket that this account, at `address`, makes for
+    /// `room` at `made`: the ticket's hash ([`heimdall_proto::JoinTicket::hash`]),
+    /// its key ([`heimdall_proto::JoinTicket::key`]) and every term
     /// ([`heimdall_proto::TicketRecord`]).
     pub fn sign_ticket(
         &self,
         room: &str,
         address: &str,
-        ticket: &heimdall_proto::JoinTicket,
+        (hash, key): (&[u8], &[u8]),
         terms: &heimdall_proto::TicketTerms,
         made: u64,
     ) -> heimdall_proto::TicketRecord {
-        let (hash, key) = (ticket.hash(), ticket.key());
         let message =
-            heimdall_proto::TicketRecord::signed_message(room, address, (&hash, &key), terms, made);
+            heimdall_proto::TicketRecord::signed_message(room, address, (hash, key), terms, made);
         heimdall_proto::TicketRecord {
             hash: hash.to_vec(),
-            key,
+            key: key.to_vec(),
             label: terms.label.clone(),
             expires_in: terms.expires_in,
             uses: terms.uses,
