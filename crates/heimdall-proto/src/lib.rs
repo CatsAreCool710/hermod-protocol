@@ -665,6 +665,13 @@ pub const INVITATION_TICKET_DAYS: u32 = 30;
 /// members for join tickets: it opens the channel again without one.
 pub const JOINED_MEMBER_DAYS: u32 = 365;
 
+/// Longest a guest pass lasts from the moment its holder joins, in
+/// seconds ([`RoomRequest::CreateTicket`]).
+pub const MOST_GUEST_SECONDS: u32 = 30 * 86_400;
+/// Least time between two moves of one channel to a new key that ended
+/// guest passes ask for, in seconds ([`RoomEvent::KeyMoveDue`]).
+pub const GUEST_KEY_MOVE_SECONDS: u64 = 3600;
+
 /// A join ticket: what lets one more account into an invite-only
 /// channel, with the channel's key. It is random, made on the device of
 /// whoever invites, and goes in the link's fragment and in sealed
@@ -755,6 +762,20 @@ pub struct TicketInfo {
     /// How many accounts joined with it.
     #[serde(default)]
     pub used: u32,
+    /// It is a guest pass: whoever joins with it is a member for this
+    /// many seconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub guest: Option<u32>,
+}
+
+/// A member of an invite-only channel who joined with a guest pass
+/// ([`RoomEvent::Passes`]): the server that hosts the channel puts the
+/// account out at `until`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GuestInfo {
+    pub address: String,
+    /// Unix time the pass ends.
+    pub until: u64,
 }
 
 /// Most contact tickets one account has open at once.
@@ -932,6 +953,11 @@ pub fn ticket_revoke_action(id: u64) -> String {
 }
 /// What a channel's admins sign to revoke all its join tickets.
 pub const TICKET_REVOKE_ALL_ACTION: &str = "ticket revoke-all";
+/// What a channel's admins sign to make the guest at address `who`
+/// (as [`address_key`] spells it) a member whose time does not end.
+pub fn guest_keep_action(who: &str) -> String {
+    format!("guest keep {who}")
+}
 
 /// What a channel's owner signs to put an invite-only channel on its
 /// server's public list as `name` with `description`, as the action of
@@ -2590,6 +2616,11 @@ pub enum RoomRequest {
     /// one of the channel's staff's over [`ticket_create_action`].
     /// Answered with [`RoomEvent::TicketCreated`], or an `Error` naming
     /// `room` and `create_ticket`.
+    ///
+    /// With `guest` the ticket is a guest pass: whoever joins with it
+    /// is a member for that many seconds from joining (at most
+    /// [`MOST_GUEST_SECONDS`]), and then the server puts the account
+    /// out ([`RoomEvent::GuestEnded`], [`RoomEvent::GuestsEnded`]).
     CreateTicket {
         room: String,
         #[serde(with = "serde_with::As::<crate::B64>")]
@@ -2600,6 +2631,8 @@ pub enum RoomRequest {
         expires_in: Option<u32>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         uses: Option<u32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        guest: Option<u32>,
         #[serde(
             default,
             skip_serializing_if = "Option::is_none",
@@ -2640,6 +2673,17 @@ pub enum RoomRequest {
     /// The channel's key stays, nobody is banned, and its members stay.
     RevokeTickets {
         room: String,
+        #[serde(with = "serde_with::As::<crate::B64>")]
+        signature: Vec<u8>,
+    },
+    /// Make the guest at address `who` a member of `room` whose time
+    /// does not end: `signature` is one of the channel's admins or
+    /// owners' over [`guest_keep_action`]. Answered with
+    /// [`RoomEvent::Passes`] to the room, or an `Error` naming `room`
+    /// and `keep_guest`.
+    KeepGuest {
+        room: String,
+        who: String,
         #[serde(with = "serde_with::As::<crate::B64>")]
         signature: Vec<u8>,
     },
@@ -3086,6 +3130,30 @@ pub enum RoomEvent {
     /// Answer to [`RoomRequest::RevokeTicket`] and
     /// [`RoomRequest::RevokeTickets`]: how many were revoked.
     TicketsRevoked { room: String, count: u32 },
+    /// Who is in the channel on a guest pass, and until when: after
+    /// `Opened` when there is anyone, and to the room whenever it
+    /// changes. A guest reads its own end here.
+    Passes {
+        room: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        guests: Vec<GuestInfo>,
+    },
+    /// The guest passes of the accounts at `who` ended, and the server
+    /// put them out. Each member's device takes them out of the
+    /// encrypted group, as it does someone the rules ban. It takes out
+    /// nobody on the channel's staff, whatever the server says.
+    GuestsEnded { room: String, who: Vec<String> },
+    /// This account's guest pass for the channel ended: its connections
+    /// are put out, and it opens the channel again only with a new join
+    /// ticket. Also sent instead of `Opened`.
+    GuestEnded { room: String },
+    /// Guests left the channel since its key last moved, and still hold
+    /// that key: sent to the connections of the channel's admins and
+    /// owners, at most once every [`GUEST_KEY_MOVE_SECONDS`] for one
+    /// channel, and when one of them opens the channel while a move is
+    /// due. One of their devices moves the channel to a new key
+    /// ([`RoomRequest::MoveChannel`]), as after a ban.
+    KeyMoveDue { room: String },
     /// A channel admin put this connection out of the room.
     Kicked { room: String },
     /// Another connection opened the room.
@@ -4945,6 +5013,58 @@ mod tests {
         );
         assert_eq!(ticket_create_action(&[0xff; 2]), "ticket create __8");
         assert_eq!(ticket_revoke_action(7), "ticket revoke 7");
+    }
+
+    #[test]
+    fn guest_passes_are_written_as_documented() {
+        let create = RoomRequest::CreateTicket {
+            room: "r".into(),
+            hash: vec![0xff; 2],
+            label: None,
+            expires_in: None,
+            uses: Some(1),
+            guest: Some(3600),
+            signature: None,
+        };
+        assert_eq!(
+            serde_json::to_string(&create).unwrap(),
+            r#"{"type":"create_ticket","room":"r","hash":"__8","uses":1,"guest":3600}"#
+        );
+        // A ticket written before guest passes is no guest pass.
+        let plain: RoomRequest =
+            serde_json::from_str(r#"{"type":"create_ticket","room":"r","hash":"__8"}"#).unwrap();
+        assert!(matches!(
+            plain,
+            RoomRequest::CreateTicket { guest: None, .. }
+        ));
+        let passes = RoomEvent::Passes {
+            room: "r".into(),
+            guests: vec![GuestInfo {
+                address: "sam@example.net".into(),
+                until: 1_700_000_000,
+            }],
+        };
+        assert_eq!(
+            serde_json::to_string(&passes).unwrap(),
+            r#"{"type":"passes","room":"r","guests":[{"address":"sam@example.net","until":1700000000}]}"#
+        );
+        assert_eq!(
+            serde_json::to_string(&RoomEvent::GuestsEnded {
+                room: "r".into(),
+                who: vec!["sam@example.net".into()],
+            })
+            .unwrap(),
+            r#"{"type":"guests_ended","room":"r","who":["sam@example.net"]}"#
+        );
+        assert_eq!(
+            serde_json::to_string(&RoomEvent::KeyMoveDue { room: "r".into() }).unwrap(),
+            r#"{"type":"key_move_due","room":"r"}"#
+        );
+        assert_eq!(
+            guest_keep_action("sam@example.net"),
+            "guest keep sam@example.net"
+        );
+        assert_eq!(MOST_GUEST_SECONDS, 2_592_000);
     }
 
     #[test]

@@ -622,6 +622,36 @@ nobody, and leaves the members where they are. A channel that moves to
 a new key starts with no tickets: those of its old room do not open the
 new one.
 
+### Guest passes
+
+A join ticket can be a **guest pass**: its maker gives it a length, at
+most 30 days. Whoever joins with it is a member for that long, counted
+from the moment of joining. The server that hosts the channel keeps the
+end with the membership, tells the room who is a guest until when
+(`Passes`), and at the end puts the guest's connections out
+(`GuestEnded`), forgets the membership, and tells the room
+(`GuestsEnded`). The account then opens the channel only with a new
+ticket. An admin or owner of the channel can make a guest a member
+whose time does not end, with a signature the server checks
+(`KeepGuest`).
+
+Each member's device takes an ended guest out of the encrypted group,
+as it does someone the rules ban, so the guest's devices get no key
+for what is said afterwards. Who is a guest, and when a pass ends, is
+the server's word: it is not signed by the channel's staff. That gives
+the server nothing it does not have. It can refuse any account a room
+already, and a device takes nobody on the channel's staff out of the
+group because the server says a pass ended.
+
+A guest who left still holds the room's key. So the channel moves to a
+new key, as after a ban, but not once for each guest: the server tells
+the connections of the channel's admins and owners that a move is due
+(`KeyMoveDue`) at most once an hour for one channel, and one of their
+devices moves it. Guests whose passes end within the hour are covered
+by one move. Until an admin's or owner's device is connected, no move
+happens: the ended guests are out of the room and out of the group,
+and hold a key the server takes from nobody without a ticket.
+
 ### Moving a channel to a new key
 
 A key handed around cannot be taken back, so a channel moves instead: to
