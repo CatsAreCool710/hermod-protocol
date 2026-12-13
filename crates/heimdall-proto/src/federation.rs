@@ -760,9 +760,6 @@ pub mod refusal {
     /// A forwarded report about nobody and no channel of the answering
     /// server's.
     pub const NOT_ABOUT_HERE: &str = "that report is about nothing on this server";
-    /// On the live link: the frame is not one this side takes, or names
-    /// an account that is not the sender's.
-    pub const BAD_FRAME: &str = "not a frame this server takes";
     /// Status 404 to a request for a voice link's ticket: the answering
     /// server takes no QUIC.
     pub const NO_QUIC: &str = "this server takes no QUIC";
