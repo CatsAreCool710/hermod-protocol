@@ -2210,8 +2210,8 @@ pub enum ClientMessage {
 pub enum ServerMessage {
     /// Reply to a successful login. `name` is the account name as stored,
     /// which may differ in case from what was typed. `address` is the full
-    /// `name@domain` others use to reach you. `admin` says whether this
-    /// account may send `Admin` requests. `device_token` is set when one was
+    /// `name@domain` others use to reach you. `role` is the account's place
+    /// on the server's staff, if it has one. `device_token` is set when one was
     /// asked for: keep it secret, as it logs in as you. `identity` is the
     /// account's published keys, `None` before its first device sets them,
     /// `devices` its devices' certificates, and `device_list` the list of
@@ -2259,7 +2259,7 @@ pub enum ServerMessage {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         now: Option<i64>,
         /// What the server's owners call it, if they named it
-        /// ([`AdminRequest::SetServerName`]).
+        /// ([`AdminRequest::SetSettings`]).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         server_name: Option<String>,
     },
