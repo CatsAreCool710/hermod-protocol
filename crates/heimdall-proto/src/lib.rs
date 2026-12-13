@@ -250,6 +250,11 @@ pub struct ChannelInfo {
     /// may do there, signing with its own identity key.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub level: Option<moderation::Level>,
+    /// The highest voice quality the server that hosts the channel
+    /// allows, where that is not the highest there is: what its staff
+    /// choose a range within ([`ServerSettings::voice_quality`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub most_quality: Option<moderation::VoiceQuality>,
     /// Invite-only: its members invite others; it is not in the directory.
     #[serde(default)]
     pub private: bool,
