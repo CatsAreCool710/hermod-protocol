@@ -3,8 +3,6 @@
 How the servers of two domains talk, so that `sam@example.org` and
 `kim@example.net` can be contacts and share channels. The types are in
 `crates/heimdall-proto/src/federation.rs`; this page is a map of them.
-The design and its reasons are in the federation proposal; this page says
-what is built.
 
 Federation is off unless a server's operator turns it on. Heimdall is
 unreleased and very experimental: this stays protocol version 1, can

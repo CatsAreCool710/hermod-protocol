@@ -1057,9 +1057,9 @@ them.
   deniable, as in other MLS apps: anyone they were sent to can show a
   third party, with the signatures, that your account's device sent them.
   Voice is deniable: any member holds the keys that made it. Heimdall adds
-  nothing that proves authorship, and abuse reports carry no signatures
-  (see `proposals/reporting.md`). This is revisited if a deniability
-  extension for MLS is standardised.
+  nothing that proves authorship, and abuse reports carry no signatures.
+  This is revisited if a deniability extension for MLS becomes a
+  standard.
 - The server sees which accounts are in which room while connected, and
   when and for how long someone talks there (see `privacy.md`).
 - A member who leaves a channel deletes its keys but stays listed in the

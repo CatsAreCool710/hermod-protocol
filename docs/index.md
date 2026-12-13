@@ -28,15 +28,6 @@ See the [README](../README.md#very-experimental).
   servers, what they send each other, and rooms that people on several
   servers share.
 
-## Proposals
-
-- [Text messages, missed voice, nudges and announcements](proposals/messages-and-nudges.md):
-  **built**, in a first version. Its "As built" section says what changed
-  from the proposal and what is not done yet.
-- [Abuse reports, blocking and admin actions](proposals/reporting.md):
-  **not built yet**; its questions are decided. Reports are claims a
-  participant chooses to share, never proofs.
-
 ## The code
 
 - `crates/heimdall-proto`: the wire protocol's types, keys and signatures,
