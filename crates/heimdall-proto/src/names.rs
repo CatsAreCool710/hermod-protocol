@@ -141,6 +141,16 @@ pub fn channel_skeleton(name: &str) -> String {
     unicode_security::skeleton(&channel_key(&seen)).collect()
 }
 
+/// What an account's name looks like, as [`channel_skeleton`] says it
+/// for a channel's: two account names with one skeleton can be taken
+/// for each other, so a server gives a new account no name whose
+/// skeleton one of its accounts has. Names that are the same by
+/// [`user_key`] are the same account, which this does not decide.
+pub fn account_skeleton(name: &str) -> String {
+    let seen: String = unicode_security::skeleton(name.trim()).collect();
+    unicode_security::skeleton(&user_key(&seen)).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -231,6 +241,34 @@ mod tests {
         // Text that is no valid name still has one, and nothing panics.
         assert!(!channel_skeleton("@@\u{0}").is_empty());
         assert_eq!(channel_skeleton(""), "");
+    }
+
+    #[test]
+    fn account_names_that_look_alike_have_one_skeleton() {
+        let kim = account_skeleton("Kim");
+        for (other, why) in [
+            ("kim", "letter case"),
+            ("KiM", "letter case"),
+            // Cyrillic Ka for K.
+            ("\u{41a}im", "a Cyrillic look-alike"),
+            ("Kirn", "r and n for m"),
+            ("K\u{456}m", "a Cyrillic i"),
+            ("\u{ff2b}\u{ff49}\u{ff4d}", "wide letters"),
+        ] {
+            assert_eq!(account_skeleton(other), kim, "{why}: {other}");
+        }
+        for other in ["Kimi", "Tim", "Kam", "Kim2"] {
+            assert_ne!(account_skeleton(other), kim, "{other}");
+        }
+        // A capital I is the small l it looks like, so KIM is not
+        // Kim here. The two are one account by `user_key`.
+        assert_ne!(account_skeleton("KIM"), kim);
+        assert_eq!(account_skeleton("KIM"), account_skeleton("Klm"));
+        assert_eq!(account_skeleton("AI"), account_skeleton("Al"));
+        assert_eq!(account_skeleton("0laf"), account_skeleton("Olaf"));
+        // Text that is no valid name still has one, and nothing panics.
+        assert!(!account_skeleton("@@\u{0}").is_empty());
+        assert_eq!(account_skeleton(""), "");
     }
 
     #[test]

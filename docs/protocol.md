@@ -97,6 +97,14 @@ looks too much like Help, which already exists." Invite-only channels
 that are not on the list are not compared: the server does not know
 their names.
 
+Account names are compared the same way (`account_skeleton`). A server
+gives a new account no name whose skeleton one of its accounts has:
+"That name looks too much like kim, which already exists." Accounts
+that look alike and both existed before the server compared them are
+both kept. Two accounts on two servers can still look alike. Their
+addresses differ in the server's name, and the safety numbers of two
+people tell them apart whatever they are called.
+
 ## Discovery
 
 An app given an address fetches
