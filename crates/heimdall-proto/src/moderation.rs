@@ -421,9 +421,9 @@ impl VoiceQuality {
     ///
     /// So the limit is on data, which is what a server pays for. Where
     /// the highest quality is low or medium, a changed app could send
-    /// standard quality sound within it, in packets as long: that is
-    /// less data than the limit allows. Above very low, a server sees
-    /// high quality only: nothing else sends as much.
+    /// standard quality sound within it: that is no more data than
+    /// the limit allows. A server sees high quality above any lower
+    /// limit, and medium above low.
     pub const fn most_sound_a_second(self) -> u32 {
         let mut most = 0;
         let mut i = 0;

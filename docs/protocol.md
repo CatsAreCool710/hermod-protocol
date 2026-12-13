@@ -379,9 +379,8 @@ turn.
   length, so a talk may change its packets as it goes.
   The limit is on data. A changed app could send `standard` quality
   sound where `low` or `medium` is the highest allowed, as that is no
-  more data than the limit. Nothing but `high` sends more than the
-  limit for `standard`, `medium` or `low`, so that is what a server
-  sees and drops there.
+  more data than the limit. A server sees and drops `high` above any
+  lower limit, and `medium` above `low`.
   The server also counts packets: what the shortest packets it allows come
   to in a second, and half as many again (150 for 10 ms packets, 75
   for 20 ms ones, and for 40 ms ones 75 where `high` is allowed and 37
