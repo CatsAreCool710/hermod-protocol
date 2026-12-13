@@ -3782,7 +3782,6 @@ pub enum RoomEvent {
         talk_limit: u32,
         /// The highest voice quality the server that hosts the room
         /// allows ([`ServerSettings::voice_quality`]).
-        #[serde(default = "highest_quality")]
         quality: moderation::VoiceQuality,
         /// The shortest voice packets the server that hosts the room
         /// allows, in ms: 10, or 20 where its Owners hold everyone to
@@ -4744,7 +4743,6 @@ pub struct ServerSettings {
     /// the channel allows. The server tells a device with `opened` and
     /// `limits`, and holds every talk to the sound the quality sends
     /// ([`moderation::VoiceQuality::most_sound_a_second`]).
-    #[serde(default = "highest_quality")]
     pub voice_quality: moderation::VoiceQuality,
     /// The shortest voice packets anyone sends in a conversation this
     /// server hosts, in ms: 10, or 20 for half as many packets, each
@@ -4762,11 +4760,6 @@ pub struct ServerSettings {
     /// Who makes channels, how many, how big, and which everyone joins.
     #[serde(default)]
     pub channels: ChannelRules,
-}
-
-/// The quality a server allows that does not say: any.
-fn highest_quality() -> moderation::VoiceQuality {
-    moderation::VoiceQuality::High
 }
 
 /// Server invitations: codes that let someone sign up from the apps even
@@ -5593,12 +5586,10 @@ mod settings_tests {
         assert_eq!(named.voice_packet_ms, moderation::PacketLength::Ms20);
         // A length that packets do not come in is no change at all.
         assert!(serde_json::from_str::<SettingsChange>(r#"{"voice_packet_ms":15}"#).is_err());
-        // Settings kept from before the quality was one of them allow
-        // any.
-        let mut old = serde_json::to_value(&now).unwrap();
-        old.as_object_mut().unwrap().remove("voice_quality");
-        let old: ServerSettings = serde_json::from_value(old).unwrap();
-        assert_eq!(old.voice_quality, moderation::VoiceQuality::High);
+        // Settings say the highest quality: there is none to assume.
+        let mut without = serde_json::to_value(&now).unwrap();
+        without.as_object_mut().unwrap().remove("voice_quality");
+        assert!(serde_json::from_value::<ServerSettings>(without).is_err());
         assert_eq!(named.invites, now.invites);
         let unnamed = named
             .changed(&SettingsChange {
@@ -7173,7 +7164,7 @@ mod tests {
         assert!(!Retention::NONE.keeps_text());
         // Missing from an older message: no limit of its own.
         let opened: RoomEvent = serde_json::from_str(
-            r#"{"type":"opened","room":"r","sub":1,"exists":true,"others":[],"packet_ms":10}"#,
+            r#"{"type":"opened","room":"r","sub":1,"exists":true,"others":[],"quality":"high","packet_ms":10}"#,
         )
         .unwrap();
         let RoomEvent::Opened {
