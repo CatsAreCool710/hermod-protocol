@@ -6,7 +6,7 @@ members = ["crates/heimdall-proto", "crates/heimdall-e2ee", "crates/heimdall-opa
 # The one version of everything here; see CONTRIBUTING.md.
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.91"
+rust-version = "1.95"
 publish = false
 license = "Apache-2.0"
 

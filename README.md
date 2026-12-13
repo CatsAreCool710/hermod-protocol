@@ -54,6 +54,8 @@ the protocol version it was built and tested against.
 
 ## Tests
 
+The crates build with Rust 1.95 or later.
+
 ```
 cargo test --workspace
 ```
