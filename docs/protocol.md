@@ -312,7 +312,9 @@ turn.
   talks at its own choice, brought within the channel's range and then
   down to the server's limit. The server cannot see the quality of
   sealed sound. It holds each talk to the bytes a second the highest
-  quality sends and half as much again, with two seconds' worth at
+  quality sends and half as much again (an `ultra-low` packet carries
+  each Codec2 frame twice, 48 bytes; sealing adds up to 44 to every
+  packet), with two seconds' worth at
   once for what a device held while it waited for the floor, and drops
   the sound past that. For a room another server hosts, that server's
   limit is the one that counts.

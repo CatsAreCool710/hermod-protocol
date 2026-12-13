@@ -232,15 +232,30 @@ impl VoiceQuality {
         }
     }
 
+    /// The sound in one packet, in bytes, before it is sealed. An
+    /// ultra low packet carries its three Codec2 frames and the three
+    /// of the packet before, so that one lost packet plays from the
+    /// next: twice what its bitrate says.
+    pub const fn packet_bytes(self) -> u32 {
+        match self {
+            VoiceQuality::UltraLow => 48,
+            _ => self.bitrate() * self.packet_ms() / 8_000,
+        }
+    }
+
+    /// What a talk at this quality sends in a second, in bytes of
+    /// sealed sound: each packet's sound and what sealing adds to it.
+    pub const fn bytes_a_second(self) -> u32 {
+        (self.packet_bytes() + AUDIO_SEAL_ROOM) * 1000 / self.packet_ms()
+    }
+
     /// The most sealed sound a talk at this quality may send in a
     /// second, in bytes of payload: what it sends, and half as much
     /// again. A server holds a talk to this for the highest quality it
     /// allows ([`crate::ServerSettings::voice_quality`]). It cannot see
     /// the quality itself, as sound is sealed, only how much is sent.
     pub const fn most_bytes_a_second(self) -> u32 {
-        let sound = self.bitrate() / 8;
-        let sealing = AUDIO_SEAL_ROOM * 1000 / self.packet_ms();
-        (sound + sealing) * 3 / 2
+        self.bytes_a_second() * 3 / 2
     }
 
     /// One step less data, if there is one.
@@ -951,7 +966,7 @@ mod tests {
     fn a_higher_quality_sends_more_than_the_one_below_may() {
         // What each quality sends in a second: its sound, and what
         // sealing adds to each packet.
-        let sends = |q: VoiceQuality| q.bitrate() / 8 + AUDIO_SEAL_ROOM * 1000 / q.packet_ms();
+        let sends = |q: VoiceQuality| q.bytes_a_second();
         for q in VoiceQuality::ALL {
             assert!(sends(q) < q.most_bytes_a_second(), "{q:?}");
         }
@@ -963,7 +978,11 @@ mod tests {
         assert!(sends(VoiceQuality::Medium) > most(VoiceQuality::VeryLow));
         assert!(sends(VoiceQuality::VeryLow) > most(VoiceQuality::UltraLow));
         assert_eq!(most(VoiceQuality::High), 12_300);
-        assert_eq!(most(VoiceQuality::UltraLow), 849);
+        // Ultra low sends each Codec2 frame twice: 48 bytes a packet.
+        assert_eq!(VoiceQuality::UltraLow.packet_bytes(), 48);
+        assert_eq!(VoiceQuality::Standard.packet_bytes(), 60);
+        assert_eq!(VoiceQuality::Low.packet_bytes(), 90);
+        assert_eq!(most(VoiceQuality::UltraLow), 1_149);
     }
 
     #[test]
