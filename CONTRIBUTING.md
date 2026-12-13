@@ -20,8 +20,10 @@ For the lint checks, install [gitleaks](https://github.com/gitleaks/gitleaks),
 
 Contributions to the documentation in `docs/` are under the Creative
 Commons Attribution 4.0 International license
-([docs/LICENSE](docs/LICENSE)). Everything else is under the Apache
-License, version 2.0 ([LICENSE](LICENSE)), as the protocol crates are.
+([docs/LICENSE](docs/LICENSE)). Everything else is under the MIT
+license or the Apache License, version 2.0, at the user's choice
+([LICENSE-MIT](LICENSE-MIT), [LICENSE-APACHE](LICENSE-APACHE)), as the
+protocol crates are.
 See [License](README.md#license) in the README.
 
 ## Branches

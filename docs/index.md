@@ -74,5 +74,6 @@ Copyright 2026 Jeremiah Ticket and the Heimdall contributors.
 These documents are under the Creative Commons Attribution 4.0
 International license ([LICENSE](LICENSE)). Anyone may share and adapt
 them, crediting Jeremiah Ticket and the Heimdall contributors. The code
-examples in them may also be used under the Apache License, version 2.0,
-the license of the protocol crates ([../LICENSE](../LICENSE)).
+examples in them may also be used under the MIT license or the Apache
+License, version 2.0, the licenses of the protocol crates
+([../LICENSE-MIT](../LICENSE-MIT), [../LICENSE-APACHE](../LICENSE-APACHE)).

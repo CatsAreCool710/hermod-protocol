@@ -25,3 +25,7 @@ What changed in each release of the Heimdall protocol, the wire protocol and end
 - Voice quality from Ultra low to High, and a channel's rule for the least and most.
 - Bot marks that admins approve, announcements, restarts planned ahead, and the server's time in the welcome.
 - heimdall-build, which names each server or app build by its version, commit and protocol.
+
+### Changed
+
+- The code is under the MIT license or the Apache License, version 2.0, at your choice, instead of the Apache License alone.
