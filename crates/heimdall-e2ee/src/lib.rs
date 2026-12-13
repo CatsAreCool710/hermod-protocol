@@ -92,13 +92,19 @@ const SFRAME: sframe::CipherSuite = sframe::CipherSuite::AesGcm128Sha256;
 const SFRAME_KEY_LEN: usize = 16;
 const SFRAME_LABEL: &str = "SFrame 1.0 Base Key";
 
-/// What sealing adds to an audio frame, in bytes: the epoch byte, the
-/// wrap's SIV tag, SFrame's header and its GCM tag. 41 at first; SFrame's
-/// counter takes a byte more past 256 frames and past 65,536, and only
-/// passes 16 million after some 46 hours of talk in the shortest
-/// packets, 100 a second. For working out what
-/// each quality costs on the wire.
-pub const AUDIO_SEAL_BYTES: usize = 44;
+/// What sealing adds to an audio frame at most, in bytes: the epoch
+/// byte, the wrap's SIV tag, SFrame's header and its GCM tag. It adds
+/// [`AUDIO_SEAL_LEAST`] at first. SFrame's counter takes a byte more
+/// from the 8th frame a device seals in a run, from the 256th and from
+/// the 65,536th, and the key id a byte more once the key store has run
+/// 256 times. (A 16 millionth frame in one run would take one more
+/// still: some 46 hours of talk in the shortest packets.) What is
+/// added follows those counts only, never the sound. For working out
+/// what each quality costs on the wire.
+pub const AUDIO_SEAL_BYTES: usize = 45;
+
+/// The least that sealing adds to an audio frame, in bytes.
+pub const AUDIO_SEAL_LEAST: usize = 41;
 
 /// How long a turn's id is, in bytes.
 pub const TURN_LEN: usize = 16;

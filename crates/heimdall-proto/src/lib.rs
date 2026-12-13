@@ -111,13 +111,12 @@ pub const MAX_FRAME: usize = 1024 * 1024;
 /// Opus is always coded at 48 kHz mono.
 pub const SAMPLE_RATE: u32 = 48_000;
 /// Length of the shortest audio packet the apps send. An Opus packet
-/// says its own length, from 10 to 120 ms: at standard and high quality
-/// the apps send 10 ms ones, or 20 ms ones where the person or the
-/// server chose those ([`moderation::PacketLength`]), at medium quality
-/// 40 ms ones, at low and very low quality 60 ms ones, and at ultra low
-/// quality 120 ms Codec2 packets (the codec is named in the talk's
-/// sealed note). The server cannot tell, as audio is sealed, so it
-/// counts packets as the shortest it allows and caps bytes too.
+/// says its own length: at standard and high quality the apps send
+/// packets of 10, 20, 40 or 60 ms ([`moderation::PacketLength`]), at
+/// medium quality 40 or 60, at low and very low quality 60, and at
+/// ultra low quality 120 ms Codec2 packets (the codec is named in the
+/// talk's sealed note). The server cannot tell, as audio is sealed, so
+/// it counts the sound in each packet, and the packets.
 pub const FRAME_MS: u32 = 10;
 /// Samples in one 10 ms mono frame at 48 kHz.
 pub const FRAME_SAMPLES: usize = (SAMPLE_RATE / 1000 * FRAME_MS) as usize;
@@ -3785,9 +3784,9 @@ pub enum RoomEvent {
         /// allows ([`ServerSettings::voice_quality`]).
         #[serde(default = "highest_quality")]
         quality: moderation::VoiceQuality,
-        /// The shortest packets of standard and high quality voice the
-        /// server that hosts the room allows, in ms: 10, or 20 where
-        /// its Owners hold everyone to long packets
+        /// The shortest voice packets the server that hosts the room
+        /// allows, in ms: 10, or 20, 40 or 60 where its Owners hold
+        /// everyone to longer packets
         /// ([`ServerSettings::voice_packet_ms`]). An app sends none
         /// shorter.
         packet_ms: moderation::PacketLength,
@@ -4743,15 +4742,15 @@ pub struct ServerSettings {
     /// server hosts. A channel's staff choose within it
     /// ([`moderation::Policy::quality`]), and each person within what
     /// the channel allows. The server tells a device with `opened` and
-    /// `limits`, and holds every talk to what the quality sends
-    /// ([`moderation::VoiceQuality::most_bytes_a_second`]).
+    /// `limits`, and holds every talk to the sound the quality sends
+    /// ([`moderation::VoiceQuality::most_sound_a_second`]).
     #[serde(default = "highest_quality")]
     pub voice_quality: moderation::VoiceQuality,
-    /// The shortest packets of standard and high quality voice anyone
-    /// sends in a conversation this server hosts, in ms: 10, or 20 for
-    /// half as many packets, each heard 10 ms later
-    /// ([`moderation::PacketLength`]). The server tells a device with
-    /// `opened` and `limits`, and counts packets and bytes by it.
+    /// The shortest voice packets anyone sends in a conversation this
+    /// server hosts, in ms: 10, or 20, 40 or 60 for fewer packets,
+    /// each heard later ([`moderation::PacketLength`]). The server
+    /// tells a device with `opened` and `limits`, and counts packets
+    /// by it ([`moderation::VoiceQuality::most_packets_a_second`]).
     pub voice_packet_ms: moderation::PacketLength,
     /// The most history kept for those who were away. Lowering it
     /// deletes what is past the new limit at the next sweep.
@@ -5564,7 +5563,7 @@ mod settings_tests {
             signups: SignupMode::Closed,
             talk_seconds: 60,
             voice_quality: moderation::VoiceQuality::High,
-            voice_packet_ms: moderation::PacketLength::Short,
+            voice_packet_ms: moderation::PacketLength::Ms10,
             history: Retention::NONE,
             invites: InviteRules {
                 members: false,
@@ -5584,14 +5583,14 @@ mod settings_tests {
                 name: Some("  The  Hilltop ".into()),
                 talk_seconds: Some(600),
                 voice_quality: Some(moderation::VoiceQuality::Medium),
-                voice_packet_ms: Some(moderation::PacketLength::Long),
+                voice_packet_ms: Some(moderation::PacketLength::Ms20),
                 ..Default::default()
             })
             .unwrap();
         assert_eq!(named.name.as_deref(), Some("The Hilltop"));
         assert_eq!(named.talk_seconds, 600);
         assert_eq!(named.voice_quality, moderation::VoiceQuality::Medium);
-        assert_eq!(named.voice_packet_ms, moderation::PacketLength::Long);
+        assert_eq!(named.voice_packet_ms, moderation::PacketLength::Ms20);
         // A length that packets do not come in is no change at all.
         assert!(serde_json::from_str::<SettingsChange>(r#"{"voice_packet_ms":15}"#).is_err());
         // Settings kept from before the quality was one of them allow
@@ -7189,7 +7188,7 @@ mod tests {
         };
         assert_eq!((retention, last), (Retention::ANY, 0));
         assert_eq!(quality, moderation::VoiceQuality::High);
-        assert_eq!(packet_ms, moderation::PacketLength::Short);
+        assert_eq!(packet_ms, moderation::PacketLength::Ms10);
     }
 
     #[test]
@@ -7296,7 +7295,7 @@ mod tests {
                 room: "r".into(),
                 talk_limit: 30,
                 quality: moderation::VoiceQuality::Low,
-                packet_ms: moderation::PacketLength::Long,
+                packet_ms: moderation::PacketLength::Ms20,
             },
             RoomEvent::Opened {
                 room: "r".into(),
@@ -7305,7 +7304,7 @@ mod tests {
                 others: vec![2],
                 talk_limit: 60,
                 quality: moderation::VoiceQuality::Medium,
-                packet_ms: moderation::PacketLength::Long,
+                packet_ms: moderation::PacketLength::Ms20,
                 channel: Some(moderation::ChannelState {
                     rosters: vec![moderation::SignedRoster {
                         roster: vec![1; 8],

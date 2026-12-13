@@ -1582,18 +1582,99 @@ async fn sealing_adds_at_most_audio_seal_bytes() {
     let added: Vec<usize> = (0..70_000u32)
         .map(|_| kim.encrypt_audio(&room(), &turn, &[0u8; 24]).unwrap().len() - 24)
         .collect();
-    assert!(
-        added.iter().all(|&n| n <= crate::AUDIO_SEAL_BYTES),
-        "{:?}",
-        added.iter().max()
-    );
+    assert_eq!(added[0], crate::AUDIO_SEAL_LEAST);
+    // A key store that has run fewer than 256 times: a byte under the
+    // most, which `what_sealing_adds_follows_the_counts` reaches.
     assert_eq!(
-        added.last(),
-        Some(&crate::AUDIO_SEAL_BYTES),
+        added.iter().max(),
+        Some(&(crate::AUDIO_SEAL_BYTES - 1)),
         "long turns reach it"
     );
+    assert!(added.is_sorted());
     // What a server counts on when it holds a talk to a quality.
-    assert!(crate::AUDIO_SEAL_BYTES <= heimdall_proto::moderation::AUDIO_SEAL_ROOM as usize);
+    assert_eq!(
+        crate::AUDIO_SEAL_BYTES,
+        heimdall_proto::moderation::AUDIO_SEAL_ROOM as usize
+    );
+    assert_eq!(
+        crate::AUDIO_SEAL_LEAST,
+        heimdall_proto::moderation::AUDIO_SEAL_LEAST as usize
+    );
+}
+
+/// The size of a sealed packet of sound says how long the sound in it
+/// is in bytes and how many packets the device has sealed, and nothing
+/// of what the sound is: a server that sees every size learns no word
+/// from them.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_is_said_does_not_change_a_sealed_packets_size() {
+    let (mut accounts, mut server) = (Accounts::default(), Server::default());
+    let mut kim = started(&mut accounts, &mut server, "kim@example.org").await;
+    let mut bo = accounts.device("bo@example.org").await;
+    let commit = join(&mut server, &mut bo);
+    server.catch_up(&mut kim);
+    drop(commit);
+    // Two talks of 600 packets, each packet as long as the other
+    // talk's, with nothing else alike: silence in one, and bytes that
+    // differ from packet to packet in the other.
+    let lengths = |i: usize| [30, 60, 120, 180, 90, 48][i % 6];
+    let (quiet, loud) = (new_turn(), new_turn());
+    let mut sizes = [Vec::new(), Vec::new()];
+    for i in 0..600usize {
+        let silence = vec![0u8; lengths(i)];
+        let speech: Vec<u8> = (0..lengths(i))
+            .map(|n| (n * 31 + i * 17 + 5) as u8)
+            .collect();
+        sizes[0].push(kim.encrypt_audio(&room(), &quiet, &silence).unwrap().len());
+        sizes[1].push(bo.encrypt_audio(&room(), &loud, &speech).unwrap().len());
+    }
+    assert_eq!(sizes[0], sizes[1]);
+    // And each size is the sound's and what the count adds.
+    for (i, size) in sizes[0].iter().enumerate() {
+        let count = match i {
+            0..8 => 0,
+            8..256 => 1,
+            _ => 2,
+        };
+        assert_eq!(*size, lengths(i) + crate::AUDIO_SEAL_LEAST + count, "{i}");
+    }
+}
+
+/// What SFrame's header takes, by the counts in it: a frame's number
+/// in its run, and the run's number in the key id.
+#[test]
+fn what_sealing_adds_follows_the_counts() {
+    let added = |runs: u64, frame: u64| {
+        let id = MlsKeyId::try_new(
+            run_context(runs, u64::MAX) | 1,
+            255u64,
+            65_535u64,
+            key_id_bits(),
+        )
+        .unwrap();
+        let key = EncryptionKey::derive_from_mls(SFRAME, &BaseKey(&[7u8; 32]), id).unwrap();
+        let mut counter = MonotonicCounter::with_start_value(frame, u64::MAX);
+        let sealed =
+            MediaFrame::try_with_meta_data(&mut counter, [0u8; 30].as_slice(), b"x".as_slice())
+                .unwrap()
+                .encrypt(&key)
+                .unwrap();
+        // The epoch byte and the wrap's tag come on top.
+        wrap_frame(&[9u8; 32], 5, sealed.sframe_cipher_text())
+            .unwrap()
+            .len()
+            - 30
+    };
+    assert_eq!(added(1, 0), AUDIO_SEAL_LEAST);
+    assert_eq!(added(1, 7), AUDIO_SEAL_LEAST);
+    assert_eq!(added(1, 8), AUDIO_SEAL_LEAST + 1);
+    assert_eq!(added(1, 256), AUDIO_SEAL_LEAST + 2);
+    assert_eq!(added(255, 65_536), AUDIO_SEAL_LEAST + 3);
+    // The key id grows once, at the 256th run, for good: the count of
+    // runs has 16 bits.
+    assert_eq!(added(256, 0), AUDIO_SEAL_LEAST + 1);
+    assert_eq!(added(65_535, 65_536), AUDIO_SEAL_BYTES);
+    assert_eq!(added(65_535, (1 << 24) - 1), AUDIO_SEAL_BYTES);
 }
 
 #[tokio::test(flavor = "multi_thread")]
