@@ -226,8 +226,8 @@ out. The asking server passes the answer to the device, with each name
 as `#Name@domain`.
 
 `ask_to_join` for `#Name@example.net` works through `/ask`. The request
-carries `from`, the asker's address, and `name`, the channel's name
-without the domain. The answer carries `result`, as `asked` does:
+carries `from`, the asker's address, `name`, the channel's name
+without the domain, and `token`, the asker's token for the request. The answer carries `result`, as `asked` does:
 `sent`, `waiting`, `not_listed`, `closed`, `member` or `too_many`. The
 answering server keeps the asker's address with the request, and holds
 the asking server to its share of the channel's requests, 25 of 100.

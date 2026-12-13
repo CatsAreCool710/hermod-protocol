@@ -304,6 +304,7 @@ impl AccountSecret {
         maker: Option<&str>,
         profile: Option<&ProfileShare>,
         ticket: Option<&heimdall_proto::JoinTicket>,
+        request: Option<&heimdall_proto::RequestToken>,
     ) -> anyhow::Result<Vec<u8>> {
         if !their_keys.verify() {
             bail!("{to}'s published keys do not check out");
@@ -312,7 +313,7 @@ impl AccountSecret {
         let signature = self
             .identity()
             .sign(&Invite::signed_message(
-                from, to, time, room_key, hub, channel, maker, profile, ticket,
+                from, to, time, room_key, hub, channel, maker, profile, ticket, request,
             ))
             .to_bytes()
             .to_vec();
@@ -327,6 +328,7 @@ impl AccountSecret {
             maker: maker.map(str::to_string),
             profile: profile.cloned(),
             ticket: ticket.cloned(),
+            request: request.cloned(),
             signature: to_b64(&signature),
         };
         let key =
@@ -387,6 +389,7 @@ impl AccountSecret {
                     invite.maker.as_deref(),
                     invite.profile.as_ref(),
                     invite.ticket.as_ref(),
+                    invite.request.as_ref(),
                 ),
                 &signature,
             )
@@ -452,6 +455,13 @@ pub struct Invite {
     /// rest.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ticket: Option<heimdall_proto::JoinTicket>,
+    /// For an invitation that answers `to`'s request to join the
+    /// channel ([`heimdall_proto::RoomRequest::AskToJoin`]): the token
+    /// of that request, which the channel's admins were shown. `to`'s
+    /// device takes the invitation as the answer only with the token
+    /// it made. Signed with the rest.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request: Option<heimdall_proto::RequestToken>,
     signature: String,
 }
 
@@ -467,6 +477,7 @@ impl Invite {
         maker: Option<&str>,
         profile: Option<&ProfileShare>,
         ticket: Option<&heimdall_proto::JoinTicket>,
+        request: Option<&heimdall_proto::RequestToken>,
     ) -> Vec<u8> {
         // Always the same fields, each with its length: an empty channel is
         // none (a channel's name is never empty), so an invitation to talk
@@ -477,6 +488,8 @@ impl Invite {
         let profile = profile.map(ProfileShare::signed_bytes).unwrap_or_default();
         // An empty ticket is none: a ticket is never empty.
         let ticket = ticket.map(|t| t.to_text()).unwrap_or_default();
+        // And an empty request token is none.
+        let request = request.map(|t| t.to_text()).unwrap_or_default();
         signed(
             "invitation",
             &[
@@ -490,6 +503,7 @@ impl Invite {
                 ticket.as_bytes(),
                 // An empty maker is none: an address is never empty.
                 maker.unwrap_or_default().as_bytes(),
+                request.as_bytes(),
             ],
         )
     }
@@ -511,6 +525,7 @@ impl std::fmt::Debug for Invite {
             .field("maker", &self.maker)
             .field("profile", &self.profile)
             .field("ticket", &self.ticket.is_some())
+            .field("request", &self.request.is_some())
             .finish_non_exhaustive()
     }
 }
@@ -723,6 +738,7 @@ mod tests {
                 None,
                 None,
                 None,
+                None,
             )
             .unwrap();
         let invite = sam.open_invite("sam@a.example", &sealed).unwrap();
@@ -743,6 +759,7 @@ mod tests {
                 &room,
                 "a.example",
                 Some("Book club"),
+                None,
                 None,
                 None,
                 None,
@@ -768,6 +785,7 @@ mod tests {
                 None,
                 None,
                 Some(&ticket),
+                None,
             )
             .unwrap();
         let invite = sam.open_invite("sam@a.example", &sealed).unwrap();
@@ -788,6 +806,7 @@ mod tests {
                 Some("ana@a.example"),
                 None,
                 None,
+                None,
             )
             .unwrap();
         let invite = sam.open_invite("sam@a.example", &sealed).unwrap();
@@ -801,6 +820,7 @@ mod tests {
                 "a.example",
                 Some("Book club"),
                 maker,
+                None,
                 None,
                 None,
             )
@@ -824,6 +844,7 @@ mod tests {
                 None,
                 Some(&share),
                 None,
+                None,
             )
             .unwrap();
         let invite = sam.open_invite("sam@a.example", &sealed).unwrap();
@@ -845,6 +866,7 @@ mod tests {
                 &room,
                 hub,
                 (!to_talk).then_some("Book club"),
+                None,
                 None,
                 None,
                 None,
@@ -908,6 +930,7 @@ mod tests {
                 None,
                 Some(&ProfileShare::generate(1)),
                 None,
+                None,
             )
             .unwrap();
         let mut invite = sam.open_invite("sam@a.example", &sealed).unwrap();
@@ -941,6 +964,7 @@ mod tests {
                 None,
                 None,
                 None,
+                None,
             ))
             .to_bytes();
         let invite = Invite {
@@ -954,6 +978,7 @@ mod tests {
             maker: None,
             profile: None,
             ticket: None,
+            request: None,
             signature: to_b64(&signature),
         };
         let sealed = BoxPublic::from_slice(&sam.identity_info().inbox_key)
@@ -1138,7 +1163,11 @@ mod tests {
         assert_eq!(sam.open_channel_report(&sealed), Some(report.clone()));
         // A declined request to join is its own kind of note: only the
         // one it is for opens it, and it reads as nothing else.
-        let declined = heimdall_proto::JoinDeclined::new("a.example", "General");
+        let declined = heimdall_proto::JoinDeclined::new(
+            "a.example",
+            "General",
+            heimdall_proto::RequestToken::random(),
+        );
         let note = seal_join_declined(&sam.identity_info(), &declined).unwrap();
         assert_eq!(sam.open_join_declined(&note), Some(declined.clone()));
         assert_eq!(kim.open_join_declined(&note), None);
@@ -1170,6 +1199,7 @@ mod tests {
                 &sam.identity_info(),
                 &[7; 32],
                 "a.example",
+                None,
                 None,
                 None,
                 None,

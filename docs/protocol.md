@@ -590,9 +590,9 @@ one channel, of which at most 25 are from accounts of any one other
 server, and counts asking like leaving notes for the limits on how
 often. An account the channel bans is answered as anyone is, `sent`
 and then `waiting`, and its request is never shown to the channel's
-Admins. It sends `join_requests` (`room`, `waiting`: each `from` and
-`at`) to the channel's Admins and Owners in the room after `opened`
-and whenever the list changes. An Admin's device lets the asker in
+Admins. It sends `join_requests` (`room`, `waiting`: each `from`,
+`at` and `token`) to the channel's Admins and Owners in the room after
+`opened` and whenever the list changes. An Admin's device lets the asker in
 with an invitation, which carries a join ticket for one account, or
 leaves the asker a note that says the request was declined (below).
 Either way it sends `answer_join_request` (`room`, `who`), signed by
@@ -600,14 +600,27 @@ the Admin over `join request WHO` (base64url), and the server takes
 the request off the list. The server is not told which it was. The
 same account can ask the same channel again a day later. Between
 servers, the asker's server passes `ask_to_join` to the server that
-hosts the channel with the asker's address, and passes the answer
-back.
+hosts the channel with the asker's address and the token, and passes
+the answer back.
+
+`ask_to_join` carries `token`: 16 random bytes, base64url, that the
+asker's device makes for this request and keeps with it. The servers
+on the way and the channel's Admins see it. An Admin's device puts it
+into the answer: an invitation that answers a request carries it as
+`request`, inside what the Admin signs, and the note for a declined
+request carries it as `token`. The asker's device takes either as the
+answer to its request only if the token is the one it made, compared
+in the same time whatever the bytes. Without it, an invitation that
+names a channel the account asked to join is an invitation from
+whoever sent it, and falls under the account's setting for who may
+invite it; a note that declines is dropped.
 
 The note for a declined request is JSON, `{"kind":"join_declined",
-"hub":"example.org","channel":"General"}`, sealed to the asker's inbox
-key and left with `deliver` like an invitation. Nothing in it is signed
-and nothing names who declined. An app takes it only for a request it
-made and still waits on, and forgets the request.
+"hub":"example.org","channel":"General","token":"..."}`, sealed to the
+asker's inbox key and left with `deliver` like an invitation. Nothing
+in it is signed and nothing names who declined. An app takes it only
+for a request it made and still waits on, with that request's token,
+and forgets the request.
 
 `open` carries the `ticket` (base64url) for an account that is not a
 member yet. The server counts one use and answers `opened`. Without a

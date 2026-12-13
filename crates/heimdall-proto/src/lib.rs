@@ -694,9 +694,28 @@ pub const GUEST_ENDED_SECONDS: u64 = 86_400;
 /// whoever invites, and goes in the link's fragment and in sealed
 /// invitations. The server that hosts the channel keeps only its
 /// [`JoinTicket::hash`], and sees the ticket itself once, when someone
-/// joins with it. Its `Debug` shows nothing of it.
-#[derive(Clone, PartialEq, Eq)]
+/// joins with it. Its `Debug` shows nothing of it, two are compared in
+/// the same time whatever they hold, and its bytes are wiped when it is
+/// dropped.
+#[derive(Clone, zeroize::ZeroizeOnDrop)]
 pub struct JoinTicket([u8; JOIN_TICKET_LEN]);
+
+impl PartialEq for JoinTicket {
+    fn eq(&self, other: &JoinTicket) -> bool {
+        use subtle::ConstantTimeEq;
+        self.0.ct_eq(&other.0).into()
+    }
+}
+
+impl Eq for JoinTicket {}
+
+/// What an account's device makes when it asks to join a channel
+/// ([`RoomRequest::AskToJoin`]), and keeps: random, like a join ticket,
+/// and seen by the servers on the way and by the channel's admins. An
+/// invitation or a note that declines counts as the answer to the
+/// request only if it carries the same token, so only someone who saw
+/// the request can answer it.
+pub type RequestToken = JoinTicket;
 
 impl JoinTicket {
     /// A new one, from the system's random numbers.
@@ -1266,6 +1285,10 @@ pub struct JoinRequest {
     pub from: String,
     /// Unix time it asked.
     pub at: u64,
+    /// The asker's token for the request, to go into the answer
+    /// ([`RoomRequest::AskToJoin`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token: Option<RequestToken>,
 }
 
 /// What became of [`RoomRequest::AskToJoin`].
@@ -1293,7 +1316,8 @@ pub enum AskResult {
 /// channel was declined. It is sealed to the account's inbox key and
 /// left in its inbox, as an invitation is; nothing in it is signed or
 /// names who declined. An app takes it only for a request it made and
-/// still waits on.
+/// still waits on, and only with that request's token, which the
+/// channel's admins have and a stranger does not.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct JoinDeclined {
@@ -1303,16 +1327,20 @@ pub struct JoinDeclined {
     pub hub: String,
     /// The channel's name on that server's public list.
     pub channel: String,
+    /// The token of the request that is declined
+    /// ([`RoomRequest::AskToJoin`]).
+    pub token: RequestToken,
 }
 
 impl JoinDeclined {
     const KIND: &'static str = "join_declined";
 
-    pub fn new(hub: &str, channel: &str) -> JoinDeclined {
+    pub fn new(hub: &str, channel: &str, token: RequestToken) -> JoinDeclined {
         JoinDeclined {
             kind: Self::KIND.into(),
             hub: hub.to_ascii_lowercase(),
             channel: channel.into(),
+            token,
         }
     }
 
@@ -2808,7 +2836,17 @@ pub enum RoomRequest {
     /// it to the channel's admins ([`RoomEvent::JoinRequests`]). Nothing
     /// tells the asker who they are. Answered with
     /// [`RoomEvent::Asked`].
-    AskToJoin { name: String },
+    ///
+    /// `token` is random and made for this request by the asker's
+    /// device, which keeps it. The channel's admins get it with the
+    /// request, and their devices put it into the invitation or the
+    /// note that declines ([`JoinDeclined`]): the asker's device takes
+    /// either as the answer only with the token of its own request.
+    AskToJoin {
+        name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        token: Option<RequestToken>,
+    },
     /// Say the request of `who` to join `room` was dealt with, so it
     /// waits for no admin any more: `signature` is one of the channel's
     /// admins' or owners' over [`join_request_action`]. The server is
@@ -5882,12 +5920,24 @@ mod tests {
             r#"{"type":"channel_list","channels":[{"name":"General","description":"Where we plan the week","invite_only":true,"requests":true},{"name":"Lobby","local":true}]}"#
         );
         assert_eq!(serde_json::from_str::<RoomEvent>(&json).unwrap(), list);
+        let token = RequestToken::from_text("AAAAAAAAAAAAAAAAAAAAAA").unwrap();
         let ask = RoomRequest::AskToJoin {
             name: "#General@example.org".into(),
+            token: Some(token.clone()),
         };
         assert_eq!(
             serde_json::to_string(&ask).unwrap(),
-            r##"{"type":"ask_to_join","name":"#General@example.org"}"##
+            r##"{"type":"ask_to_join","name":"#General@example.org","token":"AAAAAAAAAAAAAAAAAAAAAA"}"##
+        );
+        // The channel's admins get the token with the request.
+        assert_eq!(
+            serde_json::to_string(&JoinRequest {
+                from: "sam@example.net".into(),
+                at: 5,
+                token: Some(token.clone()),
+            })
+            .unwrap(),
+            r#"{"from":"sam@example.net","at":5,"token":"AAAAAAAAAAAAAAAAAAAAAA"}"#
         );
         let asked = RoomEvent::Asked {
             name: "General".into(),
@@ -5910,16 +5960,24 @@ mod tests {
         );
 
         // The note that says a request was declined is only that.
-        let note = JoinDeclined::new("Example.ORG", "General");
+        let note = JoinDeclined::new("Example.ORG", "General", token.clone());
         assert_eq!(note.hub, "example.org");
         let bytes = note.to_bytes();
+        assert_eq!(
+            String::from_utf8(bytes.clone()).unwrap(),
+            r#"{"kind":"join_declined","hub":"example.org","channel":"General","token":"AAAAAAAAAAAAAAAAAAAAAA"}"#
+        );
         assert_eq!(JoinDeclined::from_bytes(&bytes), Some(note));
         for not_one in [
-            r#"{"kind":"invitation","hub":"example.org","channel":"General"}"#,
-            r#"{"kind":"join_declined","hub":"","channel":"General"}"#,
-            r#"{"kind":"join_declined","hub":"example.org","channel":""}"#,
-            r#"{"kind":"join_declined","hub":"example.org","channel":"General","more":1}"#,
-            r#"{"hub":"example.org","channel":"General"}"#,
+            r#"{"kind":"invitation","hub":"example.org","channel":"General","token":"AAAAAAAAAAAAAAAAAAAAAA"}"#,
+            r#"{"kind":"join_declined","hub":"","channel":"General","token":"AAAAAAAAAAAAAAAAAAAAAA"}"#,
+            r#"{"kind":"join_declined","hub":"example.org","channel":"","token":"AAAAAAAAAAAAAAAAAAAAAA"}"#,
+            r#"{"kind":"join_declined","hub":"example.org","channel":"General","token":"AAAAAAAAAAAAAAAAAAAAAA","more":1}"#,
+            r#"{"hub":"example.org","channel":"General","token":"AAAAAAAAAAAAAAAAAAAAAA"}"#,
+            // One with no token, or with one that is none, answers no
+            // request.
+            r#"{"kind":"join_declined","hub":"example.org","channel":"General"}"#,
+            r#"{"kind":"join_declined","hub":"example.org","channel":"General","token":"AAEC"}"#,
         ] {
             assert_eq!(
                 JoinDeclined::from_bytes(not_one.as_bytes()),

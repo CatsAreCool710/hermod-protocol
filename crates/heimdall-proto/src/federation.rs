@@ -387,6 +387,10 @@ pub struct AskQuery {
     pub from: String,
     /// The channel's name, without the domain.
     pub name: String,
+    /// The asker's token for the request
+    /// ([`crate::RoomRequest::AskToJoin`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token: Option<crate::RequestToken>,
 }
 
 /// The answer to an [`AskQuery`].
