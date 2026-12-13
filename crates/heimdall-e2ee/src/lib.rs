@@ -252,6 +252,29 @@ pub struct Removal {
     pub by: Member,
 }
 
+/// A device that came into a group by a commit of its own, for the app
+/// to look into ([`Device::take_joins`]): its credential checked out.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Joined {
+    pub room: String,
+    /// Who came in. Its place in the group is not known here, and reads
+    /// 0.
+    pub member: Member,
+    /// What the device said in its commit, in the part its signature
+    /// covers ([`Device::join`]): for the app to read.
+    pub note: Vec<u8>,
+    /// The members whose credentials checked out just before the commit:
+    /// the group as it was when the device came in.
+    pub before: Vec<Member>,
+}
+
+impl Joined {
+    /// Whether the account had a device in the group already.
+    pub fn had_place(&self) -> bool {
+        self.before.iter().any(|m| m.same_account(&self.member))
+    }
+}
+
 /// What became of a commit passed to [`Device::apply`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Applied {
@@ -912,10 +935,12 @@ fn external_join<P: OpenMlsProvider>(
     info: openmls::messages::group_info::VerifiableGroupInfo,
     credential: CredentialWithKey,
     signer: &SignatureKeyPair,
+    note: &[u8],
 ) -> anyhow::Result<(MlsGroup, CommitMessageBundle)> {
     // The storage's errors differ by provider: said with Debug.
     let (mut mls, bundle) = MlsGroup::external_commit_builder()
         .with_config(join_config())
+        .with_aad(note.to_vec())
         .skip_lifetime_validation()
         .build_group(provider, info, credential)
         .map_err(|e| anyhow!("the GroupInfo does not do: {e:?}"))?
@@ -1282,6 +1307,8 @@ pub struct Device {
     groups: HashMap<String, Group>,
     /// Removals by other accounts' devices, for the app to look into.
     removals: Vec<Removal>,
+    /// Devices that came into a group, for the app to look into.
+    joins: Vec<Joined>,
     /// How long keys of past epochs are kept for stored history: text,
     /// then voice ([`Device::keep_history_keys`]).
     windows: (Duration, Duration),
@@ -1717,6 +1744,7 @@ impl Device {
             counters: [MonotonicCounter::default(), MonotonicCounter::default()],
             groups: HashMap::new(),
             removals: Vec::new(),
+            joins: Vec::new(),
             windows,
         })
     }
@@ -2140,11 +2168,17 @@ impl Device {
     /// Everything about the GroupInfo is checked before anything changes.
     /// Joining another group than the room's current one keeps the current
     /// one until [`Device::accepted`]; only then is it left behind.
+    ///
+    /// `note` goes into the commit as its authenticated data: this
+    /// device's signature on the commit covers it, and every member reads
+    /// it when it applies the commit ([`Device::take_joins`]). It is
+    /// sealed with the room key like the rest.
     pub fn join(
         &mut self,
         room: &RoomKey,
         epoch: u64,
         group_info: &[u8],
+        note: &[u8],
     ) -> anyhow::Result<Commit> {
         let id = room.id();
         let info = room
@@ -2180,13 +2214,13 @@ impl Device {
             // by one that works, so it is tried on a throwaway store first.
             let (signer, credential) = self.membership(&id)?;
             let scratch = openmls_rust_crypto::OpenMlsRustCrypto::default();
-            external_join(&id, &scratch, info.clone(), credential, &signer)?;
+            external_join(&id, &scratch, info.clone(), credential, &signer, note)?;
             self.forget(&id);
         }
         let (signer, credential) = self.new_signer(&id)?;
         set_unconfirmed(&mut self.conn, &id, &group)?;
         let provider = Provider::new(&mut self.conn, &self.crypto);
-        let (mls, bundle) = match external_join(&id, &provider, info, credential, &signer) {
+        let (mls, bundle) = match external_join(&id, &provider, info, credential, &signer, note) {
             Ok(done) => done,
             Err(e) => {
                 let _ = SignatureKeyPair::delete(
@@ -2340,6 +2374,16 @@ impl Device {
         std::mem::take(&mut self.removals)
     }
 
+    /// The devices that came into groups by the commits applied since
+    /// the last call, each with what it said in its commit and the
+    /// group as it was just before. Every member merges such a commit,
+    /// as with a removal; whether the device should be there (a join
+    /// ticket nobody made, say) is for the app to judge, and
+    /// [`Device::tidy`] takes out whom it turns down.
+    pub fn take_joins(&mut self) -> Vec<Joined> {
+        std::mem::take(&mut self.joins)
+    }
+
     /// The server took our change: the group is now in `epoch`. For a
     /// group we made or joined, it is now the room's group, and the one
     /// the room had before, if another, is left behind for good.
@@ -2428,6 +2472,7 @@ impl Device {
             crypto,
             windows,
             removals,
+            joins,
             ..
         } = self;
         let Some(g) = Self::load(groups, conn, crypto, &id) else {
@@ -2457,12 +2502,32 @@ impl Device {
             .map_err(|e| anyhow!("not a group message: {e:?}"))?;
         let processed = g.mls.process_message(&provider, message)?;
         let sender = processed.sender().clone();
+        let note = processed.aad().to_vec();
         let ProcessedMessageContent::StagedCommitMessage(staged) = processed.into_content() else {
             bail!("expected a commit");
         };
         let removed = check_commit(&id, &g.mls, &sender, &staged)?;
+        // A device that comes in: who it is, what it said, and the group
+        // as it is before it does.
+        let joined = match (&sender, staged.update_path_leaf_node()) {
+            (Sender::NewMemberCommit, Some(leaf)) => {
+                Member::check_credential(&id, leaf.credential(), leaf.signature_key().as_slice(), 0)
+                    .map(|member| Joined {
+                        room: id.clone(),
+                        member,
+                        note,
+                        before: g
+                            .mls
+                            .members()
+                            .filter_map(|m| Member::check(&id, &m))
+                            .collect(),
+                    })
+            }
+            _ => None,
+        };
         g.mls.merge_staged_commit(&provider, *staged)?;
         removals.extend(removed);
+        joins.extend(joined);
         if g.mls.is_active() {
             g.refresh_keys(&id, crypto);
             archive(conn, &id, g);

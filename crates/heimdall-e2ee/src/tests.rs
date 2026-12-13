@@ -102,7 +102,7 @@ fn room() -> String {
 /// `device` joins and the server accepts it.
 fn join(server: &mut Server, device: &mut Device) -> Commit {
     let c = device
-        .join(&lobby(), server.epoch.unwrap(), &server.group_info)
+        .join(&lobby(), server.epoch.unwrap(), &server.group_info, &[])
         .unwrap();
     let epoch = server.commit(&c).expect("accepted");
     device.accepted(&room(), epoch).unwrap();
@@ -203,7 +203,7 @@ async fn devices_join_and_hear_each_other() {
     // And without the room key, nothing the server keeps opens.
     let other = RoomKey::random();
     assert!(
-        eve.join(&other, server.epoch.unwrap(), &server.group_info)
+        eve.join(&other, server.epoch.unwrap(), &server.group_info, &[])
             .is_err()
     );
 }
@@ -217,7 +217,7 @@ async fn a_device_needs_its_account_secret_to_join() {
     unlinked.bind("bo@example.org").await.unwrap();
     assert!(unlinked.cert().is_none());
     let err = unlinked
-        .join(&lobby(), server.epoch.unwrap(), &server.group_info)
+        .join(&lobby(), server.epoch.unwrap(), &server.group_info, &[])
         .unwrap_err();
     assert!(err.to_string().contains("not linked"), "{err}");
 }
@@ -231,10 +231,10 @@ async fn the_server_orders_commits_and_losers_catch_up() {
     let mut bo = accounts.device("bo@example.org").await;
     let mut sam = accounts.device("sam@example.org").await;
     let bo_join = bo
-        .join(&lobby(), server.epoch.unwrap(), &server.group_info)
+        .join(&lobby(), server.epoch.unwrap(), &server.group_info, &[])
         .unwrap();
     let sam_join = sam
-        .join(&lobby(), server.epoch.unwrap(), &server.group_info)
+        .join(&lobby(), server.epoch.unwrap(), &server.group_info, &[])
         .unwrap();
     bo.accepted(&room(), server.commit(&bo_join).unwrap())
         .unwrap();
@@ -486,9 +486,9 @@ async fn replays_and_stale_group_info_are_refused() {
 
     // The GroupInfo of epoch 0, offered as the current one, does not open.
     let mut sam = accounts.device("sam@example.org").await;
-    assert!(sam.join(&lobby(), 1, &first_info).is_err());
+    assert!(sam.join(&lobby(), 1, &first_info, &[]).is_err());
     // The current one does.
-    assert!(sam.join(&lobby(), 1, &server.group_info).is_ok());
+    assert!(sam.join(&lobby(), 1, &server.group_info, &[]).is_ok());
 
     // Notes signed by a device check out against its place in the group,
     // and not against anyone else's.
@@ -557,7 +557,7 @@ async fn an_older_group_is_not_joined_again() {
     // Bo's copy goes bad. The server offers the GroupInfo of an epoch Bo
     // has been past, sealed for that epoch: refused.
     bo.forget(&room());
-    let err = bo.join(&lobby(), old_epoch, &old_info).unwrap_err();
+    let err = bo.join(&lobby(), old_epoch, &old_info, &[]).unwrap_err();
     assert!(err.to_string().contains("older"), "{err}");
     join(&mut server, &mut bo);
     server.catch_up(&mut kim);
@@ -575,7 +575,7 @@ async fn an_older_group_is_not_joined_again() {
     hears(&mut kim, &mut bo);
     // ...and the group it left behind is not joined again.
     bo.forget(&room());
-    let err = bo.join(&lobby(), left_epoch, &left_info).unwrap_err();
+    let err = bo.join(&lobby(), left_epoch, &left_info, &[]).unwrap_err();
     assert!(err.to_string().contains("started over"), "{err}");
 }
 
@@ -591,7 +591,7 @@ async fn a_bad_group_info_leaves_the_group_a_device_has() {
     let group = bo.groups[&room()].mls.group_id().clone();
     let mut maker = accounts.device("sam@example.org").await;
     let (epoch, info) = forged_info(&mut maker, group, "another room", 1);
-    let err = bo.join(&lobby(), epoch, &info).unwrap_err();
+    let err = bo.join(&lobby(), epoch, &info, &[]).unwrap_err();
     assert!(err.to_string().contains("checks out"), "{err}");
     // Bo still has the group it had.
     assert_eq!(bo.epoch(&room()), Some(1));
@@ -612,7 +612,7 @@ async fn a_made_up_group_info_does_not_bar_the_real_group() {
     assert!(epoch > server.epoch.unwrap());
     // Bo joins it, but the server, which has the room at epoch 1, does
     // not take the join.
-    let c = bo.join(&lobby(), epoch, &info).unwrap();
+    let c = bo.join(&lobby(), epoch, &info, &[]).unwrap();
     assert!(server.commit(&c).is_none());
     bo.rejected(&room());
     // The real group is still joined.
@@ -659,7 +659,7 @@ async fn a_group_named_by_the_room_id_alone_is_not_the_rooms() {
         0,
     );
     let mut bo = accounts.device("bo@example.org").await;
-    let err = bo.join(&lobby(), epoch, &info).unwrap_err();
+    let err = bo.join(&lobby(), epoch, &info, &[]).unwrap_err();
     assert!(err.to_string().contains("another group"), "{err}");
 }
 
@@ -846,7 +846,7 @@ async fn a_group_the_server_does_not_take_does_not_lock_a_device_out() {
     let mut mallory = accounts.device("mallory@example.org").await;
     assert!(other.create(mallory.create(&lobby()).unwrap()));
     mallory.accepted(&room(), 0).unwrap();
-    bo.join(&lobby(), 0, &other.group_info).unwrap();
+    bo.join(&lobby(), 0, &other.group_info, &[]).unwrap();
     assert!(!bo.is_ready(&room()));
     bo.rejected(&room());
     assert!(bo.is_ready(&room()));
@@ -854,7 +854,7 @@ async fn a_group_the_server_does_not_take_does_not_lock_a_device_out() {
     hears(&mut kim, &mut bo);
 
     // Or never answers, and the app stops: the room still has its group.
-    bo.join(&lobby(), 0, &other.group_info).unwrap();
+    bo.join(&lobby(), 0, &other.group_info, &[]).unwrap();
     drop(bo);
     let mut bo = Device::open(Some(&path)).await.unwrap();
     bo.bind("bo@example.org").await.unwrap();
@@ -873,13 +873,13 @@ async fn a_group_the_server_does_not_take_does_not_lock_a_device_out() {
     // Neither group was left behind for good: both can still be joined.
     let current = server.group_info.clone();
     bo.forget(&room());
-    assert!(bo.join(&lobby(), 1, &current).is_ok());
+    assert!(bo.join(&lobby(), 1, &current, &[]).is_ok());
     bo.rejected(&room());
-    let c = bo.join(&lobby(), 0, &other.group_info).unwrap();
+    let c = bo.join(&lobby(), 0, &other.group_info, &[]).unwrap();
     // Once the server takes the other group, the old one is left behind.
     bo.accepted(&room(), other.commit(&c).unwrap()).unwrap();
     bo.forget(&room());
-    let err = bo.join(&lobby(), 1, &current).unwrap_err();
+    let err = bo.join(&lobby(), 1, &current, &[]).unwrap_err();
     assert!(err.to_string().contains("started over"), "{err}");
 }
 
@@ -1552,8 +1552,8 @@ async fn members_given_different_changes_see_that_the_group_split() {
     let mut sam = accounts.device("sam@example.org").await;
     let mut ana = accounts.device("ana@example.org").await;
     let (epoch, info) = (server.epoch.unwrap(), server.group_info.clone());
-    let sam_join = sam.join(&lobby(), epoch, &info).unwrap();
-    let ana_join = ana.join(&lobby(), epoch, &info).unwrap();
+    let sam_join = sam.join(&lobby(), epoch, &info, &[]).unwrap();
+    let ana_join = ana.join(&lobby(), epoch, &info, &[]).unwrap();
     assert_eq!(
         kim.apply(&lobby(), sam_join.epoch, &sam_join.commit)
             .unwrap(),
@@ -1584,4 +1584,100 @@ async fn members_given_different_changes_see_that_the_group_split() {
         kim.open_epoch_mark(&lobby(), &mark, now).unwrap().1,
         GroupView::OtherEpoch
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_device_that_comes_in_says_what_it_joined_with() {
+    let (mut accounts, mut server) = (Accounts::default(), Server::default());
+    let mut kim = started(&mut accounts, &mut server, "kim@example.org").await;
+    assert!(kim.take_joins().is_empty());
+
+    // Bo's device puts a note into its join. Kim's reads it when it
+    // applies the commit, with the group as it was before Bo came in.
+    let mut bo = accounts.device("bo@example.org").await;
+    let c = bo
+        .join(
+            &lobby(),
+            server.epoch.unwrap(),
+            &server.group_info,
+            b"the ticket",
+        )
+        .unwrap();
+    bo.accepted(&room(), server.commit(&c).unwrap()).unwrap();
+    assert_eq!(
+        kim.apply(&lobby(), c.epoch, &c.commit).unwrap(),
+        Applied::Merged
+    );
+    let joins = kim.take_joins();
+    assert_eq!(joins.len(), 1);
+    let joined = &joins[0];
+    assert_eq!(joined.room, room());
+    assert_eq!(joined.member.address, "bo@example.org");
+    assert_eq!(
+        joined.member.identity_key,
+        accounts.secret("bo@example.org").identity_key()
+    );
+    assert_eq!(joined.note, b"the ticket");
+    assert_eq!(joined.before.len(), 1);
+    assert_eq!(joined.before[0].address, "kim@example.org");
+    assert!(!joined.had_place());
+    // Read once.
+    assert!(kim.take_joins().is_empty());
+
+    // A second device of Bo's comes in with no note: the account had a
+    // place already.
+    let mut second = accounts.device("bo@example.org").await;
+    let c = join(&mut server, &mut second);
+    kim.apply(&lobby(), c.epoch, &c.commit).unwrap();
+    bo.apply(&lobby(), c.epoch, &c.commit).unwrap();
+    let joins = kim.take_joins();
+    assert_eq!(joins.len(), 1);
+    assert!(joins[0].note.is_empty());
+    assert!(joins[0].had_place());
+    assert_eq!(joins[0].before.len(), 2);
+    assert_eq!(bo.take_joins().len(), 1);
+
+    // A member's own commit is no join.
+    let c = kim.update(&lobby()).unwrap().unwrap();
+    kim.accepted(&room(), server.commit(&c).unwrap()).unwrap();
+    bo.apply(&lobby(), c.epoch, &c.commit).unwrap();
+    assert!(bo.take_joins().is_empty());
+
+    // The note is under the joining device's signature: a commit whose
+    // note was changed on the way is not applied.
+    let mut sam = accounts.device("sam@example.org").await;
+    let c = sam
+        .join(&lobby(), server.epoch.unwrap(), &server.group_info, b"one")
+        .unwrap();
+    let opened = lobby().unwrap(&c.commit).unwrap();
+    let at = opened
+        .windows(3)
+        .position(|w| w == b"one")
+        .expect("the note is in the commit as written");
+    let mut changed = opened.clone();
+    changed[at..at + 3].copy_from_slice(b"two");
+    assert!(
+        kim.apply(&lobby(), c.epoch, &lobby().wrap(&changed))
+            .is_err()
+    );
+    assert!(kim.take_joins().is_empty());
+}
+
+#[test]
+fn an_account_signs_tickets_and_joins() {
+    let kim = AccountSecret::generate();
+    let terms = heimdall_proto::TicketTerms {
+        guest: Some(3600),
+        listener: true,
+        ..Default::default()
+    };
+    let record = kim.sign_ticket("r", "kim@example.org", &[1; 32], &terms, 5);
+    assert!(record.holds("r", &kim.identity_key()));
+    assert!(!record.holds("r", &AccountSecret::generate().identity_key()));
+    assert_eq!(record.terms(), terms);
+    let sam = AccountSecret::generate();
+    let accept = sam.sign_join_accept("r", "sam@example.net", &[1; 32], 3600, true, 9);
+    assert!(accept.holds("r", &sam.identity_key()));
+    assert!(!accept.holds("r", &kim.identity_key()));
+    assert!(record.fits(&accept));
 }

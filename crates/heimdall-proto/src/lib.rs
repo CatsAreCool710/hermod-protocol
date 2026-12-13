@@ -681,7 +681,7 @@ pub const MOST_GUEST_SECONDS: u32 = 30 * 86_400;
 /// guest passes ask for, in seconds ([`RoomEvent::KeyMoveDue`]).
 pub const GUEST_KEY_MOVE_SECONDS: u64 = 3600;
 /// Most seconds between the time a guest's device signs for its pass
-/// ([`GuestAccept::at`]) and the clock of whoever checks it.
+/// ([`JoinAccept::at`]) and the clock of whoever checks it.
 pub const GUEST_ACCEPT_SKEW: u64 = 300;
 /// Seconds after a guest pass ended during which a member's device
 /// still takes the guest out of the group when the channel's server
@@ -775,7 +775,7 @@ pub enum TicketRefusal {
     /// It let in as many accounts as it was made for.
     UsedUp,
     /// It is a guest pass, and the account's device did not sign for it
-    /// as one ([`GuestAccept`]), or signed for another length of time,
+    /// as one ([`JoinAccept`]), or signed for another length of time,
     /// another account or another moment: the link was changed on the
     /// way, or the device's clock is wrong. No use is counted.
     Terms,
@@ -867,10 +867,10 @@ impl TicketTerms {
     }
 
     /// The terms as one line of words, each with its name, for
-    /// [`ticket_create_action`]: `expires=3600 uses=1 guest=no
+    /// [`TicketRecord::signed_message`]: `expires=3600 uses=1 guest=no
     /// listener=no label=`, the label base64url so that it cannot be
     /// taken for another term.
-    fn words(&self) -> String {
+    pub fn words(&self) -> String {
         let number = |n: Option<u32>| n.map_or("no".to_string(), |n| n.to_string());
         format!(
             "expires={} uses={} guest={} listener={} label={}",
@@ -883,85 +883,247 @@ impl TicketTerms {
     }
 }
 
-/// What a guest's device signs, with the account's identity key, when
-/// it joins an invite-only channel with a guest pass: that the account
-/// at `address` joins `room` as a guest for `seconds` from `at`, with
-/// the ticket whose hash is `ticket`. The link says the pass is one
-/// ([`ChannelLink::guest`]), so the device signs what its user was
-/// shown, not what a server says.
+/// What a device signs, with the account's identity key, when it joins
+/// an invite-only channel with a join ticket: that the account at
+/// `address` joins `room` at `at` with the ticket whose hash is
+/// `ticket`, as a guest for `seconds` if the ticket is a guest pass,
+/// and as a Listener if it is listen-only. The link says what the
+/// ticket is ([`ChannelLink::guest`], [`ChannelLink::listener`]), so
+/// the device signs what its user was shown, not what a server says.
 ///
-/// The channel's server takes a guest only with it
-/// ([`RoomRequest::Open`]), and hands it to the channel's members
-/// ([`GuestInfo::accept`], [`RoomEvent::GuestsEnded`]). A member's
-/// device takes a guest out of the encrypted group when the server says
-/// the pass ended only if this checks out against the guest's own
-/// identity key and its time is over: the server's word alone puts
-/// nobody out of the group.
+/// The channel's server takes a new member only with it
+/// ([`RoomRequest::Open`]), keeps it, and hands it to the channel's
+/// members: with the group changes the account's devices send
+/// ([`RoomEvent::Committed`], [`RoomCommit`]), for a guest
+/// ([`GuestInfo::accept`], [`RoomEvent::GuestsEnded`]) and for a
+/// Listener ([`RoomEvent::Passes`]). A member's device acts on the
+/// account's own signature only, never on the server's word:
+///
+/// - it holds the account to listen-only;
+/// - it takes a guest out of the encrypted group when the pass is
+///   over;
+/// - it takes out a newcomer whose ticket no member made
+///   ([`JoinNote`]).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct GuestAccept {
-    /// The guest's address, `name@domain`.
+pub struct JoinAccept {
+    /// The account's address, `name@domain`.
     pub address: String,
-    /// The [`JoinTicket::hash`] of the guest pass.
+    /// The [`JoinTicket::hash`] of the ticket.
     #[serde(with = "serde_with::As::<crate::B64>")]
     pub ticket: Vec<u8>,
-    /// Seconds the pass lasts from `at`.
+    /// Seconds a guest pass lasts from `at`; 0 for a ticket that is no
+    /// guest pass.
+    #[serde(default, skip_serializing_if = "is_zero")]
     pub seconds: u32,
-    /// Unix time the device signed, which is when the pass starts.
+    /// The ticket is listen-only.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub listener: bool,
+    /// Unix time the device signed, which is when a guest pass starts.
     pub at: u64,
     #[serde(with = "serde_with::As::<crate::B64>")]
     pub signature: Vec<u8>,
 }
 
-impl GuestAccept {
+fn is_zero(n: &u32) -> bool {
+    *n == 0
+}
+
+impl JoinAccept {
     /// What is signed.
     pub fn signed_message(
         room: &str,
         address: &str,
         ticket: &[u8],
         seconds: u32,
+        listener: bool,
         at: u64,
     ) -> Vec<u8> {
-        let (name, domain) = split_address(address);
-        let address = address_key(name, domain.unwrap_or_default());
         keys::signed(
-            "guest pass",
+            "join accept",
             &[
                 room.as_bytes(),
-                address.as_bytes(),
+                account_key(address).as_bytes(),
                 ticket,
                 &seconds.to_be_bytes(),
+                &[u8::from(listener)],
                 &at.to_be_bytes(),
             ],
         )
     }
 
-    /// Unix time the pass ends.
+    /// Whether the ticket is a guest pass.
+    pub fn is_guest(&self) -> bool {
+        self.seconds > 0
+    }
+
+    /// Unix time a guest pass ends.
     pub fn until(&self) -> u64 {
         self.at.saturating_add(u64::from(self.seconds))
     }
 
     /// Whether this is the signature of the account whose identity key
-    /// is `identity_key`, for a pass to `room` of a length a pass can
-    /// have.
+    /// is `identity_key`, for joining `room`, with a guest pass of a
+    /// length a pass can have if it is one.
     pub fn holds(&self, room: &str, identity_key: &[u8]) -> bool {
-        self.seconds > 0
-            && self.seconds <= MOST_GUEST_SECONDS
+        self.seconds <= MOST_GUEST_SECONDS
             && split_address(&self.address).1.is_some()
             && keys::verify(
                 identity_key,
-                &Self::signed_message(room, &self.address, &self.ticket, self.seconds, self.at),
+                &Self::signed_message(
+                    room,
+                    &self.address,
+                    &self.ticket,
+                    self.seconds,
+                    self.listener,
+                    self.at,
+                ),
                 &self.signature,
             )
     }
 
     /// Whether a device whose clock says `now` takes the guest out of
-    /// the group on this: the pass is over, and has not been over for
-    /// longer than [`GUEST_ENDED_SECONDS`]. The signature is checked
-    /// apart ([`GuestAccept::holds`]).
+    /// the group on this: it is a guest pass, the pass is over, and has
+    /// not been over for longer than [`GUEST_ENDED_SECONDS`]. The
+    /// signature is checked apart ([`JoinAccept::holds`]).
     pub fn ended(&self, now: u64) -> bool {
         let until = self.until();
-        until <= now.saturating_add(GUEST_ACCEPT_SKEW)
+        self.is_guest()
+            && until <= now.saturating_add(GUEST_ACCEPT_SKEW)
             && now <= until.saturating_add(GUEST_ENDED_SECONDS)
+    }
+}
+
+/// Most seconds between the time a ticket's maker signed it
+/// ([`TicketRecord::made`]) and the clock of the server that keeps it.
+pub const TICKET_MADE_SKEW: u64 = 300;
+
+/// A join ticket as its maker's device signed it, with the account's
+/// identity key: the hash, every term, who made it and when. The
+/// channel's server keeps it ([`RoomRequest::CreateTicket`]) and hands
+/// it to whoever joins with the ticket ([`RoomEvent::Opened`]), whose
+/// device puts it into the change that brings it into the encrypted
+/// group ([`JoinNote`]). Every member's device checks it there against
+/// the group's own list of members, which no server can write: so no
+/// server makes a ticket in a member's name, and none changes a term.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TicketRecord {
+    /// The [`JoinTicket::hash`].
+    #[serde(with = "serde_with::As::<crate::B64>")]
+    pub hash: Vec<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_in: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub uses: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub guest: Option<u32>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub listener: bool,
+    /// The address of the account that made it.
+    pub by: String,
+    /// Unix time its maker signed it.
+    pub made: u64,
+    #[serde(with = "serde_with::As::<crate::B64>")]
+    pub signature: Vec<u8>,
+}
+
+impl TicketRecord {
+    /// The terms the record names.
+    pub fn terms(&self) -> TicketTerms {
+        TicketTerms {
+            label: self.label.clone(),
+            expires_in: self.expires_in,
+            uses: self.uses,
+            guest: self.guest,
+            listener: self.listener,
+        }
+    }
+
+    /// What the maker signs: the room, its own address, the hash,
+    /// every term by name and the time.
+    pub fn signed_message(
+        room: &str,
+        by: &str,
+        hash: &[u8],
+        terms: &TicketTerms,
+        made: u64,
+    ) -> Vec<u8> {
+        keys::signed(
+            "join ticket",
+            &[
+                room.as_bytes(),
+                account_key(by).as_bytes(),
+                hash,
+                terms.words().as_bytes(),
+                &made.to_be_bytes(),
+            ],
+        )
+    }
+
+    /// Whether this is a ticket for `room` that the account whose
+    /// identity key is `identity_key` signed, with terms a ticket can
+    /// have, written as they are kept.
+    pub fn holds(&self, room: &str, identity_key: &[u8]) -> bool {
+        let terms = self.terms();
+        terms
+            .clone()
+            .checked()
+            .is_ok_and(|checked| checked == terms)
+            && split_address(&self.by).1.is_some()
+            && keys::verify(
+                identity_key,
+                &Self::signed_message(room, &self.by, &self.hash, &terms, self.made),
+                &self.signature,
+            )
+    }
+
+    /// Whether `accept` is for this ticket with these terms.
+    pub fn fits(&self, accept: &JoinAccept) -> bool {
+        accept.ticket == self.hash
+            && accept.seconds == self.guest.unwrap_or(0)
+            && accept.listener == self.listener
+    }
+}
+
+/// Most bytes of a [`JoinNote`] as it is written.
+pub const MAX_JOIN_NOTE: usize = 2048;
+
+/// What a device says in the change that brings it into a room's
+/// encrypted group, in the clear part that the change's signature
+/// covers (MLS authenticated data): the ticket it joined an
+/// invite-only channel with, as its maker signed it. It is sealed with
+/// the room's key like the rest of the change, so no server reads it.
+///
+/// Every member's device reads it when it applies the change. If the
+/// channel's server says the account joined with a ticket, in the
+/// account's own signed words ([`JoinAccept`]), the ticket here must be
+/// that one, signed by a member of the group at that moment, or by one
+/// of the channel's staff, who may make tickets under the channel's
+/// rules. Otherwise the device takes the newcomer out of the group.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct JoinNote {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ticket: Option<TicketRecord>,
+}
+
+impl JoinNote {
+    /// The note as it goes into the change: nothing at all for a note
+    /// that says nothing.
+    pub fn to_bytes(&self) -> Vec<u8> {
+        match &self.ticket {
+            None => Vec::new(),
+            Some(_) => serde_json::to_vec(self).expect("a join note is plain data"),
+        }
+    }
+
+    /// Reads a note. Nothing, too much, or something unreadable is a
+    /// note that says nothing.
+    pub fn from_bytes(bytes: &[u8]) -> JoinNote {
+        if bytes.is_empty() || bytes.len() > MAX_JOIN_NOTE {
+            return JoinNote::default();
+        }
+        serde_json::from_slice(bytes).unwrap_or_default()
     }
 }
 
@@ -1007,7 +1169,7 @@ pub struct GuestInfo {
     /// What the guest's device signed to join. Members' devices go by
     /// this, not by `until`, when the pass ends.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub accept: Option<GuestAccept>,
+    pub accept: Option<JoinAccept>,
 }
 
 /// Most contact tickets one account has open at once.
@@ -1173,15 +1335,6 @@ pub enum ContactTicketAnswer {
     },
 }
 
-/// What a channel's staff sign to make a join ticket whose hash is
-/// `hash` with `terms`, as the action of
-/// [`keys::channel_admin_message`]. It names every term, so a server
-/// that passes the request on cannot take the guest pass, the
-/// listen-only, the number of uses or the end off a ticket, or put its
-/// own on.
-pub fn ticket_create_action(hash: &[u8], terms: &TicketTerms) -> String {
-    format!("ticket create {} {}", to_b64(hash), terms.words())
-}
 /// What a channel's admins sign to list its join tickets.
 pub const TICKET_LIST_ACTION: &str = "ticket list";
 /// What a channel's admins sign to revoke its join ticket `id`.
@@ -1390,7 +1543,7 @@ pub struct ChannelLink {
     pub maker: Option<String>,
     /// The ticket is a guest pass for this many seconds from joining:
     /// written `?guest=SECONDS`. Whoever follows the link is shown it,
-    /// and their device signs for it ([`GuestAccept`]). Only with a
+    /// and their device signs for it ([`JoinAccept`]). Only with a
     /// ticket.
     pub guest: Option<u32>,
     /// The ticket is listen-only: written `?listen=1`. Shown to whoever
@@ -2969,22 +3122,28 @@ pub enum RoomRequest {
     /// keeps it as written. The terms are checked as
     /// [`TicketTerms::checked`] checks them. Any member may make one
     /// unless the channel's rules say otherwise
-    /// ([`moderation::Policy::no_member_invites`]). `signature` is one
-    /// of the channel's staff's over [`ticket_create_action`], which
-    /// names the hash and every term: a ticket from an account on the
-    /// channel's staff counts only with it, so a server that passes the
-    /// request on changes nothing of a staff member's ticket, and makes
-    /// none in a staff member's name. A signature that does not fit the
-    /// terms sent is refused. Answered with
-    /// [`RoomEvent::TicketCreated`], or an `Error` naming `room` and
-    /// `create_ticket`.
+    /// ([`moderation::Policy::no_member_invites`]), and a guest or a
+    /// Listener makes none.
+    ///
+    /// `signature` is the maker's own, with the account's identity
+    /// key, over the room, its address, the hash, every term and the
+    /// time `made` ([`TicketRecord::signed_message`]), and `made` is
+    /// within [`TICKET_MADE_SKEW`] of the server's clock: the server
+    /// takes no ticket without one. It checks the signature of an
+    /// account on the channel's staff against the channel's roster. It
+    /// cannot check a plain member's, whose key it does not have, and
+    /// keeps it for the members' devices, which can
+    /// ([`JoinNote`]). So a server that passes the request on changes
+    /// no term, and makes no ticket in anyone's name that lets someone
+    /// stay. Answered with [`RoomEvent::TicketCreated`], or an `Error`
+    /// naming `room` and `create_ticket`.
     ///
     /// With `guest` the ticket is a guest pass: whoever joins with it
     /// is a member for that many seconds from joining (at most
     /// [`MOST_GUEST_SECONDS`]), and then the server puts the account
     /// out ([`RoomEvent::GuestEnded`], [`RoomEvent::GuestsEnded`]). The
     /// server takes a guest only with the guest's own signature for
-    /// the pass ([`GuestAccept`], in [`RoomRequest::Open`]).
+    /// the pass ([`JoinAccept`], in [`RoomRequest::Open`]).
     ///
     /// With `listener` the ticket is listen-only: whoever joins with it
     /// is a Listener, who hears and reads and is refused the floor and
@@ -3007,6 +3166,9 @@ pub enum RoomRequest {
         guest: Option<u32>,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         listener: bool,
+        /// Unix time the maker's device signed.
+        #[serde(default)]
+        made: u64,
         #[serde(
             default,
             skip_serializing_if = "Option::is_none",
@@ -3093,12 +3255,15 @@ pub enum RoomRequest {
     /// none, and one it sends is not counted. A refusal is
     /// [`RoomEvent::TicketRefused`].
     ///
-    /// With a ticket that is a guest pass, `accept` is the account's
-    /// signature for it: for this room, this account, this ticket and
-    /// the seconds the ticket gives, signed within
-    /// [`GUEST_ACCEPT_SKEW`] of the server's clock with the identity
-    /// key the account publishes. Without one that fits, the server
-    /// refuses with [`TicketRefusal::Terms`] and counts no use.
+    /// With a ticket, `accept` is the account's signature for joining
+    /// with it ([`JoinAccept`]): for this room, this account, this
+    /// ticket, the seconds a guest pass gives and whether it is
+    /// listen-only, signed within [`GUEST_ACCEPT_SKEW`] of the
+    /// server's clock with the identity key the account publishes.
+    /// Without one that fits, the server refuses with
+    /// [`TicketRefusal::Terms`] and counts no use. `Opened` then
+    /// carries the ticket as its maker signed it, for the device to
+    /// put into its join ([`JoinNote`]).
     Open {
         room: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -3116,7 +3281,7 @@ pub enum RoomRequest {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         ticket: Option<JoinTicket>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        accept: Option<GuestAccept>,
+        accept: Option<JoinAccept>,
     },
     /// Stop following a room.
     Leave { room: String },
@@ -3476,6 +3641,12 @@ pub enum RoomEvent {
         /// with the last one this device has to know whether to catch up.
         #[serde(default)]
         last: u64,
+        /// The join ticket this open used, as its maker signed it
+        /// ([`JoinNote`]). Also given to an account that joined with a
+        /// ticket before and whose devices have sent no group change
+        /// since, so a join that was cut short can be made again.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ticket: Option<TicketRecord>,
     },
     /// A channel's admins or rules changed.
     ChannelChanged {
@@ -3550,18 +3721,20 @@ pub enum RoomEvent {
     /// joined with a listen-only ticket: after `Opened` when there is
     /// anyone, and to the room whenever it changes. A guest reads its
     /// own end here, and each guest comes with what its device signed
-    /// to join ([`GuestInfo::accept`]). `listeners` is the server's
-    /// word: it refuses those accounts the floor and their messages,
-    /// and an account named here knows why. Devices show it, and drop
-    /// nothing on it: they drop only what comes from a Listener the
-    /// channel's signed rules list
-    /// ([`moderation::Policy::listeners`]).
+    /// to join ([`GuestInfo::accept`]). `listeners` holds what each
+    /// Listener's device signed to join with its listen-only ticket.
+    /// The server refuses those accounts the floor and their messages.
+    /// A member's device takes nothing from one of them either, as it
+    /// takes nothing from a Listener the channel's signed rules list
+    /// ([`moderation::Policy::listeners`]): but only on the account's
+    /// own signature ([`JoinAccept::holds`]), never on the server's
+    /// word, so a server silences nobody.
     Passes {
         room: String,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         guests: Vec<GuestInfo>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        listeners: Vec<String>,
+        listeners: Vec<JoinAccept>,
     },
     /// This account is a Listener in the channel: its request for the
     /// floor, its message or its nudge was refused.
@@ -3570,8 +3743,8 @@ pub enum RoomEvent {
     /// put them out. `accepted` holds what each of their devices signed
     /// to join. A member's device takes one of them out of the
     /// encrypted group, as it does someone the rules ban, only if that
-    /// signature is the guest's own ([`GuestAccept::holds`]), its time
-    /// is over by the device's own clock ([`GuestAccept::ended`]), and
+    /// signature is the guest's own ([`JoinAccept::holds`]), its time
+    /// is over by the device's own clock ([`JoinAccept::ended`]), and
     /// the channel's rules have not made the guest a member since
     /// ([`moderation::Policy::kept`]). It takes out nobody on the
     /// channel's staff. The server's word alone puts nobody out of the
@@ -3580,7 +3753,7 @@ pub enum RoomEvent {
         room: String,
         who: Vec<String>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        accepted: Vec<GuestAccept>,
+        accepted: Vec<JoinAccept>,
     },
     /// This account's guest pass for the channel ended: its connections
     /// are put out, and it opens the channel again only with a new join
@@ -3619,12 +3792,16 @@ pub enum RoomEvent {
     /// Your `Create` or `Commit` was turned away, usually because another
     /// came first. Fetch and try again.
     Rejected { room: String, reason: String },
-    /// Someone else's commit was accepted.
+    /// Someone else's commit was accepted. `accept` is what the account
+    /// whose device sent it signed when it joined the channel with a
+    /// join ticket, if it did ([`JoinAccept`], [`JoinNote`]).
     Committed {
         room: String,
         epoch: u64,
         #[serde(with = "serde_with::As::<crate::B64>")]
         commit: Vec<u8>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        accept: Option<JoinAccept>,
     },
     /// A note posted in the room by connection `from`.
     Posted {
@@ -3783,6 +3960,9 @@ pub struct RoomCommit {
     pub epoch: u64,
     #[serde(with = "serde_with::As::<crate::B64>")]
     pub commit: Vec<u8>,
+    /// As in [`RoomEvent::Committed`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accept: Option<JoinAccept>,
 }
 
 /// Bytes as base64url without padding, in JSON; padding is accepted when
@@ -5545,10 +5725,10 @@ mod tests {
             json.contains(r#""ticket_refused""#) && json.contains(r#""used_up""#),
             "{json}"
         );
-        // What the staff sign names the hash and every term.
+        // What the maker signs names every term.
         assert_eq!(
-            ticket_create_action(&[0xff; 2], &TicketTerms::default()),
-            "ticket create __8 expires=no uses=no guest=no listener=no label="
+            TicketTerms::default().words(),
+            "expires=no uses=no guest=no listener=no label="
         );
         let terms = TicketTerms {
             label: Some("for Sam".into()),
@@ -5558,8 +5738,8 @@ mod tests {
             listener: true,
         };
         assert_eq!(
-            ticket_create_action(&[0xff; 2], &terms),
-            "ticket create __8 expires=3600 uses=1 guest=7200 listener=yes label=Zm9yIFNhbQ"
+            terms.words(),
+            "expires=3600 uses=1 guest=7200 listener=yes label=Zm9yIFNhbQ"
         );
         // So no two sets of terms are signed as the same words.
         for other in [
@@ -5584,9 +5764,10 @@ mod tests {
                 ..terms.clone()
             },
         ] {
+            assert_ne!(other.words(), terms.words());
             assert_ne!(
-                ticket_create_action(&[0xff; 2], &other),
-                ticket_create_action(&[0xff; 2], &terms)
+                TicketRecord::signed_message("r", "kim@example.org", &[0xff; 2], &other, 5),
+                TicketRecord::signed_message("r", "kim@example.org", &[0xff; 2], &terms, 5)
             );
         }
         assert_eq!(ticket_revoke_action(7), "ticket revoke 7");
@@ -5666,43 +5847,56 @@ mod tests {
     }
 
     #[test]
-    fn a_guest_signs_for_its_own_pass() {
+    fn an_account_signs_for_the_ticket_it_joins_with() {
         use ed25519_dalek::{Signer, SigningKey};
         let key = SigningKey::from_bytes(&[7; 32]);
         let public = key.verifying_key().to_bytes();
-        let sign = |room: &str, address: &str, ticket: &[u8], seconds: u32, at: u64| GuestAccept {
-            address: address.into(),
-            ticket: ticket.to_vec(),
-            seconds,
-            at,
-            signature: key
-                .sign(&GuestAccept::signed_message(
-                    room, address, ticket, seconds, at,
-                ))
-                .to_bytes()
-                .to_vec(),
-        };
-        let accept = sign("r", "Sam@Example.net", &[1; 32], 3600, 1_700_000_000);
+        let sign =
+            |room: &str, address: &str, ticket: &[u8], seconds: u32, listener: bool, at: u64| {
+                JoinAccept {
+                    address: address.into(),
+                    ticket: ticket.to_vec(),
+                    seconds,
+                    listener,
+                    at,
+                    signature: key
+                        .sign(&JoinAccept::signed_message(
+                            room, address, ticket, seconds, listener, at,
+                        ))
+                        .to_bytes()
+                        .to_vec(),
+                }
+            };
+        let accept = sign("r", "Sam@Example.net", &[1; 32], 3600, false, 1_700_000_000);
         assert!(accept.holds("r", &public));
+        assert!(accept.is_guest());
         assert_eq!(accept.until(), 1_700_003_600);
-        // For this room, this account, this ticket, this length and
-        // this moment only, and by this key only.
+        // For this room, this account, this ticket, this length, this
+        // kind and this moment only, and by this key only.
         assert!(!accept.holds("other", &public));
         assert!(!accept.holds("r", &[9; 32]));
         for changed in [
-            GuestAccept {
+            JoinAccept {
                 address: "kim@example.net".into(),
                 ..accept.clone()
             },
-            GuestAccept {
+            JoinAccept {
                 ticket: vec![2; 32],
                 ..accept.clone()
             },
-            GuestAccept {
+            JoinAccept {
                 seconds: 7200,
                 ..accept.clone()
             },
-            GuestAccept {
+            JoinAccept {
+                seconds: 0,
+                ..accept.clone()
+            },
+            JoinAccept {
+                listener: true,
+                ..accept.clone()
+            },
+            JoinAccept {
                 at: 1_700_000_001,
                 ..accept.clone()
             },
@@ -5710,7 +5904,7 @@ mod tests {
             assert!(!changed.holds("r", &public), "{changed:?}");
         }
         // The address is compared as addresses are.
-        let spelled = GuestAccept {
+        let spelled = JoinAccept {
             address: "sam@example.net".into(),
             ..accept.clone()
         };
@@ -5718,12 +5912,26 @@ mod tests {
         // No pass is longer than a pass can be, and none is for a bare
         // name.
         assert!(
-            !sign("r", "sam@example.net", &[1; 32], MOST_GUEST_SECONDS + 1, 5).holds("r", &public)
+            !sign(
+                "r",
+                "sam@example.net",
+                &[1; 32],
+                MOST_GUEST_SECONDS + 1,
+                false,
+                5
+            )
+            .holds("r", &public)
         );
-        assert!(!sign("r", "sam@example.net", &[1; 32], 0, 5).holds("r", &public));
-        assert!(!sign("r", "sam", &[1; 32], 60, 5).holds("r", &public));
+        assert!(!sign("r", "sam", &[1; 32], 60, false, 5).holds("r", &public));
+        // A ticket that is no guest pass is signed for too, and one
+        // that is listen-only.
+        let plain = sign("r", "sam@example.net", &[1; 32], 0, false, 5);
+        assert!(plain.holds("r", &public) && !plain.is_guest());
+        assert!(!plain.ended(5) && !plain.ended(5 + GUEST_ENDED_SECONDS));
+        let listens = sign("r", "sam@example.net", &[1; 32], 0, true, 5);
+        assert!(listens.holds("r", &public) && listens.listener);
 
-        // A device acts on it from its end, for a day.
+        // A device acts on a guest pass from its end, for a day.
         let until = accept.until();
         assert!(!accept.ended(until - GUEST_ACCEPT_SKEW - 1));
         assert!(accept.ended(until - GUEST_ACCEPT_SKEW));
@@ -5732,7 +5940,7 @@ mod tests {
         assert!(!accept.ended(until + GUEST_ENDED_SECONDS + 1));
 
         // As it is written.
-        let json = serde_json::to_string(&GuestAccept {
+        let json = serde_json::to_string(&JoinAccept {
             signature: vec![0xff; 2],
             ticket: vec![0xff; 2],
             ..accept
@@ -5742,6 +5950,178 @@ mod tests {
             json,
             r#"{"address":"Sam@Example.net","ticket":"__8","seconds":3600,"at":1700000000,"signature":"__8"}"#
         );
+        let json = serde_json::to_string(&JoinAccept {
+            signature: vec![0xff; 2],
+            ticket: vec![0xff; 2],
+            ..listens
+        })
+        .unwrap();
+        assert_eq!(
+            json,
+            r#"{"address":"sam@example.net","ticket":"__8","listener":true,"at":5,"signature":"__8"}"#
+        );
+    }
+
+    #[test]
+    fn a_ticket_is_signed_by_its_maker_with_every_term() {
+        use ed25519_dalek::{Signer, SigningKey};
+        let key = SigningKey::from_bytes(&[7; 32]);
+        let public = key.verifying_key().to_bytes();
+        let record = |room: &str, by: &str, terms: &TicketTerms, made: u64| TicketRecord {
+            hash: vec![1; 32],
+            label: terms.label.clone(),
+            expires_in: terms.expires_in,
+            uses: terms.uses,
+            guest: terms.guest,
+            listener: terms.listener,
+            by: by.into(),
+            made,
+            signature: key
+                .sign(&TicketRecord::signed_message(
+                    room, by, &[1; 32], terms, made,
+                ))
+                .to_bytes()
+                .to_vec(),
+        };
+        let terms = TicketTerms {
+            label: Some("for Sam".into()),
+            expires_in: Some(3600),
+            uses: Some(1),
+            guest: Some(7200),
+            listener: true,
+        };
+        let signed = record("r", "Kim@Example.org", &terms, 1_700_000_000);
+        assert!(signed.holds("r", &public));
+        assert_eq!(signed.terms(), terms);
+        // For this room, by this key, and with nothing changed.
+        assert!(!signed.holds("other", &public));
+        assert!(!signed.holds("r", &[9; 32]));
+        for changed in [
+            TicketRecord {
+                hash: vec![2; 32],
+                ..signed.clone()
+            },
+            TicketRecord {
+                label: None,
+                ..signed.clone()
+            },
+            TicketRecord {
+                expires_in: None,
+                ..signed.clone()
+            },
+            TicketRecord {
+                uses: Some(2),
+                ..signed.clone()
+            },
+            TicketRecord {
+                guest: None,
+                ..signed.clone()
+            },
+            TicketRecord {
+                listener: false,
+                ..signed.clone()
+            },
+            TicketRecord {
+                by: "sam@example.org".into(),
+                ..signed.clone()
+            },
+            TicketRecord {
+                made: 1_700_000_001,
+                ..signed.clone()
+            },
+        ] {
+            assert!(!changed.holds("r", &public), "{changed:?}");
+        }
+        // The maker's address is compared as addresses are.
+        assert!(
+            TicketRecord {
+                by: "kim@example.org".into(),
+                ..signed.clone()
+            }
+            .holds("r", &public)
+        );
+        // Terms no ticket can have are not held to, signed or not, and
+        // nobody without a whole address makes one.
+        let long = TicketTerms {
+            guest: Some(MOST_GUEST_SECONDS + 1),
+            ..terms.clone()
+        };
+        assert!(!record("r", "kim@example.org", &long, 5).holds("r", &public));
+        assert!(!record("r", "kim", &terms, 5).holds("r", &public));
+
+        // What the account that joins signs is for these terms.
+        let accept = JoinAccept {
+            address: "sam@example.net".into(),
+            ticket: vec![1; 32],
+            seconds: 7200,
+            listener: true,
+            at: 5,
+            signature: Vec::new(),
+        };
+        assert!(signed.fits(&accept));
+        for other in [
+            JoinAccept {
+                ticket: vec![2; 32],
+                ..accept.clone()
+            },
+            JoinAccept {
+                seconds: 0,
+                ..accept.clone()
+            },
+            JoinAccept {
+                listener: false,
+                ..accept.clone()
+            },
+        ] {
+            assert!(!signed.fits(&other), "{other:?}");
+        }
+
+        // As it is written, and as it goes into a join.
+        let plain = TicketRecord {
+            hash: vec![0xff; 2],
+            label: None,
+            expires_in: None,
+            uses: None,
+            guest: None,
+            listener: false,
+            by: "kim@example.org".into(),
+            made: 5,
+            signature: vec![0xff; 2],
+        };
+        assert_eq!(
+            serde_json::to_string(&plain).unwrap(),
+            r#"{"hash":"__8","by":"kim@example.org","made":5,"signature":"__8"}"#
+        );
+        assert!(JoinNote::default().to_bytes().is_empty());
+        assert_eq!(JoinNote::from_bytes(&[]), JoinNote::default());
+        let note = JoinNote {
+            ticket: Some(signed.clone()),
+        };
+        let bytes = note.to_bytes();
+        assert!(bytes.len() < MAX_JOIN_NOTE);
+        assert_eq!(JoinNote::from_bytes(&bytes), note);
+        // Too long, or not a note, says nothing.
+        assert_eq!(JoinNote::from_bytes(b"{"), JoinNote::default());
+        assert_eq!(
+            JoinNote::from_bytes(&vec![b' '; MAX_JOIN_NOTE + 1]),
+            JoinNote::default()
+        );
+        // The longest ticket there is fits.
+        let longest = TicketRecord {
+            label: Some("\u{10ffff}".repeat(MAX_TICKET_LABEL)),
+            expires_in: Some(u32::MAX),
+            uses: Some(u32::MAX),
+            guest: Some(u32::MAX),
+            by: format!("{}@{}", "a".repeat(64), "b".repeat(255)),
+            made: u64::MAX,
+            signature: vec![0xff; 64],
+            ..signed
+        };
+        let bytes = JoinNote {
+            ticket: Some(longest),
+        }
+        .to_bytes();
+        assert!(bytes.len() <= MAX_JOIN_NOTE, "{}", bytes.len());
     }
 
     #[test]
@@ -5754,11 +6134,12 @@ mod tests {
             uses: Some(1),
             guest: Some(3600),
             listener: false,
+            made: 0,
             signature: None,
         };
         assert_eq!(
             serde_json::to_string(&create).unwrap(),
-            r#"{"type":"create_ticket","room":"r","hash":"__8","uses":1,"guest":3600}"#
+            r#"{"type":"create_ticket","room":"r","hash":"__8","uses":1,"guest":3600,"made":0}"#
         );
         // A ticket written before guest passes is no guest pass.
         let plain: RoomRequest =
@@ -5789,10 +6170,11 @@ mod tests {
             .unwrap(),
             r#"{"type":"guests_ended","room":"r","who":["sam@example.net"]}"#
         );
-        let accept = GuestAccept {
+        let accept = JoinAccept {
             address: "sam@example.net".into(),
             ticket: vec![0xff; 2],
             seconds: 3600,
+            listener: false,
             at: 1_700_000_000,
             signature: vec![0xff; 2],
         };
@@ -5857,11 +6239,12 @@ mod tests {
             uses: None,
             guest: None,
             listener: true,
-            signature: None,
+            made: 5,
+            signature: Some(vec![0xff; 2]),
         };
         assert_eq!(
             serde_json::to_string(&create).unwrap(),
-            r#"{"type":"create_ticket","room":"r","hash":"__8","listener":true}"#
+            r#"{"type":"create_ticket","room":"r","hash":"__8","listener":true,"made":5,"signature":"__8"}"#
         );
         let plain: RoomRequest =
             serde_json::from_str(r#"{"type":"create_ticket","room":"r","hash":"__8"}"#).unwrap();
@@ -5876,10 +6259,17 @@ mod tests {
             serde_json::to_string(&RoomEvent::Passes {
                 room: "r".into(),
                 guests: Vec::new(),
-                listeners: vec!["sam@example.net".into()],
+                listeners: vec![JoinAccept {
+                    address: "sam@example.net".into(),
+                    ticket: vec![0xff; 2],
+                    seconds: 0,
+                    listener: true,
+                    at: 5,
+                    signature: vec![0xff; 2],
+                }],
             })
             .unwrap(),
-            r#"{"type":"passes","room":"r","listeners":["sam@example.net"]}"#
+            r#"{"type":"passes","room":"r","listeners":[{"address":"sam@example.net","ticket":"__8","listener":true,"at":5,"signature":"__8"}]}"#
         );
         assert_eq!(
             serde_json::to_string(&RoomEvent::ListenOnly { room: "r".into() }).unwrap(),
@@ -6516,6 +6906,7 @@ mod tests {
                 commits: vec![RoomCommit {
                     epoch: 1,
                     commit: vec![9],
+                    accept: None,
                 }],
                 group_info: None,
             },
@@ -6540,6 +6931,7 @@ mod tests {
                 }),
                 retention: Retention::NONE,
                 last: 4,
+                ticket: None,
             },
         ];
         let wrap = |event| ServerMessage::Room { event };

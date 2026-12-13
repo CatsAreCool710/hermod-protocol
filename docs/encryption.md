@@ -614,18 +614,35 @@ record of staff actions.
 
 Any member may make a ticket unless the channel's rules say that only
 its staff do (`no_member_invites`), which only the channel's
-Admins and Owners set: the server then takes a ticket only with a
-staff member's signature. That signature names the ticket's hash and
-every one of its terms (how long it lasts, how many it lets in,
-whether it is a guest pass and for how long, whether it is listen-only,
-and its label), and a ticket from an account on the channel's staff
-counts only with it. A server that passes a staff member's request on
-therefore cannot change the terms, or make a ticket in that member's
-name. The channel's Admins and Owners list the open
+Admins and Owners set. The maker's device signs the ticket with the
+account's identity key: its hash and every one of its terms (how long
+it lasts, how many it lets in, whether it is a guest pass and for how
+long, whether it is listen-only, and its label), with the room, the
+maker's address and the time. The server takes no ticket without a
+signature, and checks a staff member's against the signed staff list.
+
+The members' devices check every ticket's signature themselves. A new
+member's device signs for the ticket it joins with (`accept` in
+`open`), gets the ticket's signed record from the server, and puts the
+record into the change that brings it into the encrypted group, under
+its own signature and sealed with the room's key. A member's device
+that applies the change keeps the newcomer only if the record is for
+the ticket the newcomer signed for, and was signed by an account that
+had a device in the group just before, or is on the signed staff list,
+with the identity key the device knows that account by, and that
+account may make tickets under the rules. Otherwise it takes the
+newcomer out of the group, as it does someone the rules ban. So a
+server that passes a member's requests on cannot make a ticket in that
+member's name, staff or not, and cannot change a ticket's terms: the
+members' devices put out whoever joins with it. `protocol.md` has the
+rule in full, and what it leaves to the hosting server.
+
+The channel's Admins and Owners list the open
 tickets and revoke one or all of them. Revoking changes no key, bans
-nobody, and leaves the members where they are. A channel that moves to
-a new key starts with no tickets: those of its old room do not open the
-new one.
+nobody, and leaves the members where they are. A ticket is revoked
+when its maker leaves the channel, is removed or is banned. A channel
+that moves to a new key starts with no tickets: those of its old room
+do not open the new one.
 
 ### Guest passes
 
@@ -642,9 +659,9 @@ whose time does not end, with a signature the server checks
 
 A link to a guest pass says that it is one, and for how long
 (`?guest=SECONDS`), and the app says so as it joins. The guest's
-device then signs for the pass with the account's identity key
-(`accept` in `open`): this account joins this room as a guest for this many
-seconds from now, with the ticket of this hash. The server takes a
+device signs for the pass with the account's identity key, as it does
+for any ticket (`accept` in `open`): this account joins this room as a
+guest for this many seconds from now, with the ticket of this hash. The server takes a
 guest only with that signature, checks it against the key the account
 publishes, keeps it with the membership, and hands it to the channel's
 members, with `passes` and again with `guests_ended`.
@@ -717,15 +734,24 @@ it.
 
 A join ticket can be **listen-only**: whoever joins with it is a
 Listener from the first moment, and the link says so (`?listen=1`). No
-Admin's device may be connected then to sign rules, so the server
-keeps that with the membership, holds the account to it, and tells the
-room (`passes`). That list is the server's word, not the staff's.
-Devices show it, and the account's own device knows from it why it is
-refused. No device drops anything on it: a server could otherwise
-silence a member by naming them. To have the members' devices hold a
-ticket's Listener to it, an Admin or Owner lists the account in the
-rules. `clear_listener`, signed, has the server forget that the account
-joined with a listen-only ticket.
+Admin's device may be connected then to sign rules. The joining
+device's own signature for the ticket says that it is listen-only, and
+the ticket's maker signed that term. The server keeps the joiner's
+signature with the membership, holds the account to it, and hands it
+to the room (`passes`). Each member's device holds the account to it
+on that signature, which it checks against the account's identity
+key, and never on the server's word alone: a server cannot silence a
+member by naming them. A device keeps the signature while it has the
+room open, so a server that stops naming the account frees nobody on
+the devices that saw it. A device that never got the signature, from
+`passes` or with the change that brought the account into the group,
+does not hold the account to it: there the hosting server's refusal is
+what stands.
+
+`clear_listener`, signed, has the server forget that the account
+joined with a listen-only ticket. The Admin's device then signs rules
+that list the account under `kept` with the time, and devices no
+longer hold the account to a signature from before that time.
 
 ### Moving a channel to a new key
 

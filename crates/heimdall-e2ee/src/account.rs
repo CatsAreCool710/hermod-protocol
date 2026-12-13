@@ -198,24 +198,54 @@ impl AccountSecret {
         heimdall_proto::keys::remote_admin_field(at, &signature)
     }
 
-    /// Signs for a guest pass to `room` ([`heimdall_proto::GuestAccept`]):
-    /// this account, at `address`, joins as a guest for `seconds` from
-    /// `at` with the ticket whose hash is `ticket`.
-    pub fn sign_guest_accept(
+    /// Signs for joining `room` with a join ticket
+    /// ([`heimdall_proto::JoinAccept`]): this account, at `address`,
+    /// joins at `at` with the ticket whose hash is `ticket`, as a guest
+    /// for `seconds` if that is not 0, and as a Listener if `listener`.
+    pub fn sign_join_accept(
         &self,
         room: &str,
         address: &str,
         ticket: &[u8],
         seconds: u32,
+        listener: bool,
         at: u64,
-    ) -> heimdall_proto::GuestAccept {
-        let message =
-            heimdall_proto::GuestAccept::signed_message(room, address, ticket, seconds, at);
-        heimdall_proto::GuestAccept {
+    ) -> heimdall_proto::JoinAccept {
+        let message = heimdall_proto::JoinAccept::signed_message(
+            room, address, ticket, seconds, listener, at,
+        );
+        heimdall_proto::JoinAccept {
             address: address.to_string(),
             ticket: ticket.to_vec(),
             seconds,
+            listener,
             at,
+            signature: self.identity().sign(&message).to_bytes().to_vec(),
+        }
+    }
+
+    /// Signs a join ticket this account, at `address`, makes for `room`
+    /// at `made`: its hash and every term
+    /// ([`heimdall_proto::TicketRecord`]).
+    pub fn sign_ticket(
+        &self,
+        room: &str,
+        address: &str,
+        hash: &[u8],
+        terms: &heimdall_proto::TicketTerms,
+        made: u64,
+    ) -> heimdall_proto::TicketRecord {
+        let message =
+            heimdall_proto::TicketRecord::signed_message(room, address, hash, terms, made);
+        heimdall_proto::TicketRecord {
+            hash: hash.to_vec(),
+            label: terms.label.clone(),
+            expires_in: terms.expires_in,
+            uses: terms.uses,
+            guest: terms.guest,
+            listener: terms.listener,
+            by: address.to_string(),
+            made,
             signature: self.identity().sign(&message).to_bytes().to_vec(),
         }
     }
