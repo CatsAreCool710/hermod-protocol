@@ -5430,16 +5430,15 @@ mod tests {
             assert!(bad.parse::<ChannelLink>().is_err(), "{bad}");
         }
 
-        // Names with characters that mean something in URLs or forms, a
-        // line break, and a long name all read back exactly.
+        // Names with characters that mean something in URLs or forms,
+        // and the longest name a link holds, all read back exactly.
         for name in [
             "Tom & Jerry",
             "C++ fans",
             "100% + more",
             "a/b?c#d",
-            "two\nlines",
             "Caf\u{e9} \u{130}stanbul \u{1f600}",
-            &"long name ".repeat(40),
+            &"long nam".repeat(MAX_LINK_NAME_CHARS / 8),
         ] {
             let link = ChannelLink {
                 domain: "example.org".into(),
@@ -5452,6 +5451,22 @@ mod tests {
             let text = link.to_string();
             assert!(!text.contains(['\n', ' ', '&', '+']), "{text}");
             assert_eq!(text.parse::<ChannelLink>().unwrap(), link, "{text}");
+        }
+        // A name with a line break in it, or a longer one, is written
+        // without either showing in the link, and is not read back: no
+        // channel has such a name.
+        for name in ["two\nlines".to_string(), "long name ".repeat(40)] {
+            let text = ChannelLink {
+                domain: "example.org".into(),
+                name: name.trim().to_string(),
+                key: Some([3; 32]),
+                ticket: None,
+                local: false,
+                maker: None,
+            }
+            .to_string();
+            assert!(!text.contains(['\n', ' ']), "{text}");
+            assert!(text.parse::<ChannelLink>().is_err(), "{text}");
         }
         // A plus sign written into a link by hand stays a plus sign.
         let typed: ChannelLink = "heimdall://channel/example.org/a+b%26c".parse().unwrap();
