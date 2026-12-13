@@ -516,6 +516,37 @@ possible.
 Account and room keys, the keys derived from them, the linking key and the
 audio base keys are wiped from memory when no longer used.
 
+## Contact links
+
+An account chooses whose contact requests reach it: anyone, people on
+its own server, or nobody new. Its devices apply that, since the server
+cannot read a request. A **contact link** lets its holder past the
+choice: `heimdall://contact/DOMAIN/NAME#TICKET`.
+
+The ticket is 16 random bytes that the account's device makes, as for a
+join ticket. The device tells its own server only the ticket's hash
+(`contact_tickets`, `create`), with how long the ticket lasts, how many
+people it lets send a request, and a label if the person gave one. The
+server keeps the hash with the account, and never the ticket. An account
+has at most 100 open contact tickets, lists them, and revokes one or all
+of them.
+
+Whoever follows the link puts the ticket in the contact request, inside
+the sealed and signed note. No server on the way sees it, the sender's
+included. When a request arrives that the account's choice would drop,
+and it holds a ticket, the receiving device asks its own server whether
+the ticket holds (`contact_tickets`, `use`, with the sender's address).
+The server hashes it, compares the hash in constant time with each one
+the account has, and counts one use for that sender: asking again about
+the same sender, from this device or another of the account's, counts
+nothing more. A ticket that has expired, has no use left or is not
+known is refused, and the device then drops the request as it would
+have. The sender is not told either way.
+
+A ticket gets nobody past a block. The server sees a ticket once, when
+it is checked, and never writes a ticket or its hash to a log or to its
+audit record.
+
 ## Safety words
 
 Two contacts can check that nobody sits between them by comparing safety

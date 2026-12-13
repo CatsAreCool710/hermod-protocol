@@ -424,7 +424,10 @@ pub struct Invite {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub profile: Option<ProfileShare>,
     /// For an invite-only channel: a join ticket for `to`, which lets
-    /// one account in. Signed with the rest.
+    /// one account in. For a contact request: a contact ticket of
+    /// `to`'s, from a contact link ([`heimdall_proto::ContactLink`]),
+    /// which `to`'s device has its own server check. Signed with the
+    /// rest.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ticket: Option<heimdall_proto::JoinTicket>,
     signature: String,

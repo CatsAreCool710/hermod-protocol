@@ -757,6 +757,168 @@ pub struct TicketInfo {
     pub used: u32,
 }
 
+/// Most contact tickets one account has open at once.
+pub const MOST_CONTACT_TICKETS: u32 = 100;
+
+/// A link that lets its holder send one account a contact request,
+/// whatever that account takes requests from otherwise: written
+/// `heimdall://contact/DOMAIN/NAME#TICKET`. The ticket is a
+/// [`JoinTicket`] the account's device made; it is in the fragment,
+/// which browsers and servers do not send on. Whoever follows the link
+/// puts the ticket in the sealed contact request, so no server on the
+/// way sees it. The receiver's device asks its own server whether the
+/// ticket holds ([`ContactTicketRequest::Use`]). Its `Debug` shows
+/// nothing of the ticket.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ContactLink {
+    pub domain: String,
+    /// The account's name on that server.
+    pub name: String,
+    pub ticket: JoinTicket,
+}
+
+impl ContactLink {
+    /// The address of the account the link is for.
+    pub fn address(&self) -> String {
+        format!("{}@{}", self.name, self.domain)
+    }
+}
+
+impl std::fmt::Debug for ContactLink {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ContactLink")
+            .field("domain", &self.domain)
+            .field("name", &self.name)
+            .finish_non_exhaustive()
+    }
+}
+
+/// What follows `heimdall://` in a contact link.
+const CONTACT_LINK: &str = "contact";
+
+impl std::fmt::Display for ContactLink {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let segment = |s: &str| percent_encoding::utf8_percent_encode(s, LINK_SEGMENT).to_string();
+        write!(
+            f,
+            "heimdall://{CONTACT_LINK}/{}/{}#{}",
+            segment(&self.domain),
+            segment(&self.name),
+            self.ticket.to_text()
+        )
+    }
+}
+
+impl std::str::FromStr for ContactLink {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<ContactLink, String> {
+        let bad = || "That is not a Heimdall contact link.".to_string();
+        let url = url::Url::parse(s.trim()).map_err(|_| bad())?;
+        if url.scheme() != "heimdall" || url.host_str() != Some(CONTACT_LINK) {
+            return Err(bad());
+        }
+        let parts = url
+            .path_segments()
+            .ok_or_else(bad)?
+            .map(|p| {
+                percent_encoding::percent_decode_str(p)
+                    .decode_utf8()
+                    .map(|s| s.into_owned())
+                    .map_err(|_| bad())
+            })
+            .collect::<Result<Vec<String>, String>>()?;
+        let [domain, name] = parts.as_slice() else {
+            return Err(bad());
+        };
+        let (domain, name) = (domain.trim().to_lowercase(), name.trim().to_string());
+        // One account's address, and nothing else.
+        if domain.is_empty()
+            || name.is_empty()
+            || name.contains('@')
+            || typed_address(&format!("{name}@{domain}")).is_err()
+        {
+            return Err(bad());
+        }
+        let ticket = url
+            .fragment()
+            .and_then(JoinTicket::from_text)
+            .ok_or_else(bad)?;
+        Ok(ContactLink {
+            domain,
+            name,
+            ticket,
+        })
+    }
+}
+
+/// What an account asks about its contact tickets
+/// ([`ClientMessage::ContactTickets`]). A contact ticket lets whoever
+/// holds it send the account a contact request that the account's
+/// devices show whatever requests they take otherwise. The server keeps
+/// its hash, never the ticket, as for a join ticket.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "do", rename_all = "snake_case")]
+pub enum ContactTicketRequest {
+    /// Keep a ticket whose [`JoinTicket::hash`] is `hash`. It lasts
+    /// `expires_in` seconds if given (at most [`MOST_TICKET_SECONDS`])
+    /// and lets `uses` people send a request if given (at most
+    /// [`MOST_TICKET_USES`]). `label` is the account's own note, at
+    /// most [`MAX_TICKET_LABEL`] characters. Answered with
+    /// [`ContactTicketAnswer::Created`], or an `Error`: an account has
+    /// at most [`MOST_CONTACT_TICKETS`] open.
+    Create {
+        #[serde(with = "serde_with::As::<crate::B64>")]
+        hash: Vec<u8>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        label: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        expires_in: Option<u32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        uses: Option<u32>,
+    },
+    /// The tickets that still let someone send a request.
+    List,
+    /// Revoke ticket `id`, or every ticket.
+    Revoke {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        id: Option<u64>,
+    },
+    /// A contact request from the account at address `from` came with
+    /// `ticket`: does it hold? The server counts one use for each
+    /// sender, however often and from however many of the account's
+    /// devices it is asked about that sender. Answered with
+    /// [`ContactTicketAnswer::Checked`].
+    Use { ticket: JoinTicket, from: String },
+}
+
+/// The server's answer about an account's contact tickets
+/// ([`ServerMessage::ContactTickets`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "did", rename_all = "snake_case")]
+pub enum ContactTicketAnswer {
+    /// The ticket whose hash is `hash` is kept, and listed as `id`.
+    Created {
+        id: u64,
+        #[serde(with = "serde_with::As::<crate::B64>")]
+        hash: Vec<u8>,
+    },
+    List {
+        tickets: Vec<TicketInfo>,
+    },
+    /// How many were revoked.
+    Revoked {
+        count: u32,
+    },
+    /// Whether the ticket that came with the request from `from` holds:
+    /// `refused` says why not.
+    Checked {
+        from: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        refused: Option<TicketRefusal>,
+    },
+}
+
 /// What a channel's staff sign to make a join ticket whose hash is
 /// `hash`, as the action of [`keys::channel_admin_message`].
 pub fn ticket_create_action(hash: &[u8]) -> String {
@@ -1333,6 +1495,10 @@ pub enum ClientMessage {
     /// ([`ServerMessage::LocalAccount`]). Refused with an `Error` when
     /// the server's admins set it: only they change it back.
     SetLocalAccount { on: bool },
+    /// Make, list, revoke or check the account's contact tickets
+    /// ([`ContactTicketRequest`], [`ContactLink`]). Answered with
+    /// [`ServerMessage::ContactTickets`].
+    ContactTickets { request: ContactTicketRequest },
     /// Publish the account's profile (its display name and status
     /// message), sealed with the account's profile key, which only its
     /// devices, contacts and fellow members hold, and signed inside the
@@ -1659,6 +1825,10 @@ pub enum ServerMessage {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         locked: bool,
     },
+    /// Answer to [`ClientMessage::ContactTickets`].
+    ContactTickets {
+        answer: ContactTicketAnswer,
+    },
     /// Answer to `SetProfile`: the sealed profile is kept.
     ProfileSaved,
     /// Whom the account takes no notes from ([`ClientMessage::Block`]):
@@ -1938,6 +2108,10 @@ impl std::fmt::Debug for ClientMessage {
             ClientMessage::SetLocalAccount { on } => {
                 f.debug_struct("SetLocalAccount").field("on", on).finish()
             }
+            ClientMessage::ContactTickets { request } => f
+                .debug_struct("ContactTickets")
+                .field("request", request)
+                .finish(),
             ClientMessage::SetProfile { data } => f
                 .debug_struct("SetProfile")
                 .field("data", &data.len())
@@ -2144,6 +2318,10 @@ impl std::fmt::Debug for ServerMessage {
                 .debug_struct("LocalAccount")
                 .field("on", on)
                 .field("locked", locked)
+                .finish(),
+            ServerMessage::ContactTickets { answer } => f
+                .debug_struct("ContactTickets")
+                .field("answer", answer)
                 .finish(),
             ServerMessage::Blocked { people, domains } => f
                 .debug_struct("Blocked")
@@ -4610,6 +4788,109 @@ mod tests {
         assert_eq!(
             serde_json::to_string(&SortOrder::OnlineFirst).unwrap(),
             r#""online_first""#
+        );
+    }
+
+    #[test]
+    fn a_contact_link_names_one_account_and_keeps_its_ticket_out_of_sight() {
+        let ticket = JoinTicket::random();
+        let link = ContactLink {
+            domain: "example.org".into(),
+            name: "kim".into(),
+            ticket: ticket.clone(),
+        };
+        let text = link.to_string();
+        assert_eq!(
+            text,
+            format!("heimdall://contact/example.org/kim#{}", ticket.to_text())
+        );
+        assert_eq!(text.parse::<ContactLink>().unwrap(), link);
+        assert_eq!(link.address(), "kim@example.org");
+        assert!(!format!("{link:?}").contains(&ticket.to_text()));
+        // The domain reads back in lower case, and spaces around are
+        // nothing.
+        let typed: ContactLink = format!(
+            "  heimdall://contact/Example.ORG/kim#{}  ",
+            ticket.to_text()
+        )
+        .parse()
+        .unwrap();
+        assert_eq!(typed, link);
+        for bad in [
+            "heimdall://contact/example.org/kim".to_string(),
+            "heimdall://contact/example.org/kim#short".to_string(),
+            format!("heimdall://contact/example.org#{}", ticket.to_text()),
+            format!(
+                "heimdall://contact/example.org/kim/more#{}",
+                ticket.to_text()
+            ),
+            format!(
+                "heimdall://contact/example.org/kim%40x#{}",
+                ticket.to_text()
+            ),
+            format!("heimdall://channel/example.org/kim#{}", ticket.to_text()),
+            format!("https://contact/example.org/kim#{}", ticket.to_text()),
+        ] {
+            assert_eq!(
+                bad.parse::<ContactLink>().unwrap_err(),
+                "That is not a Heimdall contact link.",
+                "{bad}"
+            );
+        }
+
+        // The requests, as they are written, and no ticket in a `Debug`.
+        let create = ClientMessage::ContactTickets {
+            request: ContactTicketRequest::Create {
+                hash: vec![1, 2, 3],
+                label: Some("Choir".into()),
+                expires_in: Some(3600),
+                uses: None,
+            },
+        };
+        assert_eq!(
+            serde_json::to_string(&create).unwrap(),
+            r#"{"type":"contact_tickets","request":{"do":"create","hash":"AQID","label":"Choir","expires_in":3600}}"#
+        );
+        let check = ClientMessage::ContactTickets {
+            request: ContactTicketRequest::Use {
+                ticket: ticket.clone(),
+                from: "sam@example.net".into(),
+            },
+        };
+        assert!(!format!("{check:?}").contains(&ticket.to_text()));
+        let json = serde_json::to_string(&check).unwrap();
+        assert_eq!(serde_json::from_str::<ClientMessage>(&json).unwrap(), check);
+        let revoke_all: ClientMessage =
+            serde_json::from_str(r#"{"type":"contact_tickets","request":{"do":"revoke"}}"#)
+                .unwrap();
+        assert_eq!(
+            revoke_all,
+            ClientMessage::ContactTickets {
+                request: ContactTicketRequest::Revoke { id: None }
+            }
+        );
+        let checked = ServerMessage::ContactTickets {
+            answer: ContactTicketAnswer::Checked {
+                from: "sam@example.net".into(),
+                refused: Some(TicketRefusal::Expired),
+            },
+        };
+        assert_eq!(
+            serde_json::to_string(&checked).unwrap(),
+            r#"{"type":"contact_tickets","answer":{"did":"checked","from":"sam@example.net","refused":"expired"}}"#
+        );
+        let held: ServerMessage = serde_json::from_str(
+            r#"{"type":"contact_tickets","answer":{"did":"checked","from":"sam@example.net"}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            held,
+            ServerMessage::ContactTickets {
+                answer: ContactTicketAnswer::Checked {
+                    from: "sam@example.net".into(),
+                    refused: None
+                }
+            }
         );
     }
 

@@ -213,6 +213,14 @@ sends `/inbox` to `example.net`:
 - The sending server answers its device with `delivered`, or with an
   error that says why the note did not go.
 
+A contact request that follows a contact link
+(`heimdall://contact/DOMAIN/NAME#TICKET`) carries the link's ticket
+inside the sealed note. Nothing about it is in `/inbox`: only the
+receiving account's own server is asked whether the ticket holds, by
+the receiving device. A link to a local account works for accounts of
+its own server only, as every note from another server for a local
+account is refused.
+
 An account blocks a person or a whole server with `block`:
 
 ```json
