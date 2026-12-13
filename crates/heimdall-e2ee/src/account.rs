@@ -200,45 +200,51 @@ impl AccountSecret {
 
     /// Signs for joining `room` with a join ticket
     /// ([`heimdall_proto::JoinAccept`]): this account, at `address`,
-    /// joins at `at` with the ticket whose hash is `ticket`, as a guest
-    /// for `seconds` if that is not 0, and as a Listener if `listener`.
+    /// joins at `at` with `ticket`, as a guest for `seconds` if that is
+    /// not 0, and as a Listener if `listener`. The ticket signs too,
+    /// with the key that follows from it: proof that this device holds
+    /// it.
     pub fn sign_join_accept(
         &self,
         room: &str,
         address: &str,
-        ticket: &[u8],
+        ticket: &heimdall_proto::JoinTicket,
         seconds: u32,
         listener: bool,
         at: u64,
     ) -> heimdall_proto::JoinAccept {
-        let message = heimdall_proto::JoinAccept::signed_message(
-            room, address, ticket, seconds, listener, at,
-        );
-        heimdall_proto::JoinAccept {
+        use heimdall_proto::JoinAccept;
+        let hash = ticket.hash();
+        let message = JoinAccept::signed_message(room, address, &hash, seconds, listener, at);
+        let proof = JoinAccept::proof_message(room, address, &hash, seconds, listener, at);
+        JoinAccept {
             address: address.to_string(),
-            ticket: ticket.to_vec(),
+            ticket: hash.to_vec(),
             seconds,
             listener,
             at,
             signature: self.identity().sign(&message).to_bytes().to_vec(),
+            proof: ticket.prove(&proof),
         }
     }
 
-    /// Signs a join ticket this account, at `address`, makes for `room`
-    /// at `made`: its hash and every term
+    /// Signs the join ticket `ticket` that this account, at `address`,
+    /// makes for `room` at `made`: its hash, its key and every term
     /// ([`heimdall_proto::TicketRecord`]).
     pub fn sign_ticket(
         &self,
         room: &str,
         address: &str,
-        hash: &[u8],
+        ticket: &heimdall_proto::JoinTicket,
         terms: &heimdall_proto::TicketTerms,
         made: u64,
     ) -> heimdall_proto::TicketRecord {
+        let (hash, key) = (ticket.hash(), ticket.key());
         let message =
-            heimdall_proto::TicketRecord::signed_message(room, address, hash, terms, made);
+            heimdall_proto::TicketRecord::signed_message(room, address, (&hash, &key), terms, made);
         heimdall_proto::TicketRecord {
             hash: hash.to_vec(),
+            key,
             label: terms.label.clone(),
             expires_in: terms.expires_in,
             uses: terms.uses,

@@ -553,17 +553,24 @@ server passes `channel_suspended` on to the device.
 
 An invite-only channel takes a new member only with a join ticket.
 `create_ticket` makes one for a `room` the connection has open: `hash`
-is the hash of a ticket the device made, with its terms, each optional:
+is the hash of a ticket the device made, and `key` is the ticket's
+public key (below), with its terms, each optional:
 `expires_in` (seconds, at most 366 days), `uses` (1 to 100,000),
 `label` (at most 64 characters on one line), `guest` (seconds, at most
 30 days) and `listener`. Every server and app checks the terms with the
 same code, `TicketTerms::checked`. Any member may send it, unless the
 channel's rules have `no_member_invites`.
 
+A ticket has a key of its own: an Ed25519 key whose seed is a SHA-256
+over the label `join ticket key` and the ticket. Whoever holds the
+ticket can sign with it. `key` is its public half. It tells nothing
+about the ticket.
+
 The maker's device signs the ticket, whoever makes it. `made` is the
 Unix time by the device's clock, and `signature` is by the account's
 identity key over the label `join ticket`, the room, the maker's
-address as servers compare addresses, the hash, the terms written
+address as servers compare addresses, the hash, the ticket's key, the
+terms written
 `expires=N uses=N guest=N listener=yes label=LABEL` (with `no` for a
 term that is not set, and the label base64url), and `made`, in the
 form every signed structure has (`keys::signed`). The signature names
@@ -691,43 +698,58 @@ in it is signed and nothing names who declined. An app takes it only
 for a request it made and still waits on, with that request's token,
 and forgets the request.
 
-`open` carries the `ticket` (base64url) for an account that is not a
-member yet. The server counts one use and answers `opened`. Without a
-good ticket it answers `ticket_refused` with the `room` and `why`:
-`needed`, `unknown`, `expired`, `used_up` or `terms`. An account that
-is a member, which it stays for 365 days after it last opened the
-channel, or is on its staff, needs no ticket, and one it sends is not
-counted. A ticket lets one account in once. An account that is no
-member any more, because it left, was kicked, or stayed away for 365
-days, and sends a ticket it joined with before, is answered `used_up`,
-and no use is counted. Between servers the server that hosts the
-channel checks the ticket: the other server passes `open` on with the
-ticket and keeps no copy of it.
-
-The joining device signs for the ticket. `open` carries `accept`:
+No request carries a ticket, and no server ever sees one. An account
+that is not a member yet joins with what its device signed for the
+ticket. `open` carries it as `accept`:
 
 ```json
 {"address":"sam@example.net","ticket":"HASH","seconds":3600,
- "listener":true,"at":1700000000,"signature":"..."}
+ "listener":true,"at":1700000000,"signature":"...","proof":"..."}
 ```
 
-`seconds` is the length of a guest pass and is left out for a ticket
-that is none. `listener` is there for a listen-only ticket. The
-signature is by the account's identity key, over the label `join
-accept`, the room, the address as servers compare addresses, the
-ticket's hash, the seconds, whether it is listen-only, and the time,
-in the form every signed structure has. The server that hosts the
-channel takes a new member by a ticket only if `accept` is for this
-room, this account, this ticket and the ticket's own terms, was signed
-within 300 seconds of the server's clock, and checks out against the
-identity key the account publishes. Otherwise it answers
-`ticket_refused` with `terms` and counts no use. For an account of
-another server it asks that server for the key, as for any lookup.
+`ticket` is the ticket's hash. `seconds` is the length of a guest pass
+and is left out for a ticket that is none. `listener` is there for a
+listen-only ticket. There are two signatures over the same fields: the
+room, the address as servers compare addresses, the ticket's hash, the
+seconds, whether it is listen-only, and the time, in the form every
+signed structure has.
+
+- `signature` is by the account's identity key, under the label `join
+  accept`. The account agrees to the ticket's terms.
+- `proof` is by the ticket's key, under the label `join proof`. The
+  device holds the ticket.
+
+The server that hosts the channel finds the ticket by the hash. It
+takes a new member only if `proof` checks out against the ticket's
+`key`, and `accept` is for this room, this account and the ticket's
+own terms, was signed within 300 seconds of the server's clock, and
+checks out against the identity key the account publishes. For an
+account of another server it asks that server for the key, as for any
+lookup. It then counts one use and answers `opened`. Otherwise it
+answers `ticket_refused` with the `room` and `why`, and counts no use:
+
+| `why` | Meaning |
+|---|---|
+| `needed` | The account is not a member and sent no `accept`. |
+| `unknown` | The channel has no such ticket, or `proof` is not by the ticket's key. |
+| `expired` | The ticket lasted until a time that has passed. |
+| `used_up` | The ticket let in as many accounts as it was made for, or this account joined with it before. |
+| `terms` | `accept` does not fit the ticket's terms, the account or the time, or its `signature` does not check out. |
+
+An account that is a member, which it stays for 365 days after it last
+opened the channel, or is on its staff, needs no ticket, and an
+`accept` it sends is not counted. A ticket lets one account in once.
+An account that is no member any more, because it left, was kicked, or
+stayed away for 365 days, and signs for a ticket it joined with
+before, is answered `used_up`. Between servers the server that hosts
+the channel checks all of this: the other server passes `open` on with
+`accept` as it came.
 
 The server keeps `accept` and the ticket's record with the membership.
 `opened` carries both for such an account, at every open: `ticket`,
-the record, with the ticket's `hash`, its terms, `by` (the maker's
-address), `made` and the maker's `signature`, and `accept`. The device
+the record, with the ticket's `hash` and `key`, its terms, `by` (the
+maker's address), `made` and the maker's `signature`, and `accept`.
+The device
 puts both into every change that brings it into the encrypted group,
 as that change's authenticated data: JSON,
 `{"ticket":{...},"accept":{...}}`, at most 2,048 bytes, under the
@@ -741,13 +763,15 @@ it to judge the join.
 
 In a room that a channel moved to, the ticket a device shows is the
 one the move carried. The Admin whose device moves a channel to an
-invite-only room signs a ticket record for the new room, with no terms
-and a hash that no ticket has, and puts it into the sealed move note
-as `pass`, beside the new key. Only the members of the group the
-channel leaves can open the note. Each keeps the record with the
-channel, and its devices show it as `ticket` in the new room for as
-long as the channel is there. The record a member joined the old room
-with names the old room, and counts for nothing in the new one.
+invite-only room makes a ticket for the new room, with no terms, and
+signs its record. It puts both into the sealed move note as `pass`,
+beside the new key: `{"ticket":"...","record":{...}}`. No server is
+told of this ticket. Only the members of the group the channel leaves
+can open the note. Each keeps the pass with the channel. In the new
+room its devices sign an `accept` for the ticket and show it with the
+record, for as long as the channel is there. The record a member
+joined the old room with names the old room, and counts for nothing in
+the new one.
 
 A member's device judges every device that comes into the group of an
 invite-only channel by a change of its own. It keeps the newcomer
@@ -767,17 +791,18 @@ Anyone else stays only if all of this holds:
 - the maker may make such a ticket: the maker is on the staff if the
   rules have `no_member_invites`, is no guest, and if the maker is a
   Listener the ticket is listen-only;
-- for a guest pass or a listen-only ticket, the change carries an
-  `accept` that is for this room, checks out against the identity key
-  in the newcomer's credential, and names the record's hash and terms.
-  For another ticket, an `accept` in the change must do the same if
-  there is one.
+- the change carries an `accept` that is for this room and this
+  account, checks out against the identity key in the newcomer's
+  credential, names the record's hash and terms, and has a `proof`
+  that checks out against the record's `key`.
 
 Otherwise the device takes the newcomer out of the group, as it does
 someone the rules ban, and tells its user why. So the key of an
 invite-only channel alone gets nobody into its group, whatever the
-server that hosts the channel lets in, and a ticket that a server made
-up in a member's name lets nobody stay.
+server that hosts the channel lets in. A ticket that a server made up
+in a member's name lets nobody stay. Nor does a real ticket's record,
+which the server that hosts the channel has: without the ticket itself
+nobody can make the `proof`.
 
 What this means for members:
 

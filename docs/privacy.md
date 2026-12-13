@@ -347,8 +347,9 @@ the account's devices, since the inbox is the account's own.
   is in them.
 - That an invite-only channel exists, its staff and rules, and who is
   in it while connected, but not its name. Invites to it are sealed.
-  For each join ticket it keeps a hash of the ticket, who made it, its
-  label as written, when it ends and how many uses it has left. It
+  For each join ticket it keeps a hash of the ticket and the public
+  half of the ticket's key, who made it, its label as written, when it
+  ends and how many uses it has left. It never sees the ticket. It
   learns that a ticket was used to join the room, and by which account,
   when that account joins. For a guest it also keeps what the guest's
   device signed to join, until the pass is over: that the account

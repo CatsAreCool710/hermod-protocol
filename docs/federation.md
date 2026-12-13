@@ -452,11 +452,10 @@ compared, the domain in lower case) and `at` as 8 bytes, big-endian
   hub, or later.
 - `watch` is never passed on: push watches stay with the device's own
   server.
-- A join ticket (`ticket`) and what the device signed to join
-  (`accept`) are passed on as they came, for the hub to check. The
-  device's own server sees the ticket in passing. It keeps it nowhere
-  and logs none of it. The ticket lets nobody in without the room's
-  key, which no server is sent.
+- What the device signed to join with a join ticket (`accept`) is
+  passed on as it came, for the hub to check. It names the ticket by
+  its hash. Neither server is sent the ticket itself, or the room's
+  key.
 
 The answer is the usual `opened`. Its `last` is the newest item the
 device's own server keeps for the room, numbered by that server.

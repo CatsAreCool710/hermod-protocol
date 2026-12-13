@@ -601,26 +601,31 @@ note that names nobody.
 The key alone lets nobody new in. A new member needs a **join ticket**
 as well: 16 random bytes that the inviting device makes and keeps to
 itself. The device tells the channel's server only the ticket's hash
-(SHA-256 over a label and the ticket), with how long the ticket lasts,
-how many accounts it lets in, and a label if the person gave one. The
-server keeps the hash with the room's id, who made the ticket, the
-label as written, the expiry and the uses left. Members invite others
+(SHA-256 over a label and the ticket) and the public half of the
+ticket's key (an Ed25519 key whose seed is a SHA-256 over another
+label and the ticket), with how long the ticket lasts, how many
+accounts it lets in, and a label if the person gave one. The server
+keeps the hash and the key with the room's id, who made the ticket,
+the label as written, the expiry and the uses left. Members invite
+others
 with a link, `heimdall://channel/DOMAIN/NAME#KEY.TICKET`, key and ticket
 both in the fragment, or with a sealed inbox invitation carrying the
 key, the channel's name and a ticket for one account, all signed.
 
-When an account that is not a member opens the room, it sends the
-ticket with its proof of the key. The server hashes it, compares the
-hash with those it keeps for the room without the time taken telling
-anything about them, and counts one use, in one step, so that two
-accounts cannot both take the last use. A ticket that has expired, has
-no use left, or is not known is refused, and so is no ticket at all. An
-account that is a member, which it stays for 365 days after it last
-opened the channel, or is on its staff, opens it without a ticket. A
-ticket lets one account in once: an account that left or was kicked
-does not come back with the ticket it joined with. The server sees a
-ticket when it is used, and learns from it only that it was used to
-join a room it knows by id. It never writes a ticket or its hash to a log or to its
+When an account that is not a member opens the room, its device signs
+for the ticket twice: with the account's identity key, and with the
+ticket's key. It sends that with its proof of the room's key, and
+never the ticket. The server finds the ticket by its hash, checks the
+second signature against the ticket's key, and counts one use, in one
+step, so that two accounts cannot both take the last use. A ticket
+that has expired, has no use left, or is not known is refused, and so
+is no ticket at all. An account that is a member, which it stays for
+365 days after it last opened the channel, or is on its staff, opens
+it without a ticket. A ticket lets one account in once: an account
+that left or was kicked does not come back with the ticket it joined
+with. No server ever sees a ticket. The server that hosts the channel
+learns only that the ticket with this hash was used to join a room it
+knows by id. It never writes a ticket's hash or key to a log or to its
 record of staff actions.
 
 Any member may make a ticket unless the channel's rules say that only
@@ -644,13 +649,17 @@ before, or is on the signed staff list with the key in its
 credential. Anyone else stays only if the record is for this room and
 was signed by an account that had a device in the group just before,
 or is on the signed staff list, with the identity key the device
-knows that account by, and that account may make such a ticket under
-the rules. Otherwise the device takes the newcomer out of the group,
-as it does someone the rules ban. So the key alone gets nobody into
-the group, whatever the hosting server lets in. A server that passes a
-member's requests on cannot make a ticket in that member's name, staff
-or not, and cannot change a ticket's terms: the members' devices put
-out whoever joins with it. A member who was kicked, or who has no
+knows that account by, that account may make such a ticket under
+the rules, and what the newcomer signed carries a signature by the
+ticket's own key. Otherwise the device takes the newcomer out of the
+group, as it does someone the rules ban. So the key alone gets nobody
+into the group, whatever the hosting server lets in. A server that
+passes a member's requests on cannot make a ticket in that member's
+name, staff or not, and cannot change a ticket's terms: the members'
+devices put out whoever joins with it. The hosting server has every
+ticket's record, and still lets nobody stay with one: only a device
+that holds the ticket itself can sign with the ticket's key. A member
+who was kicked, or who has no
 device left in the group, therefore needs a new invite link.
 `protocol.md` has the rule in full, and what it leaves to the hosting
 server.

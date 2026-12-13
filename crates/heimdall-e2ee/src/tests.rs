@@ -1673,13 +1673,30 @@ fn an_account_signs_tickets_and_joins() {
         listener: true,
         ..Default::default()
     };
-    let record = kim.sign_ticket("r", "kim@example.org", &[1; 32], &terms, 5);
+    let ticket = heimdall_proto::JoinTicket::random();
+    let record = kim.sign_ticket("r", "kim@example.org", &ticket, &terms, 5);
     assert!(record.holds("r", &kim.identity_key()));
     assert!(!record.holds("r", &AccountSecret::generate().identity_key()));
     assert_eq!(record.terms(), terms);
+    assert_eq!(record.hash, ticket.hash());
+    assert_eq!(record.key, ticket.key());
     let sam = AccountSecret::generate();
-    let accept = sam.sign_join_accept("r", "sam@example.net", &[1; 32], 3600, true, 9);
+    let accept = sam.sign_join_accept("r", "sam@example.net", &ticket, 3600, true, 9);
     assert!(accept.holds("r", &sam.identity_key()));
     assert!(!accept.holds("r", &kim.identity_key()));
     assert!(record.fits(&accept));
+    assert!(record.taken_with("r", &accept));
+    // Signed for another ticket, it is not taken with this one, though
+    // the terms are the same.
+    let other = heimdall_proto::JoinTicket::random();
+    let wrong = sam.sign_join_accept("r", "sam@example.net", &other, 3600, true, 9);
+    assert!(wrong.holds("r", &sam.identity_key()));
+    assert!(!record.taken_with("r", &wrong));
+    // Nor is one that names this ticket and was proved with another:
+    // what a server that knows the hash could put together.
+    let forged = heimdall_proto::JoinAccept {
+        ticket: record.hash.clone(),
+        ..wrong
+    };
+    assert!(record.fits(&forged) && !record.taken_with("r", &forged));
 }
