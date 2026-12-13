@@ -540,8 +540,10 @@ change a ticket's terms, and cannot make a ticket in the name of a
 member, staff or not, that the members' devices take.
 
 A ticket ends with its maker's place: when the maker leaves the
-channel, is removed, is banned, or is a guest whose pass ends, the
-server revokes the tickets that account made.
+channel, the channel's rules ban the account, or the server's staff
+block the account from the channel, the server revokes the tickets that
+account made. A kick ends no ticket: a kicked account is still a
+member.
 
 `create_ticket` is answered with `ticket_created` (`room`, `id`,
 `hash`). `list_tickets`
@@ -687,8 +689,9 @@ newcomer's own credential. The device then keeps the newcomer only if:
   or is on the channel's signed staff list, and the record's signature
   checks out against that account's identity key, from the group or
   from the staff list;
-- the maker may make tickets: on the staff if the rules have
-  `no_member_invites`, and otherwise not a Listener, and not a guest.
+- the maker may make such a ticket: the maker is on the staff if the
+  rules have `no_member_invites`, is no guest, and if the maker is a
+  Listener the ticket is listen-only.
 
 Otherwise the device takes the newcomer out of the group, as it does
 someone the rules ban. So a ticket that a server made up in a member's

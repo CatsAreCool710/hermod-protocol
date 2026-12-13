@@ -3642,9 +3642,10 @@ pub enum RoomEvent {
         #[serde(default)]
         last: u64,
         /// The join ticket this open used, as its maker signed it
-        /// ([`JoinNote`]). Also given to an account that joined with a
-        /// ticket before and whose devices have sent no group change
-        /// since, so a join that was cut short can be made again.
+        /// ([`JoinNote`]). Also given at every later open to an account
+        /// that joined with a ticket: each of its devices shows it when
+        /// it comes into the group, and a join that was cut short can
+        /// be made again.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         ticket: Option<TicketRecord>,
     },

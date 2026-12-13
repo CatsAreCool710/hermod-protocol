@@ -640,7 +640,8 @@ rule in full, and what it leaves to the hosting server.
 The channel's Admins and Owners list the open
 tickets and revoke one or all of them. Revoking changes no key, bans
 nobody, and leaves the members where they are. A ticket is revoked
-when its maker leaves the channel, is removed or is banned. A channel
+when its maker leaves the channel, is banned from it, or is blocked
+from it by the server's staff. A channel
 that moves to a new key starts with no tickets: those of its old room
 do not open the new one.
 
