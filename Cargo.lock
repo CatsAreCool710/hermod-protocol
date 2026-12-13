@@ -1292,6 +1292,7 @@ dependencies = [
  "sha2 0.10.9",
  "thiserror",
  "tls_codec",
+ "unicode-properties",
  "unicode-security",
  "url",
  "uuid",

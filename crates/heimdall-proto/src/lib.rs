@@ -69,6 +69,7 @@ pub mod moderation;
 pub mod names;
 pub mod report;
 pub mod security;
+pub mod text;
 
 pub use security::{PasskeyInfo, SecurityEvent, SecurityRequest, SecurityStatus};
 
