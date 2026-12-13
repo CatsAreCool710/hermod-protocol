@@ -67,17 +67,17 @@ Much of Heimdall's code and documentation is written with AI coding tools,
 mainly Claude, directed by its maintainer, a programmer who uses a screen
 reader every day. The maintainer reviews the AI's changes before they go in,
 and changes are formatted, linted and tested on Windows and Linux before
-they're committed. Security-sensitive parts are built on established
+they are committed. Security-sensitive parts are built on established
 libraries (OpenMLS, SFrame, OPAQUE, WebAuthn, SQLCipher and others) rather
 than written from scratch, and AI reviews of the design and code are run
 along the way, but none of that replaces an independent audit.
 
-AI can get things wrong in ways that aren't obvious, including in security
-code. If something looks wrong, reads oddly or doesn't work with your screen
-reader, please report it.
+AI can get things wrong in ways that are not obvious, including in
+security code. If something looks wrong, reads oddly or does not work with
+your screen reader, please report it.
 
-If software made with AI isn't for you, that's completely fine, and no hard
-feelings.
+If software made with AI is not for you, that is completely fine, and no
+hard feelings.
 
 ## License
 

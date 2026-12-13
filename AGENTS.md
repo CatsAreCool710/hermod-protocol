@@ -8,7 +8,7 @@ end-to-end encrypted push-to-talk system, and very experimental.
 
 - `crates/heimdall-proto`: the messages between apps and servers (serde
   JSON), keys, signed structures (`keys::signed`, tls_codec), channel
-  rules and admins (`moderation.rs`).
+  rules and staff (`moderation.rs`).
 - `crates/heimdall-e2ee`: end-to-end encryption on OpenMLS and SFrame:
   accounts, devices, rooms, profiles, who can hear.
 - `crates/heimdall-opaque`: OPAQUE password logins (opaque-ke).

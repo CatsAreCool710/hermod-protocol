@@ -76,10 +76,10 @@ the server invitation link and the one-time login link.
   typed and compared without case.
 - Channel names are up to 32 characters, with the PRECIS nickname profile
   (RFC 8266): nearly any text, spaces included, compared without case
-  after normalisation. A name has no `@` in it and does not start with
+  after normalization. A name has no `@` in it and does not start with
   `#` or `&`.
 - The rule for `@`, `#` and `&` holds for a name as typed, as stored
-  and as compared, for account names too. Normalisation turns a wide or
+  and as compared, for account names too. Normalization turns a wide or
   small form of a sign, such as U+FF20, into the sign itself, so those
   forms are refused where the sign is.
 - Domains are letters, digits, dots and hyphens, with an optional
@@ -156,8 +156,8 @@ and TLS 1.3.
 - Audio goes as QUIC datagrams (RFC 9221) both ways, so a lost frame is
   skipped, not waited for. Audio too large for a datagram goes on the
   stream. Datagrams may arrive before the stream message that starts their
-  turn, so a receiver keeps them a moment. A sender holds a stream message
-  until 60 ms after its last datagram, so the message ending a turn does
+  talk, so a receiver keeps them a moment. A sender holds a stream message
+  until 60 ms after its last datagram, so the message ending a talk does
   not overtake its audio.
 - New connections first get a QUIC Retry, and must log in within 15
   seconds.
@@ -242,7 +242,7 @@ every connection first:
 ```
 
 `seconds` is the server's guess at how long until it is back. It then ends
-any talk turn in progress, as if the talker had let go, and closes the
+any talk in progress, as if the talker had let go, and closes the
 connection: a WebSocket with close code 1001 (going away), a QUIC
 connection with application error code 1001.
 
@@ -271,9 +271,9 @@ These are the groups of messages in `ClientMessage` (client to server) and
 | Keys and devices | Publishing the account's identity key, device certificates and signed device list (`set_identity`, `set_device`, `set_device_list`); linking a new device with a code (`link_start`, `link_fetch`, `link_answer`); the sealed recovery copy (`recovery_put`, `recovery_get`). |
 | The vault and inbox | The account's lists and settings, sealed with its key (`vault_get`, `vault_put`, with version checks); sealed notes left by others, such as contact invitations (`inbox`, `inbox_ack`); the people and servers whose notes the account does not take (`block`, answered with `blocked`). |
 | Rooms | Everything about conversations, wrapped in `room` requests and events (below). |
-| Reports | Showing the server's admins a person or a channel (`report`, answered with `report_sent`), taking a report back (`report_withdraw`, `report_withdrawn`), the account's own reports (`sent_reports`), and being told once that the admins looked at one (`report_reviewed`). See [reports](#reports). |
+| Reports | Showing the server's staff a person or a channel (`report`, answered with `report_sent`), taking a report back (`report_withdraw`, `report_withdrawn`), the account's own reports (`sent_reports`), and being told once that the staff looked at one (`report_reviewed`). See [reports](#reports). |
 | Channel limits | How many channels the account has made on its server and still has, and how many it may have, for public and for invite-only channels apart (`channel_limits`, answered with `channel_limits`: `public` and `private`, each with `allowed`, `used` and `most`, where a `most` of 0 is no limit). A server counts only the channels its own accounts made on it. |
-| Echo | The built-in test contact, `Echo`, which plays a turn back (`echo_start`, `echo_end`). |
+| Echo | The built-in test contact, `Echo`, which plays back what you say (`echo_start`, `echo_end`). |
 | Push | UnifiedPush or Web Push subscriptions for phones that are not connected (`push_subscribe`, `push_unsubscribe`). |
 | Server invitations | Codes that let someone sign up (`invite`: create, list, revoke). |
 | Contact links | Tickets that let their holder send the account a contact request (`contact_tickets`, answered with `contact_tickets`). See [contact links](#contact-links). |
@@ -298,10 +298,10 @@ turn.
   devices. The server keeps the group's epoch, the commits that got it
   there and its latest GroupInfo, all sealed with the wrapping key, and
   accepts the first commit made in each epoch.
-- **Talk turns.** The client asks for the floor (`talk_start`, with a
+- **Talking.** The client asks for the floor (`talk_start`, with a
   sealed note of who is talking); the server grants it or says the room is
-  busy, and tells the others a turn started. Audio follows, then
-  `talk_end`. The server ends a turn past the talk limit and tells the
+  busy, and tells the others that someone started talking. Audio follows, then
+  `talk_end`. The server ends a talk past the talk time limit and tells the
   talker; a channel Admin may take the floor.
 - **Voice quality.** There are six qualities, each a constant bitrate:
   `ultra_low` (Codec2, 1,600 bit/s), `very_low` (Opus, 8 kbit/s), `low`
@@ -353,7 +353,7 @@ turn.
   the ones that count, and the talker's own server holds its people to
   them too.
 - **Messages, nudges and stored history.** Sealed text messages,
-  nudges, fetching stored history and missed voice turns, deleting stored
+  nudges, fetching stored history and missed voice messages, deleting stored
   items, and each conversation's history setting.
 - **Channels.** The directory of public channels, creating channels
   (public or invite-only, with their first signed rules so they start
@@ -370,9 +370,9 @@ all this is in the [privacy design](privacy.md).
 
 ### Reports
 
-A report shows the admins of the reporter's own server a person or
+A report shows the staff of the reporter's own server a person or
 a channel, and whatever was said that the reporter chose to copy out.
-The admins here are the server's staff: its Owners, Admins and
+The staff are the server's Owners, Admins and
 Moderators. The types are in `crates/heimdall-proto/src/report.rs`.
 
 ```json
@@ -408,14 +408,14 @@ Moderators. The types are in `crates/heimdall-proto/src/report.rs`.
 - `room` is the conversation the items were in, and `hub` the server
   that hosts it, if that is another.
 - `forward`, `forward_with_name` and `forward_note` say whether the
-  admins may pass the report on to another server, with the
+  staff may pass the report on to another server, with the
   reporter's address, and with the note
   ([Federation](federation.md#reports-across-servers)).
 
 A report holds plain text and plain audio only. It never holds a signed
 message, a signature, a key, an encrypted frame or a message id, so
 nothing in it can be checked against anyone's keys. It is a claim that
-the admins weigh, not proof of who said what. The admins see
+the staff weigh, not proof of who said what. The staff see
 the items the reporter chose and nothing else of the conversation. All
 the recordings in one report are at most 700 KiB together, which keeps
 the message under the frame limit.
@@ -436,7 +436,7 @@ server to do the same ([federation.md](federation.md), "Reports across servers")
 them: what each was about, its category, when, and whether it is
 `open`, `resolved` or `withdrawn`. When a staff member resolves a report,
 the server sends `report_reviewed` to the reporter's devices once, with
-the `id` and what it was about. It never says what the admins did.
+the `id` and what it was about. It never says what the staff did.
 
 Staff get the open reports in `admin_state`, oldest first and
 without the recordings: a voice item says how many bytes the server
@@ -449,7 +449,7 @@ on with `forward_report`.
 #### Reports to a channel's staff
 
 A channel's staff are the members on its signed roster: its Owners,
-Admins and Moderators. They are not the server's admins. A reporter may
+Admins and Moderators. They are not the server's staff. A reporter may
 send them the report too, for a person in their channel.
 
 The app writes a `ChannelReport` and seals one copy to each staff
@@ -870,7 +870,7 @@ and the record the kicked account holds names the room the channel
 left, so it counts for nothing in the new one.
 
 A device judges a join as it applies the change that made it, and not
-later. A device that comes into the group afterwards does not judge
+later. A device that comes into the group afterward does not judge
 the joins before its own, and nothing a server could hand it would
 let it do that without taking out members who joined properly. The
 record and `accept` say who made the ticket and who joined with it.
@@ -922,7 +922,7 @@ end. It carries the `signature` of an Admin or Owner over `guest keep
 ADDRESS`, and is answered with `passes` to the room. The Admin's device
 also signs new rules that list the account under `kept` with the time,
 so the old signature for the pass takes the account out of nothing
-afterwards, whatever a server says. An entry under `kept` stays for as
+afterward, whatever a server says. An entry under `kept` stays for as
 long as the list has room: the rules hold at most 200 entries, and
 whoever signs the rules when the list is full leaves out the oldest.
 

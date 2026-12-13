@@ -54,9 +54,9 @@ Logs hold logins and errors, never conversations.
 By default (`[logging] addresses = "failures"`) a client's IP address is
 logged only for failed logins, for tools like fail2ban; `"none"` drops even
 that. Rooms are never logged, and the sample nginx config turns its access
-log off for `/ws`. The app keeps
-its own diagnostic log on your computer only (File, Settings, Diagnostics:
-off, normal, detailed or everything), never with keys, passwords or audio.
+log off for `/ws`. The app keeps its own diagnostic log on your computer
+only (**File** > **Settings** > **Diagnostics**: off, normal, detailed or
+everything), never with keys, passwords or audio.
 
 ## Passwords
 
@@ -77,7 +77,7 @@ covers the steps.
 Each device keeps one connection to the server, logged in: QUIC first, or
 a WebSocket when UDP does not get through. Either way the server sees the
 device's IP address while it is connected, as any server does. It
-carries the vault, the inbox, linking devices, device certificates, admin
+carries the vault, the inbox, linking devices, device certificates, staff
 requests, the Echo test contact, and conversations: group changes,
 presence, talk and audio. Rooms open on it by proving the room's key (see
 Rooms), and the server knows whose connection it is.
@@ -101,24 +101,27 @@ Rooms), and the server knows whose connection it is.
   conversations or bring one back. Apps remember the newest version they
   saw for each contact and refuse an older list.
 - **Adding a device**: log in on the new device. It shows an 8-digit code.
-  On a device you already use, choose *File, Link a device* and type the code. The
-  two run SPAKE2 over the server with that code, and the old device sends
+  On a device you already use, choose **File** > **Link a device** and
+  type the code. The two devices
+  run SPAKE2 over the server with that code, and the old device sends
   the account secret encrypted with the key they agree on. The server only
   passes the messages on and, without the code, gets one guess at most; a
   wrong guess shows as a failed link.
 - **Recovery key**: twelve words shown once when the account is made (and
-  again whenever you create a new one, *File, Account, Keys and devices,
-  Create a new recovery key*).
+  again whenever you create a new one, **File** > **Account** > **Keys and
+  devices** > **Create a new recovery key**).
   Typed on a new device, they restore the account secret from a sealed copy
   the server keeps but cannot open. Keep them private: they do the same for
   anyone.
-- **Lost or stolen device**: on a device you still have, choose *File,
-  Account, Keys and devices, Change keys and unlink other devices*. A new account secret is made and your
-  lists are kept, sealed with it; every other device and browser is logged
+- **Lost or stolen device**: on a device you still have, choose **File** >
+  **Account** > **Keys and devices** > **Change keys and unlink other
+  devices**. A new account secret is made and your lists
+  are kept, sealed with it; every other device and browser is logged
   out and must be linked again; a new recovery key is made, since the old
   one may be with the lost device. Contacts are told your keys changed.
-- **No other device and no recovery key**: choose *Start over with new keys*. A new account secret is
-  made. Contacts and channels in the old vault are gone, and your contacts
+- **No other device and no recovery key**: choose **Start over with new
+  keys**. A new account secret is made.
+  Contacts and channels in the old vault are gone, and your contacts
   are told your keys changed (so your safety words change).
 - **Logging out** deletes the device's keys, its history and
   its certificate, and takes it off the device list. Others take it out
@@ -180,7 +183,7 @@ Rooms), and the server knows whose connection it is.
   members of each conversation inside the presence notes sealed for its
   group. So the server knows only the address; contacts and fellow members
   see the name and message. A device keeps the profiles it opened, so a
-  name still shows while its owner is offline.
+  name still shows while the person is offline.
 - Names and messages are shown as plain text on one line, cut to 64 and
   100 characters, with control characters taken out, as with other text
   that others send.
@@ -211,7 +214,7 @@ A room is one conversation: a channel, or two contacts.
 - A **room key** (32 bytes) belongs to each room. For two contacts it is
   random, made by whoever adds first, and passed in the invitation. For a
   public channel it comes from the channel's name and domain, so anyone
-  with an account can join. Names are normalised first (PRECIS, RFC
+  with an account can join. Names are normalized first (PRECIS, RFC
   8264: case, spacing and the different ways of writing the same letter),
   for accounts too, so a name that looks the same is the same.
 - From the room key come a **room auth key** (Ed25519) that proves
@@ -330,7 +333,7 @@ the account's devices, since the inbox is the account's own.
   what kind of thing happened, the reporter's note, and the items the
   reporter chose to copy in: words as plain text, and voice messages as
   plain audio files where the reporter included the recording. The
-  server's admins see those items and nothing else of the conversation. A
+  server's staff see those items and nothing else of the conversation. A
   report never holds a signed message, a signature or a key, so it
   proves nothing about who said what. The server keeps what a report
   held for a limited time after it is resolved or withdrawn, and a

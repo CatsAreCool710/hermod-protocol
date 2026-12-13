@@ -40,7 +40,7 @@ How to read the tables:
 | `invite` | `request` | A [server invitation request](#server-invitations). Answer: `invite_created` or `invites`. |
 | `push_subscribe` | `endpoint`, `p256dh`, `auth` | Push notifications about the inbox for this device, as in Web Push. Needs a device token. |
 | `push_unsubscribe` | none | Stops them. |
-| `admin` | `action`, and that action's fields | An [admin request](#admin-requests). The request's fields sit beside `type`. Answer: `admin_state`, `server_channels`, `pair_ticket_created` or `notice`. |
+| `admin` | `action`, and that action's fields | An [`admin` request](#admin-requests). The request's fields sit beside `type`. Answer: `admin_state`, `server_channels`, `pair_ticket_created` or `notice`. |
 | `set_identity` | `identity`, `replace`, optional `device`, optional `device_list` | Publishes the account's keys, with this device's certificate and the signed device list. With `replace` the account starts over and every other device's certificate goes. Without it, keys that the account has already stay, and the answer is `identity_changed` with them. |
 | `set_device` | `cert` | Publishes this device's certificate. |
 | `set_device_list` | `list` | Publishes the signed device list. The version must be newer. Answer: `devices`. |
@@ -91,7 +91,7 @@ How to read the tables:
 | `restarting` | `seconds` | See [stopping](protocol.md#stopping). |
 | `restart_planned` | `seconds`, optional `reason` | See [a restart planned ahead](protocol.md#a-restart-planned-ahead). |
 | `restart_cancelled` | none | The planned restart is called off. |
-| `pair_ticket_created` | `hash` (bytes), `expires_at` | Answer to the admin request `pair_ticket`. |
+| `pair_ticket_created` | `hash` (bytes), `expires_at` | Answer to the `admin` request `pair_ticket`. |
 | `admin_changed` | optional `role` | The account's role on the server's staff changed. Without `role` it has none. |
 | `report_sent` | `id`, optional `added_to` | The server keeps the report. With `added_to`, it added what the report held to the open report with that id. |
 | `report_refused` | `id`, `reason` | The server did not take the report. `reason` is a sentence to show. |
@@ -99,7 +99,7 @@ How to read the tables:
 | `report_reviewed` | `id`, `about` | The staff looked at the report. `about` is a `ReportAbout`. |
 | `sent_reports` | `reports` | Each is a `SentReport`, newest first. |
 | `channel_limits` | `public`, `private` | Each is a `ChannelPool`. |
-| `server_channels` | `channels` | Answer to the admin request `channels`. Each is a `ServerChannel`. |
+| `server_channels` | `channels` | Answer to the `admin` request `channels`. Each is a `ServerChannel`. |
 | `announcement` | `id`, `at`, `text` | A message from the server's staff to everyone. It is not end-to-end encrypted. `id` goes up. |
 | `warning` | `id`, `at`, `text` | A warning to this account. |
 | `suspended` | `until`, `reason` | The account is suspended until `until`. |

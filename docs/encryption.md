@@ -27,23 +27,23 @@ rest: accounts, devices, rooms and what the server can see.
   frame's key id (section 4.4.2). The key id names the epoch, the sender's
   place in the group and a context the sender picks, so every sender has
   keys of its own. Audio and notes have keys and frame counters of their
-  own, and each frame is bound to its turn (see Turns), so neither passes
+  own, and each frame is bound to its talk (see Talks), so neither passes
   for the other.
 - **AES-SIV** (RFC 5297) wraps every SFrame frame once more, so that the
   SFrame header, which names the sender's place in the group, cannot be
-  read by the server, live or from what it stores (see Turns).
+  read by the server, live or from what it stores (see Talks).
 - Suite: `MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519`.
 - Opus runs at a constant bitrate, so every sealed frame is the same size
   and the sizes do not give away what is said (with variable bitrate they
   can, even encrypted).
 - **Signatures** outside MLS (device certificates, device lists, channel
-  rosters and rules, admin actions, invitations, room proofs) are Ed25519
+  rosters and rules, staff actions, invitations, room proofs) are Ed25519
   over a structure built like MLS's `SignWithLabel` (RFC 9420 section
   5.1.2), encoded with `tls_codec`: a label, `"Heimdall 1.0 "` and what is
   being signed, then the fields, each with its length in front. So a
   signature for one purpose never passes for another, and no two lists of
   fields give the same signed bytes.
-- **Names** are compared, and room ids made from them, in one normalised
+- **Names** are compared, and room ids made from them, in one normalized
   form: PRECIS (RFC 8264 and 8265, through `precis-profiles`).
   Usernames use `UsernameCaseMapped`, channel names `Nickname` (case
   folded, spaces trimmed and collapsed). Names the profile refuses are
@@ -164,12 +164,12 @@ would not be worth having. Two things limit it:
 - The warning names the members who see another group, so the
   conversation's staff know whom to remove. Removing a member changes
   the epoch, which ends the warning, and a ban keeps them out.
-- A device that posts a mark for another group and afterwards sends a
+- A device that posts a mark for another group and afterward sends a
   text message that opens with the keys of the reader's epoch has shown
   that it is in the reader's group. A text message is signed over the
   group as its sender has it (RFC 9420, section 6.1), so nobody else
   can make one in its name, in this group or from another. Its marks
-  count for nothing for the rest of the epoch. "Afterwards" is by the
+  count for nothing for the rest of the epoch. "Afterward" is by the
   times the device itself signed, in the message and in the mark. Notes
   and audio do not count: they are sealed with a key every member
   holds, and their signature does not cover the group.
@@ -219,7 +219,7 @@ MLS lets any member propose and commit a removal. Heimdall limits what
 that achieves, without letting groups split:
 
 - Every device applies every commit the server ordered that passes the
-  check above. It never refuses a removal on its own judgement. If it
+  check above. It never refuses a removal on its own judgment. If it
   did, members who judged differently (one has seen a new device list,
   another has not yet) would be left in different groups that can never
   be brought together again, since each epoch's keys come from the one
@@ -255,8 +255,8 @@ that changes nothing but the device's own place in the group (an MLS
 update path with no proposals). It does so a week after it last made a
 commit in the group or joined it (plus up to a day, chosen at random by
 each device, so a room's devices do not all do it at once), and after
-sending 100 messages or turns there, never in the middle of its own
-turn. Someone who copied a device's keys once can read on only until that
+sending 100 text or voice messages there, never while it is
+talking. Someone who copied a device's keys once can read on only until that
 device's next commit. The server orders these commits like any other; if
 another commit came first, the device tries again ten minutes later.
 
@@ -270,23 +270,23 @@ directory did not list makes the device look the account up again before
 deciding; until then the room stays quiet. Otherwise the app says
 encryption is still being set up.
 
-## Turns
+## Talks
 
-When someone starts talking, their app picks a turn id of 16 random bytes
+When someone starts talking, their app picks a talk id of 16 random bytes
 and puts it in the signed talk note that asks for the floor. Every audio
-frame of that turn is sealed with `"heimdall audio "` and the turn id as
+frame of that talk is sealed with `"heimdall audio "` and the talk id as
 SFrame associated data (RFC 9605 section 4.4). The associated data is not
-sent: a listener takes the turn id from the note, and a frame sealed in
-any other turn fails to open. Notes are sealed with `"heimdall note"`
-instead. So audio recorded in one turn cannot be played as part of
-another, even to a device that never heard it, and the turn it belongs to
+sent: a listener takes the talk id from the note, and a frame sealed in
+any other talk fails to open. Notes are sealed with `"heimdall note"`
+instead. So audio recorded in one talk cannot be played as part of
+another, even to a device that never heard it, and the talk it belongs to
 was signed by the talker less than five minutes before. A listener also
-remembers the turn ids it has seen for those five minutes and ignores a
+remembers the talk ids it has seen for those five minutes and ignores a
 note that comes again.
 
 Each sealed SFrame frame (audio and notes) is then wrapped by the sender
 with AES-SIV under a key exported from the epoch (`"heimdall frame wrap
-v1"`, 32 bytes). What goes to the server, and what it stores of a turn, is
+v1"`, 32 bytes). What goes to the server, and what it stores of a voice message, is
 one byte, the lowest byte of the epoch number, followed by the wrapped
 frame, which is 16 bytes longer than the SFrame frame. The byte tells a
 receiver
@@ -296,8 +296,8 @@ members. AES-SIV needs no nonce and gives the same output only for the
 same frame, and no two SFrame frames are the same, since each has its own
 key id and counter.
 
-Echo frames are bound the same way to a turn id that never leaves the
-device, so the server can only play back the turn just recorded.
+Echo frames are bound the same way to a talk id that never leaves the
+device, so the server can only play back what was just recorded.
 
 Replays are refused:
 
@@ -311,8 +311,8 @@ Replays are refused:
   two epochs before the current one can still be opened, for audio that
   was on its way when the group changed, and the device still knows who
   was where in those epochs, so it can tell whose they are. A device that
-  never heard a frame has no counter for its key; for it, the turn binding
-  is what keeps old audio out (see Turns and Limits).
+  never heard a frame has no counter for its key; for it, the binding to the talk
+  is what keeps old audio out (see Talks and Limits).
 - The counter is sealed with each frame, and a sender counts its audio
   frames one by one, so listeners put audio in order and notice lost
   frames by it, not by the server's frame number, which the server could
@@ -389,7 +389,7 @@ first time:
   OpenSSL built from source there (Perl and NASM at build time). A Windows
   build without it keeps both files unencrypted, protected only by the
   user profile's file permissions, and says so in its log at start.
-  Releases for Windows should be built with the feature.
+  Build releases for Windows with the feature.
 
 A key store or history made without encryption does not open once the
 build has SQLCipher, and the other way round: delete them and link the
@@ -406,14 +406,14 @@ sender is encrypted as well (MLS sender data). What the server can read
 of a message is the MLS framing: the group's id, the epoch and that it is
 an application message. Deleting a message for everyone is such a message
 too. A reply is a message whose note also holds the id of the message or
-voice turn it answers: the link is inside the seal and the padding, so
+voice message it answers: the link is inside the seal and the padding, so
 the server cannot tell a reply from another message, or what answers
 what. It is signed with the rest of the message, as all text is, and
 adds no proof of who wrote the original: anyone in the conversation can
 name any id. A nudge is a note sealed like presence (SFrame, wrapped), and never
 stored.
 
-The server may store messages and the turns it relays, still sealed, for
+The server may store the text and voice messages it relays, still sealed, for
 members who were away (see the privacy page for how long). To open them
 later:
 
@@ -441,25 +441,25 @@ later:
   hash in the signed rules, a move by an Admin's signature). The notes
   key of past epochs is kept as long as text may be: at most 90 days.
 
-A stored message or turn must be signed before its epoch ended (as this
+A stored text or voice message must be signed before its epoch ended (as this
 device saw it, give or take five minutes) and recently enough that the
 server could still keep it. So someone who kept an epoch's keys after
 being removed cannot pass new messages off as sent back then, and the
 server cannot send an old one again as news: a copy that comes again does
-not open (text) or is shown once (turns), and an item deleted here is
+not open (text) or is shown once (voice), and an item deleted here is
 remembered (by its id) so it is not kept again. Stored frames are opened
-without the replay check, since playing a turn twice is the point, but a
-stored turn's audio still opens only with the turn id from its signed
+without the replay check, since playing a voice message twice is the point, but a
+stored voice message's audio still opens only with the talk id from its signed
 note, and only frames sealed by the member that note names are played. The
-server notes the epoch when a turn starts; the byte in front of each
+server notes the epoch when a talk starts; the byte in front of each
 frame, and the key id inside, say which epoch it was actually sealed in,
 if the talker was an epoch behind.
 
-The server does not store who sent a stored message or turn, and nothing
+The server does not store who sent a stored text or voice message, and nothing
 in what it stores says so either: a message's sender is encrypted by MLS,
-and a turn's note and frames are wrapped. The sending device gives the
+and a voice message's note and frames are wrapped. The sending device gives the
 server the SHA-256 of a deletion token instead: an HMAC of the room and
-the message's or turn's id, under a key only that device holds. Handing
+the item's id, under a key only that device holds. Handing
 over the token deletes the server's copy; a channel's staff can delete
 any with a signature from their own identity key. Devices delete their
 own copies only on a message in the conversation saying so: from the
@@ -558,7 +558,7 @@ audit record.
 
 Two contacts can check that nobody sits between them by comparing safety
 words. Each account has a fingerprint: SHA-512 over its identity key and
-its address (as a labelled, length-prefixed structure), then 5200 more
+its address (as a labeled, length-prefixed structure), then 5200 more
 rounds of SHA-512 over the result and the key. The first 128 bits are written as twelve words the way BIP39
 writes a recovery key (2048 English words, 11 bits each, the last word
 carrying four check bits). The two accounts' rows of twelve words are
@@ -570,7 +570,7 @@ are not a recovery key and open nothing.
 
 ## Channels
 
-A channel's room key comes from its name (normalised, see Pieces) and the
+A channel's room key comes from its name (normalized, see Pieces) and the
 server's domain, so anyone who knows the name can join. The server can
 work out a channel's room id too: it refuses to let a channel's room be
 made deletable, and an Admin can start a broken or taken-over channel over
@@ -695,7 +695,7 @@ members, with `passes` and again with `guests_ended`.
 
 Each member's device takes an ended guest out of the encrypted group,
 as it does someone the rules ban, so the guest's devices get no key
-for what is said afterwards. It does so on the guest's own signature,
+for what is said afterward. It does so on the guest's own signature,
 not on the server's word:
 
 - The signature checks out against the guest's identity key as the
@@ -980,7 +980,7 @@ All of this is built to work across servers: rosters and rules name
 people by `name@domain` and identity key, and any server or member checks
 them by signature, not by trusting the server that holds them.
 
-**Solo** is on the device only: while it is on, turns in other
+**Solo** is on the device only: while it is on, talks in other
 conversations are not played or announced.
 
 ## Profiles
@@ -1028,7 +1028,7 @@ not and invisible or not; the server's word plays no part. The online
 count is a hint from the presence notes. Comparing the accounts in the
 group before and after each commit tells who joined and who left. A device
 remembers who was in each invite-only conversation when its account last
-spoke there, and warns before the next turn if an account it has not
+spoke there, and warns before the next talk if an account it has not
 verified joined since. In a contact's conversation any account besides the
 two of you is named in a warning; such a device is also one that fails Who
 belongs, so it is taken out.
@@ -1063,12 +1063,12 @@ them.
 - A device that is taken out of a group stops getting the audio from the
   server at once, but can still decrypt until a remaining device commits its
   removal, which happens as soon as one is online.
-- A device that joins while someone is mid-turn may miss the start of that
-  turn.
+- A device that joins while someone is talking may miss the start of that
+  talk.
 - Someone who copies a device's keys (from its key store) can open
   everything in the current epoch, and everything after until that device
-  next makes a commit: at most about a week and a day, or 100 messages or
-  turns sent, while the device is running. A device that is switched off
+  next makes a commit: at most about a week and a day, or 100 text or
+  voice messages sent, while the device is running. A device that is switched off
   renews nothing until it is on again.
 - Text of the last 64 epochs can still be opened by a device that has not
   yet opened it: the message keys for those epochs stay in its key store
@@ -1093,10 +1093,10 @@ them.
 - A removal nobody called for cannot be refused (see Who may take whom
   out): it is reported, and the device joins again. Someone who keeps at
   it can keep a group busy rejoining until an Admin bans them.
-- For five minutes after a turn starts, the server could play that whole
-  turn, note and audio as they were, to a device of the room that did not
+- For five minutes after a talk starts, the server could play that whole
+  talk, note and audio as they were, to a device of the room that did not
   hear it the first time (it was offline, or the device was just linked).
-  It cannot change or reorder what was said, mix it into another turn, or
+  It cannot change or reorder what was said, mix it into another talk, or
   play it later than that.
 - A member can post an epoch mark that is false, so that the others are
   warned of a split that is not there and stop sending. No check on the

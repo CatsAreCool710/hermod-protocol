@@ -235,7 +235,7 @@ the asking server to its share of the channel's requests, 25 of 100.
 
 ## Local accounts
 
-An account can be local to its server: its owner sets it
+An account can be local to its server: the person sets it
 (`set_local_account`), or the server's Admins do, or the server starts
 new accounts that way. The server tells the account's devices with
 `local_account`: after `welcome` at each login while the account is
@@ -256,7 +256,7 @@ While an account is local:
   channel that is not on one server only, or a room another server
   follows.
 
-An Admin sets it for an account with the admin request
+An Admin sets it for an account with the `admin` request
 `set_local_account`. The person's own `set_local_account` is refused
 from then on, until an Admin lets the account reach other servers
 again.
@@ -368,7 +368,7 @@ proves nothing about who said what.
   refused with status 400 and `that report is about nothing on this
   server`.
 - The receiver answers `{}` before it keeps the report. It looks up
-  whether it has the account or the channel only afterwards, and drops
+  whether it has the account or the channel only afterward, and drops
   a report about one it does not have. So neither the answer nor the
   time it takes says whether an account or a channel is there.
 - Reports and withdrawals wait in one line, at most 256 of them, and

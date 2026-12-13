@@ -93,7 +93,7 @@ the WebSocket with `token_login`.
 ## Letting a browser in from the app
 
 The other way round, for a browser without JavaScript or without the
-password at hand: the web page "log in with the app" shows a code, and an
+password at hand: the web page **Log in with the app** shows a code, and an
 app already logged in as the person approves it (`security` request
 `approve_browser`, or `account approve CODE` in the terminal apps). The
 browser then continues, logged in.

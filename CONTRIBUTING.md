@@ -33,10 +33,10 @@ crates are. See the README.
 ## Commits
 
 Commit messages are [Conventional Commits](https://www.conventionalcommits.org):
-`TYPE(SCOPE): what changed`, such as `feat(rooms): let channel admins take
-the floor` or `fix: keep the talk key working after reconnecting`. Types:
-`feat` `fix` `perf` `refactor` `docs` `test` `build` `ci` `chore` `style`
-`revert`. A `!` after the type marks a breaking change. The commit-msg
+`TYPE(SCOPE): what changed`, such as `feat(rooms): let channel Admins take
+the floor` or `fix: keep the push-to-talk key working after
+reconnecting`. Types: `feat` `fix` `perf` `refactor` `docs` `test`
+`build` `ci` `chore` `style` `revert`. A `!` after the type marks a breaking change. The commit-msg
 hook and CI check them.
 
 ## Checks
@@ -130,7 +130,7 @@ the section, and only when the version has any.
 
 ## Dependencies
 
-Use well-known, maintained crates rather than writing our own, above all
+Use well-known, maintained crates rather than writing your own, above all
 for cryptography. `cargo deny check` vets new ones; Dependabot proposes
 updates as pull requests into `dev` each week.
 
@@ -141,10 +141,10 @@ Heimdall itself is written with a lot of help from AI coding tools; see the
 welcome too, on the same terms as any other:
 
 - Say in the pull request that you used one, and which.
-- You're responsible for the change: read all of it, build it, test it, and
+- You are responsible for the change: read all of it, build it, test it, and
   be ready to explain it.
 - Changes to encryption, login or what the server can see need a clear
-  explanation of why they're safe, whoever or whatever wrote them.
+  explanation of why they are safe, whoever or whatever wrote them.
 - Coding agents: see [AGENTS.md](AGENTS.md) for the layout, commands and
   rules they most often need.
 
