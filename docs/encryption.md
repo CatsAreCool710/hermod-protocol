@@ -652,6 +652,35 @@ by one move. Until an admin's or owner's device is connected, no move
 happens: the ended guests are out of the room and out of the group,
 and hold a key the server takes from nobody without a ticket.
 
+### Listeners
+
+A **Listener** is a member who hears and reads in a channel, and does
+not talk, write or react. A Listener is in the encrypted group as any
+member is, and counts among those who can hear.
+
+The channel's admins and owners make a member a Listener, or a full
+member again, in the signed rules (`Policy.listeners`, whole
+addresses, at most 1000). The server that hosts the channel refuses a
+Listener the floor, messages and nudges (`ListenOnly`). Each member's
+device drops audio, messages and reactions from a Listener all the
+same, so a server that ignored the rules could not let one talk. Rules
+are signed by an admin or owner under the newest roster, so nobody
+else, the server included, can take a Listener off the list or put a
+member on it. Someone on the channel's staff is no Listener, whatever
+the list says.
+
+A join ticket can be **listen-only**: whoever joins with it is a
+Listener from the first moment. No admin's device may be connected
+then to sign rules, so the server keeps that with the membership,
+holds the account to it, and tells the room (`Passes`). Devices treat
+the accounts the server names as Listeners too. That is the server's
+word, not the staff's, and it can only take the floor from someone,
+which a server can do to anyone by refusing them. A server that left a
+ticket's Listener off its list would let that account talk: it joined
+with a ticket a member made, and only the rules bind the server's
+honesty about it. To settle it, an admin or owner makes the account a
+Listener in the rules, or a full member (`ClearListener`, signed).
+
 ### Moving a channel to a new key
 
 A key handed around cannot be taken back, so a channel moves instead: to
@@ -729,7 +758,7 @@ share.
   channel if its staff list any, how long history is kept,
   the welcome message's hash, the least and most voice quality members
   send at (kept to by their apps, as the server cannot see the audio),
-  and whether the channel is invite-only. The
+  whether the channel is invite-only, and its Listeners. The
   rules are a signed document with the channel's room id, a version that
   only goes up, and the number of the roster they were signed under. Only
   rules signed by an admin of the newest roster, under that roster, count,

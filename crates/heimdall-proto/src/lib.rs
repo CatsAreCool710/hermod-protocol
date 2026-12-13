@@ -766,6 +766,9 @@ pub struct TicketInfo {
     /// many seconds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub guest: Option<u32>,
+    /// It is listen-only: whoever joins with it is a Listener.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub listener: bool,
 }
 
 /// A member of an invite-only channel who joined with a guest pass
@@ -957,6 +960,12 @@ pub const TICKET_REVOKE_ALL_ACTION: &str = "ticket revoke-all";
 /// (as [`address_key`] spells it) a member whose time does not end.
 pub fn guest_keep_action(who: &str) -> String {
     format!("guest keep {who}")
+}
+/// What a channel's admins sign to have the server forget that the
+/// account at address `who` (as [`address_key`] spells it) joined with
+/// a listen-only ticket.
+pub fn listener_clear_action(who: &str) -> String {
+    format!("listener clear {who}")
 }
 
 /// What a channel's owner signs to put an invite-only channel on its
@@ -2621,6 +2630,14 @@ pub enum RoomRequest {
     /// is a member for that many seconds from joining (at most
     /// [`MOST_GUEST_SECONDS`]), and then the server puts the account
     /// out ([`RoomEvent::GuestEnded`], [`RoomEvent::GuestsEnded`]).
+    ///
+    /// With `listener` the ticket is listen-only: whoever joins with it
+    /// is a Listener, who hears and reads and is refused the floor and
+    /// messages ([`RoomEvent::ListenOnly`]). The server keeps that with
+    /// the membership and tells the room ([`RoomEvent::Passes`]) until
+    /// the channel's rules list the account
+    /// ([`moderation::Policy::listeners`]) or one of its admins or
+    /// owners clears it ([`RoomRequest::ClearListener`]).
     CreateTicket {
         room: String,
         #[serde(with = "serde_with::As::<crate::B64>")]
@@ -2633,6 +2650,8 @@ pub enum RoomRequest {
         uses: Option<u32>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         guest: Option<u32>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        listener: bool,
         #[serde(
             default,
             skip_serializing_if = "Option::is_none",
@@ -2682,6 +2701,18 @@ pub enum RoomRequest {
     /// [`RoomEvent::Passes`] to the room, or an `Error` naming `room`
     /// and `keep_guest`.
     KeepGuest {
+        room: String,
+        who: String,
+        #[serde(with = "serde_with::As::<crate::B64>")]
+        signature: Vec<u8>,
+    },
+    /// Forget that the account at address `who` joined `room` with a
+    /// listen-only ticket, so that only the channel's rules say whether
+    /// it is a Listener: `signature` is one of the channel's admins or
+    /// owners' over [`listener_clear_action`]. Answered with
+    /// [`RoomEvent::Passes`] to the room, or an `Error` naming `room`
+    /// and `clear_listener`.
+    ClearListener {
         room: String,
         who: String,
         #[serde(with = "serde_with::As::<crate::B64>")]
@@ -3130,14 +3161,22 @@ pub enum RoomEvent {
     /// Answer to [`RoomRequest::RevokeTicket`] and
     /// [`RoomRequest::RevokeTickets`]: how many were revoked.
     TicketsRevoked { room: String, count: u32 },
-    /// Who is in the channel on a guest pass, and until when: after
-    /// `Opened` when there is anyone, and to the room whenever it
-    /// changes. A guest reads its own end here.
+    /// Who is in the channel on a guest pass, and until when, and who
+    /// joined with a listen-only ticket: after `Opened` when there is
+    /// anyone, and to the room whenever it changes. A guest reads its
+    /// own end here. Devices treat the accounts in `listeners` as the
+    /// Listeners the rules list: the server's word here can only take
+    /// the floor from someone, which it can do anyway.
     Passes {
         room: String,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         guests: Vec<GuestInfo>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        listeners: Vec<String>,
     },
+    /// This account is a Listener in the channel: its request for the
+    /// floor, its message or its nudge was refused.
+    ListenOnly { room: String },
     /// The guest passes of the accounts at `who` ended, and the server
     /// put them out. Each member's device takes them out of the
     /// encrypted group, as it does someone the rules ban. It takes out
@@ -5024,6 +5063,7 @@ mod tests {
             expires_in: None,
             uses: Some(1),
             guest: Some(3600),
+            listener: false,
             signature: None,
         };
         assert_eq!(
@@ -5043,6 +5083,7 @@ mod tests {
                 address: "sam@example.net".into(),
                 until: 1_700_000_000,
             }],
+            listeners: Vec::new(),
         };
         assert_eq!(
             serde_json::to_string(&passes).unwrap(),
@@ -5065,6 +5106,50 @@ mod tests {
             "guest keep sam@example.net"
         );
         assert_eq!(MOST_GUEST_SECONDS, 2_592_000);
+    }
+
+    #[test]
+    fn listen_only_tickets_are_written_as_documented() {
+        let create = RoomRequest::CreateTicket {
+            room: "r".into(),
+            hash: vec![0xff; 2],
+            label: None,
+            expires_in: None,
+            uses: None,
+            guest: None,
+            listener: true,
+            signature: None,
+        };
+        assert_eq!(
+            serde_json::to_string(&create).unwrap(),
+            r#"{"type":"create_ticket","room":"r","hash":"__8","listener":true}"#
+        );
+        let plain: RoomRequest =
+            serde_json::from_str(r#"{"type":"create_ticket","room":"r","hash":"__8"}"#).unwrap();
+        assert!(matches!(
+            plain,
+            RoomRequest::CreateTicket {
+                listener: false,
+                ..
+            }
+        ));
+        assert_eq!(
+            serde_json::to_string(&RoomEvent::Passes {
+                room: "r".into(),
+                guests: Vec::new(),
+                listeners: vec!["sam@example.net".into()],
+            })
+            .unwrap(),
+            r#"{"type":"passes","room":"r","listeners":["sam@example.net"]}"#
+        );
+        assert_eq!(
+            serde_json::to_string(&RoomEvent::ListenOnly { room: "r".into() }).unwrap(),
+            r#"{"type":"listen_only","room":"r"}"#
+        );
+        assert_eq!(
+            listener_clear_action("sam@example.net"),
+            "listener clear sam@example.net"
+        );
     }
 
     #[test]

@@ -114,6 +114,15 @@ pub struct Policy {
     /// public list. Its server holds askers to it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub no_join_requests: bool,
+    /// The channel's Listeners, as whole addresses: members who hear
+    /// and read here, and do not talk, write or react. The server that
+    /// hosts the channel refuses them the floor and their messages
+    /// ([`crate::RoomEvent::ListenOnly`]), and each member's device
+    /// drops what comes from one all the same. Someone on the
+    /// channel's staff is no Listener, whatever this says. At most
+    /// [`MAX_LISTENERS`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub listeners: Vec<String>,
 }
 
 /// How clearly voice is sent, from least data to most. Every quality is
@@ -248,6 +257,25 @@ impl Policy {
         }
     }
 
+    /// Whether the rules make the account at `address` a Listener.
+    /// Its place on the channel's staff, if it has one, counts first:
+    /// see [`Admins::listens_only`].
+    pub fn lists_listener(&self, address: &str) -> bool {
+        self.listeners
+            .iter()
+            .any(|l| crate::same_address(l, address))
+    }
+
+    /// Whether the list of Listeners is one a channel can have: whole
+    /// addresses, no more than [`MAX_LISTENERS`] of them.
+    pub fn listeners_are_whole(&self) -> bool {
+        self.listeners.len() <= MAX_LISTENERS
+            && self
+                .listeners
+                .iter()
+                .all(|l| !l.trim().starts_with('@') && valid_ban(l))
+    }
+
     /// Whether every ban is one a ban can be ([`valid_ban`]).
     pub fn bans_are_whole(&self) -> bool {
         self.banned.iter().all(|b| valid_ban(b))
@@ -266,6 +294,9 @@ impl Policy {
 
 /// Most servers a channel's rules may list.
 pub const MAX_SERVERS: usize = 64;
+
+/// Most Listeners a channel's rules may list.
+pub const MAX_LISTENERS: usize = 1000;
 
 /// Whether the ban `entry` covers `address`: the address itself, or, for
 /// an entry that is an at sign and a domain (`@example.net`), every
@@ -1195,6 +1226,32 @@ mod tests {
         let first = fork_at.admins(None).unwrap().pin;
         assert_eq!(trimmed.admins(Some(&first)), None);
         assert!(state.admins(Some(&first)).is_some());
+    }
+
+    #[test]
+    fn listeners_are_whole_addresses_compared_as_addresses_are() {
+        let mut p = Policy::default();
+        assert!(!serde_json::to_string(&p).unwrap().contains("listeners"));
+        assert!(p.listeners_are_whole());
+        p.listeners = vec!["Sam@B.example".into()];
+        assert!(p.lists_listener("sam@b.example"));
+        assert!(p.lists_listener("SAM@b.EXAMPLE"));
+        assert!(!p.lists_listener("sam@c.example"));
+        assert!(!p.lists_listener("kim@b.example"));
+        assert!(p.listeners_are_whole());
+        // A Listener is still allowed in: it is no ban.
+        assert!(p.allows("sam@b.example"));
+        // Not a whole server, and not a bare name.
+        for bad in ["@b.example", "sam", "sam@", ""] {
+            p.listeners = vec![bad.into()];
+            assert!(!p.listeners_are_whole(), "{bad}");
+        }
+        p.listeners = (0..=MAX_LISTENERS)
+            .map(|n| format!("p{n}@b.example"))
+            .collect();
+        assert!(!p.listeners_are_whole());
+        p.listeners.pop();
+        assert!(p.listeners_are_whole());
     }
 
     #[test]
