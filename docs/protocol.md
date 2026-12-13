@@ -928,8 +928,9 @@ end. It carries the `signature` of an Admin or Owner over `guest keep
 ADDRESS`, and is answered with `passes` to the room. The Admin's device
 also signs new rules that list the account under `kept` with the time,
 so the old signature for the pass takes the account out of nothing
-afterwards, whatever a server says. An entry under `kept` is of use for
-31 days, and whoever signs the rules next after that leaves it out.
+afterwards, whatever a server says. An entry under `kept` stays for as
+long as the list has room: the rules hold at most 200 entries, and
+whoever signs the rules when the list is full leaves out the oldest.
 
 #### Listeners
 

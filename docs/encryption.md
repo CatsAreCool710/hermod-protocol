@@ -711,8 +711,8 @@ not on the server's word:
   nothing: the account may have joined again with another ticket.
 - The channel's signed rules do not say that an Admin made the guest a
   member since (`kept` in the rules). An Admin's device adds the account
-  there, with the time, when it keeps a guest. An entry is of use for
-  31 days: the longest pass, and the day after its end.
+  there, with the time, when it keeps a guest. An entry stays for as
+  long as the list has room, at most 200 entries.
 - The account is not on the channel's staff.
 
 So a server that hosts a channel cannot put a member out of the group
