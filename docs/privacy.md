@@ -11,31 +11,45 @@ talk. This page says what the server keeps and sees, and why.
 
 | Kept | Why |
 |---|---|
-| Accounts: name, an OPAQUE record of the password, admin, disabled | To log in. The record is not a hash the server could test guesses against on its own: see Passwords. |
+| Accounts: name, an OPAQUE record of the password, its role on the server's staff if it has one, and whether it is disabled, suspended, kept out of public channels, local to the server or marked as a bot | To log in, and to hold the account to what the server's staff decided. The record is not a hash the server could test guesses against on its own: see Passwords. |
+| A sign-up that waits for approval, and a request to be marked as a bot: what the person wrote for the staff, and when | For the staff who decide. |
 | Two-step verification, if turned on: the authenticator app's secret, passkeys' public keys and names, hashes of unused backup codes | To ask for them at login. Off unless the person turns them on. |
 | Logins waiting to be approved with a short code: a hash of the waiting side's secret, the code, the app asking, for up to 15 minutes | So an app (or a browser) can be let in from another device. |
 | Each account's public identity key, its devices' certificates and its signed device list | So others can find a person's devices and check them. The list is kept as the account signed it; the server cannot change it. |
-| Each account's vault: one encrypted blob | Contacts, channels, verification, status, display name, profile key and each conversation's Mute notifications, Mute voice, volume, pin and read-aloud settings, readable only by the account's own devices. |
+| Each account's vault: one encrypted blob | Contacts, channels, the keys and join tickets of invite-only channels, verification, status, display name, profile key, and each conversation's **Mute notifications**, **Mute voice**, volume, pin and read-aloud settings. It also holds whom your devices turned down in each invite-only channel: the accounts whose join they refused, each by address and identity key, up to 256 for a channel, until the account is out of the channel's encrypted group. So a refused account stays out after a device reconnects. Only the account's own devices can read the vault. |
 | Each account's profile: one sealed blob | The display name and status message, sealed with the account's profile key, which only its contacts and the members of its conversations get. The server hands it out with the account's keys but cannot open it; it sees when it changes, and its size rounded up to 512 bytes. |
 | Each account's recovery copy: the account secret sealed with the recovery key | To get back in without another device. The server cannot open it. |
 | Each account's inbox: sealed notes | Contact requests and channel invites. The server sees who sent them, not what they say. For a note from another server it keeps that server's domain with the note, so the notes can go when its operator blocks that server. |
 | Each account's block list: addresses and domains | The people and servers the account takes no notes from. The server drops their notes; they are not told. |
 | Where federation is on: what other servers publish of the accounts looked up on them | The identity key, device certificates, signed device list and sealed profile of each account on another server that someone here looked up, so an older device list is never handed out. Not who looked. Deleted 30 days after the last lookup. |
 | Channel names, and for each channel: the signed lists of its staff (Owners, Admins and Moderators: their addresses and identity keys) and the signed rules | The public channel directory and its moderation. The rules list banned addresses; the staff lists say who has which role and which staff member signed each change. |
-| In memory only, while connected: which accounts have which rooms open | To pass conversations on, and keep banned accounts out of channels. Never stored or logged; gone when they disconnect. |
-| Rooms: an id, an encrypted MLS group, its encrypted commits, whether it can be closed | A conversation. Stored without its members' names. |
+| In memory only, while connected: which accounts have which rooms open | To pass conversations on, and keep banned accounts out of channels. Never logged. For a room of two contacts it is never stored either, and is gone when they disconnect. |
+| For each channel: the accounts that opened it, each with the last time, and the account that made it | To hold a channel to its number of members and an account to its number of channels, and to know who needs a join ticket for an invite-only channel. An account counts for 30 days after it last opened a channel, and stays a member of an invite-only channel for 365 days. Deleted when the account leaves the channel for good. An account on another server is kept by its address. |
+| For each channel: the accounts that the server's staff keep out of it | To keep them out. |
+| Rooms: an id, an encrypted MLS group, its encrypted commits, whether it can be closed | A conversation. The room itself is stored without its members' names. For a channel, the row above says who its members are. |
 | Room watches: a random name and a push endpoint | To wake a phone when someone talks. Stored without the account. |
 | Stored history: each room's sealed text and voice messages, with when, how long, how big, the epoch, and the hash of a deletion token | So devices that were away can catch up. The server cannot open them, does not store who sent them, and cannot work it out from what it stores (see Stored history). Kept only as long as the server's, the conversation's and (for contacts) both people's settings allow, then deleted. |
 | How long each person wants contact conversations kept, if they chose: the account, the room and the setting | The shorter of the two people's choices counts. Only stored for someone who changed it, and it links them to that room. |
 | Each account's own history setting, and the last announcement it was shown | What it is given of stored history, and announcements not shown yet. |
 | Announcements and the message of the day | From the server's Admins to everyone, kept a week by default. |
 | Server invites: a hash of each code, who created it, uses left and when it expires | To let someone sign up when sign-ups are closed. The code itself is not stored, and nothing records who signed up with which invite. |
-| Each device that stays logged in: a hash of its token, the name it gave, when it logged in and was last used | So you can see your devices and log one out. |
+| Join tickets of invite-only channels: a hash of each ticket, the public half of its key, the record its maker signed, who made it, its label, when it ends and its uses | To let a new member in. The server never has the ticket itself. |
+| For each member who joined with a ticket: the ticket's signed record and what the member's device signed to join | So the channel's members can check both. For a guest, also when the pass ends. For one who joined with a listen-only ticket, that it did. |
+| Invite-only channels on the public list: the name and the description the Owner gave | To show the list. |
+| Requests to join a listed channel: the asker's address, the time and the request's token | To show them to the channel's Admins and Owners. Kept until one of them deals with the request, 30 days at most, and then for a day more that it was dealt with. |
+| Contact tickets: a hash of each, its label, when it ends, its uses, and which senders used it | To check a contact link when the account's device asks. |
+| Reports: who reported whom or which channel, the note and the items the reporter chose | For the server's staff. Kept for a limited time after a report is resolved or withdrawn, and a summary for longer. |
+| Staff actions: who did what to which account or channel, when, and the reason | The server's record of what its staff did. Kept as long as the operator set. |
+| Warnings not yet given, suspensions and restrictions of accounts, and suspensions of channels | To enforce them. A warning is deleted once one of the account's apps has it. |
+| Where federation is on: this server's signing keys, the servers it talks to or blocks, the rooms it follows on other servers, the servers that follow its rooms, and what waits to be delivered to each server | To talk to other servers. |
+| Each device that stays logged in: a hash of its token, the name it gave, when it logged in and was last used, and its push endpoint if it asked for notifications about the inbox | So you can see your devices and log one out, and to wake a device for the inbox. |
+| Apps registered to log in for people: each app's name, website and redirect addresses, and a hash of its secret if it has one | For logging in through the browser (`login.md`). |
 
-It does not store contact lists, channel memberships, who created what,
-or who said what: your lists live in your sealed vault, and stored history
-does not name its senders. But while you
-are connected it knows which rooms you have open, and so who you talk with.
+It does not store contact lists or who said what: your lists live in
+your sealed vault, and stored history does not name its senders. It
+does keep which accounts are members of which channel, and which
+account made a channel (see the table). While you are connected it
+also knows which rooms you have open, and so who you talk with.
 Logs hold logins and errors, never conversations.
 By default (`[logging] addresses = "failures"`) a client's IP address is
 logged only for failed logins, for tools like fail2ban; `"none"` drops even
@@ -345,8 +359,8 @@ the account's devices, since the inbox is the account's own.
 - Public channels' names, rules and staff (their addresses and identity
   keys, and which staff member signed each change of rules or staff), and who
   is in them.
-- That an invite-only channel exists, its staff and rules, and who is
-  in it while connected, but not its name. Invites to it are sealed.
+- That an invite-only channel exists, its staff and rules, and who its
+  members are, but not its name. Invites to it are sealed.
   For each join ticket it keeps a hash of the ticket and the public
   half of the ticket's key, who made it, its label as written, when it
   ends and how many uses it has left. It never sees the ticket. It
@@ -355,7 +369,10 @@ the account's devices, since the inbox is the account's own.
   device signed to join, until the pass is over: that the account
   joined the room as a guest, for how long and from when. It hands that
   to the channel's members, whose devices check it. For a Listener the
-  channel's rules name the account and the time it was listed.
+  channel's rules hold a mark made from the account's address, which
+  the server can make for any address it knows. For an account that
+  joined with a listen-only ticket, the server keeps what the account's
+  device signed to join.
   When a channel moves to a new key, the server knows which room it came
   from and went to, so it can tell the two are the same channel.
   It learns when an account leaves a channel for good, and then forgets
