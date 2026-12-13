@@ -111,6 +111,8 @@ All but the last are `POST`, with a JSON body, under `endpoint`.
 | `/keys-changed` | none | none | The sender's keys changed: fetch its discovery document again. Signed with a key the new document lists. |
 | `/directory` | `DirectoryQuery` | `DirectoryAnswer` | What the receiver publishes of up to 32 of its accounts: keys, device certificates, the signed device list, the sealed profile. |
 | `/channel` | `ChannelQuery` | `ChannelAnswer` | Whether the receiver has a public channel by that name, and how it is spelled. |
+| `/channels` | `ChannelListQuery`, which has no fields | `ChannelListAnswer` | The receiver's public list: its public channels and listed invite-only channels that take people from the sender, by name, at most 500, and `more` if there are more. |
+| `/ask` | `AskQuery` | `AskAnswer` | An account of the sender asks the staff of a listed invite-only channel on the receiver to let it in. |
 | `/inbox` | `Note` | `{}` | Leaves a sealed note, such as an invitation, in the inbox of one of the receiver's accounts. |
 | `/report` | `ForwardedReport` | `{}` | Passes a report on to the receiver's staff, because the person it is about or the conversation it happened in is on the receiver (below). |
 | `/report/withdraw` | `WithdrawnReport` | `{}` | The reporter took back a report the sender passed on: the receiver deletes what its copy held (below). |
@@ -216,6 +218,20 @@ does not take people from the asking server is answered as no channel
 (see "Which servers a channel takes people from"). So is a channel that
 lives on its server only (see "Channels on one server only").
 
+`channel_list` with `domain` works through `/channels`. The request has
+no fields and does not say who asks. The answer is the list as the
+asking server may see it: a channel that does not take people from the
+asking server, and a channel that lives on its server only, are left
+out. The asking server passes the answer to the device, with each name
+as `#Name@domain`.
+
+`ask_to_join` for `#Name@example.net` works through `/ask`. The request
+carries `from`, the asker's address, and `name`, the channel's name
+without the domain. The answer carries `result`, as `asked` does:
+`sent`, `waiting`, `not_listed`, `closed`, `member` or `too_many`. The
+answering server keeps the asker's address with the request, and holds
+the asking server to its share of the channel's requests, 25 of 100.
+
 ## Local accounts
 
 An account can be local to its server: its owner sets it
@@ -229,8 +245,8 @@ While an account is local:
 
 - `/directory` answers for its name exactly as for a name no account
   has, and takes as long.
-- `/inbox` refuses a note for it with `no_such_inbox`, as for a name no
-  account has.
+- `/inbox` refuses a note for it with status 404 and `no inbox takes
+  that`, as for a name no account has.
 - Its server sends no request to another server for it: no lookup, no
   note, no public list, no request to join, and it opens no room that
   another server hosts. A device that asks gets
@@ -526,8 +542,6 @@ A ban in a channel's rules names a whole address, or a whole server as
 an at sign and its domain, `@example.net`, which covers every account
 there. Servers refuse rules that ban a bare name.
 
-### Which servers a channel takes people from
-
 ### Channels on one server only
 
 A channel lives on one server only (`&General`) unless it was opened to
@@ -559,6 +573,8 @@ gives a channel that other servers can reach, for an invite-only one a
 room with a new random key. Its rules lose `local_to`. Links and
 unanswered invitations to the old room stop working. A channel that is
 open stays open.
+
+### Which servers a channel takes people from
 
 A channel's rules may list the only servers whose people may be in it:
 `servers`, a list of domains, at most 64. With no list, the channel

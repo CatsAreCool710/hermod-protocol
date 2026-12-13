@@ -261,7 +261,9 @@ These are the groups of messages in `ClientMessage` (client to server) and
 | Echo | The built-in test contact, `Echo`, which plays a turn back (`echo_start`, `echo_end`). |
 | Push | UnifiedPush or Web Push subscriptions for phones that are not connected (`push_subscribe`, `push_unsubscribe`). |
 | Server invitations | Codes that let someone sign up (`invite`: create, list, revoke). |
-| Administration | For server admins (`admin`): sign-up requests, bot marks, disabling and enabling accounts, warning, suspending and keeping an account out of public channels ([below](#warnings-suspensions-and-restrictions)), announcements and the message of the day. Owners (`owner`), who are admins too, may also set the sign-up mode and the server's longest turn (`set_talk_limit`), choose the admins (`set_admin`), and plan or call off a restart. The server refuses an owner's request from anyone else. |
+| Contact links | Tickets that let their holder send the account a contact request (`contact_tickets`, answered with `contact_tickets`). See [contact links](#contact-links). |
+| Local accounts | Keeping the account on its own server (`set_local_account`, and `local_account` from the server). See [local accounts](#local-accounts). |
+| Administration | For the server's staff (`admin`, with the request in `action`): what the role may see (`state`, answered with `admin_state`), sign-up requests (`approve`, `reject`), bot marks (`approve_bot`, `reject_bot`), disabling and enabling accounts (`disable`, `enable`), warning, suspending and keeping an account out of public channels ([below](#warnings-suspensions-and-restrictions)), reports (`resolve_report`, `delete_report`, `forward_report`), the server's channels (`channels`, `close_channel`, `remove_from_channel`, `allow_in_channel`, `block_name`, `unblock_name`, `set_channel_members`), one account's number of invite-only channels (`set_private_channels`), making an account local (`set_local_account`), announcements and the message of the day (`announce`, `set_motd`). Owners may also change the server's settings (`set_settings`, with only what changes: the sign-up mode, the talk time limit and the rest), choose the Moderators and Admins (`set_role`), plan or call off a restart (`plan_restart`, `cancel_restart`), and take a pairing ticket (`pair_ticket`, answered with `pair_ticket_created`). The server refuses a request from an account whose role is below the one the request needs. |
 | From the server | Announcements, the message of the day, notices, errors, a warning to one account (`warning`), a suspension (`suspended`), a planned restart, and `restarting` (below). |
 
 ### Rooms
@@ -420,6 +422,54 @@ with `deliver`:
   staff member's account. They do not see what it says. The limits on
   notes from one account apply.
 
+### Contact links
+
+A contact link lets whoever holds it send one account a contact
+request that the account's devices show, whatever requests the account
+takes otherwise. It is written `heimdall://contact/DOMAIN/NAME#TICKET`.
+The ticket is 16 random bytes the account's device made, in the
+fragment, which browsers and servers do not send on. The server keeps
+the ticket's hash and never the ticket, as for a join ticket.
+
+`contact_tickets` carries a `request`, tagged with `do`:
+
+| `do` | Fields | What it does |
+|------|--------|--------------|
+| `create` | `hash`, and each optional: `label` (at most 64 characters on one line), `expires_in` (seconds, at most 366 days), `uses` (1 to 100,000) | Keeps a ticket with that hash. An account has at most 100 open tickets, and makes at most 20 at once and 60 an hour after that, counted together with the join tickets it makes. |
+| `list` | none | The tickets that still let someone send a request. |
+| `revoke` | `id`, optional | Revokes that ticket, or every ticket when there is no `id`. |
+| `use` | `ticket`, `from` | A contact request from the account at address `from` came with `ticket`: does it hold? The server counts one use for each sender, however often and from however many of the account's devices it is asked about that sender. |
+
+The server answers with `contact_tickets` and an `answer`, tagged with
+`did`: `created` (`id`, `hash`), `list` (`tickets`, each as a join
+ticket is listed), `revoked` (`count`) or `checked` (`from`, and
+`refused` if the ticket does not hold: `unknown` for one that was
+revoked or never made, `expired` or `used_up`). A request the server
+cannot take is answered with `error`.
+
+Whoever follows the link puts the ticket in the sealed contact request,
+so no server on the way sees it. The receiver's device asks its own
+server with `use` when the request is one it would not show otherwise.
+A ticket that does not hold changes nothing: the request is treated as
+one that came with no ticket.
+
+### Local accounts
+
+`set_local_account` (`on`) makes the account local to its server, or
+lets it reach other servers again. The server tells every connection
+of the account with `local_account` (`on`, and `locked` when the
+server's Admins set it): after `welcome` at each login while the
+account is local, and when it changes. A connection that is not sent
+it has an account that is not local. While `locked`, the server
+refuses the account's own `set_local_account` with an `error`.
+
+A server's Admins make one of its accounts local with the `admin`
+request `set_local_account` (`name`, `local`). The staff's list of
+accounts marks a local account with `local`.
+
+What a local account can and cannot do is in
+[Federation](federation.md#local-accounts).
+
 ### Warnings, suspensions and restrictions
 
 Staff act on accounts, never on what was said. Each action is an
@@ -493,13 +543,27 @@ of a channel's, with an admin's signature over `ticket revoke-all`. Both
 are answered with `tickets_revoked` and a `count`. A channel has at most
 100 open tickets.
 
+A channel lives on one server only unless it was opened to other
+servers ([Federation](federation.md#channels-on-one-server-only)). The
+device says which it looks for when it finds a public channel:
+`channel_find` may carry `reach`, `local` or `federated`, and with
+neither finds either. The answering `channel` event has `local` for a
+channel that lives on the server only. A channel that is made to live
+on its server only has rules that name the server in `local_to`. After
+`opened`, the server sends
+`channel_open` (`room`) to an account of the channel's own server for a
+channel that other servers can reach. A channel it is not sent for
+lives on that server only. Accounts of other servers are not sent it:
+every channel they open is one they can reach.
+
 A server has a public list of channels. `channel_list` asks for it,
 this server's or with `domain` another's, and is answered with
 `channel_list`: up to 500 `channels` by name, and `more` if the server
 has more. Each has a `name`. A public channel has nothing else. An
 invite-only channel that its owner put on the list has `invite_only`,
 its `description` if it has one, and `requests` if its admins take
-requests to join.
+requests to join. A channel that lives on the server only has `local`,
+and only the server's own accounts are sent such a channel.
 
 `list_channel` (`room`, `name`, `description`) puts an invite-only
 channel on the list, signed by one of its owners over `list NAME
@@ -654,6 +718,18 @@ servers count like any other, and between servers the server that hosts
 the channel answers another server's `open` the same way, which that
 server passes on to the device. The staff's list of channels gives a
 channel's own number as `members_most`.
+
+An account may have made only so many invite-only channels on its
+server and still have them: the server's number, or the account's own,
+which the server's Admins set with `set_private_channels` (`name`, and
+`most`: 0 for no limit, left out for the server's number again).
+
+An Owner's device makes a pairing ticket and sends its hash with the
+`admin` request `pair_ticket` (`hash`, and `expires_in` in seconds if
+it is not to last 30 minutes, at most a day). The server keeps the
+hash and answers with `pair_ticket_created` (`hash`, `expires_at`), or
+with an `error` when federation is off. What the ticket does is in
+[Federation](federation.md#pairing-two-servers).
 
 A member's place is given up in three ways. `leave_channel` (`room`)
 says the account leaves the channel for good: the server forgets the

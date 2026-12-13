@@ -552,8 +552,7 @@ audit record.
 Two contacts can check that nobody sits between them by comparing safety
 words. Each account has a fingerprint: SHA-512 over its identity key and
 its address (as a labelled, length-prefixed structure), then 5200 more
-rounds of SHA-512 over the result and the key, as Signal's safety numbers
-are made. The first 128 bits are written as twelve words the way BIP39
+rounds of SHA-512 over the result and the key. The first 128 bits are written as twelve words the way BIP39
 writes a recovery key (2048 English words, 11 bits each, the last word
 carrying four check bits). The two accounts' rows of twelve words are
 shown one after the other, ordered by address, so both people see the
@@ -578,7 +577,7 @@ server keeps it as a channel (its rosters, rules and bans) without its
 name, and lists it nowhere. An invitation never adds a channel by
 itself: it waits for the user to join or decline it, unless they chose
 to join those from contacts they verified at once. The rules say whether
-the channel is invite-only (`Policy.private`), and the server refuses
+the channel is invite-only (`private`), and the server refuses
 rules that change that.
 
 An owner can put an invite-only channel on its server's public list,
@@ -614,7 +613,7 @@ knows by id. It never writes a ticket or its hash to a log or to its
 record of staff actions.
 
 Any member may make a ticket unless the channel's rules say that only
-its staff do (`Policy.no_member_invites`), which only the channel's
+its staff do (`no_member_invites`), which only the channel's
 admins and owners set: the server then takes a ticket only with a
 staff member's signature. That signature names the ticket's hash and
 every one of its terms (how long it lasts, how many it lets in,
@@ -634,21 +633,21 @@ A join ticket can be a **guest pass**: its maker gives it a length, at
 most 30 days. Whoever joins with it is a member for that long, counted
 from the moment of joining. The server that hosts the channel keeps the
 end with the membership, tells the room who is a guest until when
-(`Passes`), and at the end puts the guest's connections out
-(`GuestEnded`), forgets the membership, and tells the room
-(`GuestsEnded`). The account then opens the channel only with a new
+(`passes`), and at the end puts the guest's connections out
+(`guest_ended`), forgets the membership, and tells the room
+(`guests_ended`). The account then opens the channel only with a new
 ticket. An admin or owner of the channel can make a guest a member
 whose time does not end, with a signature the server checks
-(`KeepGuest`).
+(`keep_guest`).
 
 A link to a guest pass says that it is one, and for how long
 (`?guest=SECONDS`), and the app says so as it joins. The guest's
 device then signs for the pass with the account's identity key
-(`GuestAccept`): this account joins this room as a guest for this many
+(`accept` in `open`): this account joins this room as a guest for this many
 seconds from now, with the ticket of this hash. The server takes a
 guest only with that signature, checks it against the key the account
 publishes, keeps it with the membership, and hands it to the channel's
-members, with `Passes` and again with `GuestsEnded`.
+members, with `passes` and again with `guests_ended`.
 
 Each member's device takes an ended guest out of the encrypted group,
 as it does someone the rules ban, so the guest's devices get no key
@@ -662,7 +661,7 @@ not on the server's word:
   been over for more than a day. After a day an old signature does
   nothing: the account may have joined again with another ticket.
 - The channel's signed rules do not say that an admin made the guest a
-  member since (`Policy.kept`). An admin's device adds the account
+  member since (`kept` in the rules). An admin's device adds the account
   there, with the time, when it keeps a guest. An entry is of use for
   31 days: the longest pass, and the day after its end.
 - The account is not on the channel's staff.
@@ -680,7 +679,7 @@ not sign is not let in.
 A guest who left still holds the room's key. So the channel moves to a
 new key, as after a ban, but not once for each guest: the server tells
 the connections of the channel's admins and owners that a move is due
-(`KeyMoveDue`) no sooner than an hour after the channel's key last
+(`key_move_due`) no sooner than an hour after the channel's key last
 moved, and one of their devices moves it. Guests whose passes end
 within the hour are covered by one move. Until an admin's or owner's device is connected, no move
 happens: the ended guests are out of the room and out of the group,
@@ -693,10 +692,10 @@ not talk, write or react. A Listener is in the encrypted group as any
 member is, and counts among those who can hear.
 
 The channel's admins and owners make a member a Listener, or a full
-member again, in the signed rules (`Policy.listeners`: whole
+member again, in the signed rules (`listeners`: whole
 addresses, each with the time it was listed, at most 1000). The server
 that hosts the channel refuses a Listener the floor, messages and
-nudges (`ListenOnly`). Each member's device drops audio, messages and
+nudges (`listen_only`). Each member's device drops audio, messages and
 reactions that come live from a Listener all the same, so a server
 that ignored the rules could not let one talk. Rules are signed by an
 admin or owner under the newest roster, so nobody else, the server
@@ -716,12 +715,12 @@ A join ticket can be **listen-only**: whoever joins with it is a
 Listener from the first moment, and the link says so (`?listen=1`). No
 admin's device may be connected then to sign rules, so the server
 keeps that with the membership, holds the account to it, and tells the
-room (`Passes`). That list is the server's word, not the staff's.
+room (`passes`). That list is the server's word, not the staff's.
 Devices show it, and the account's own device knows from it why it is
 refused. No device drops anything on it: a server could otherwise
 silence a member by naming them. To have the members' devices hold a
 ticket's Listener to it, an admin or owner lists the account in the
-rules. `ClearListener`, signed, has the server forget that the account
+rules. `clear_listener`, signed, has the server forget that the account
 joined with a listen-only ticket.
 
 ### Moving a channel to a new key
@@ -737,7 +736,7 @@ accepted. Then it makes a new room key (for going public, the one the
 name gives) and a `MoveNote` with the new key, seals the note with the
 old room's notes key of the current epoch, so only the members of the
 group at that moment can read it, and asks the server to move the channel
-(`MoveChannel`), with rules signed for the new room and the admin's
+(`move_channel`), with rules signed for the new room and the admin's
 signature over the old room, the new room and the rules' version.
 
 The server moves the channel's rosters, rules and bans to the new room.
@@ -765,7 +764,7 @@ rules. An admin writes it as a `WelcomeNote` (the text and a random
 nonce), puts the SHA-256 of that in the signed rules, and seals it with
 the room's notes key of the current epoch, under its own binding, so it
 cannot pass for anything else. The server keeps a few sealed copies per
-room and sends them after `Opened` and whenever one changes. When the
+room and sends them after `opened` and whenever one changes. When the
 group moves to a new epoch (someone joins or leaves), a member whose copy
 is older seals it again for the new one, once everyone in the group
 checks out: the server takes a copy for a newer epoch from any member, and
