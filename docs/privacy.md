@@ -2,7 +2,7 @@
 
 Heimdall is built so that the people running a server cannot hear what is
 said or read what is kept for you: audio, invites, your lists and your
-keys are end-to-end encrypted. Like most chat servers, it does
+keys are end-to-end encrypted. The server does
 know who has an account, which conversations they are in and when they
 talk. This page says what the server keeps and sees, and why.
 `docs/encryption.md` covers the encryption itself.

@@ -645,9 +645,8 @@ pub(crate) fn address_form(address: &str) -> String {
     heimdall_proto::address_key(name, domain.unwrap_or(""))
 }
 
-/// Times the hash is repeated for one person's safety words, as Signal
-/// does for its safety numbers: it makes searching for a key whose words
-/// look alike that much slower.
+/// Times the hash is repeated for one person's safety words: it makes
+/// searching for a key whose words look alike that much slower.
 const SAFETY_ROUNDS: usize = 5200;
 
 /// One person's half of the safety words two contacts compare.
@@ -661,7 +660,7 @@ pub struct SafetyWords {
 }
 
 /// One account's safety words: a fingerprint of its identity key and
-/// address, made the way Signal makes its safety numbers. The key and the
+/// address. The key and the
 /// address are hashed with SHA-512, again and again with the key, and the
 /// first 128 bits are written as twelve words by BIP39 (the `bip39`
 /// crate), as a recovery key's bits are.

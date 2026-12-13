@@ -307,7 +307,7 @@ device, so the server can only play back the turn just recorded.
 Replays are refused:
 
 - Audio and notes: for each SFrame key, a device keeps which of the last
-  128 frame counters it has opened, as SRTP does, so frames that come out
+  128 frame counters it has opened, so frames that come out
   of order (datagrams do) still play, once each; anything further back is
   dropped. The highest counter is also kept in the key store, so it
   survives a restart; after one, or once a key is dropped from memory,
@@ -1054,7 +1054,7 @@ them.
   with the request to talk. Text is signed message by message by the
   sending device, so it cannot be passed off as someone else's.
 - Text messages and notes (talk, presence, status, nudges) are not
-  deniable, as in other MLS apps: anyone they were sent to can show a
+  deniable: anyone they were sent to can show a
   third party, with the signatures, that your account's device sent them.
   Voice is deniable: any member holds the keys that made it. Heimdall adds
   nothing that proves authorship, and abuse reports carry no signatures.

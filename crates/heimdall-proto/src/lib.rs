@@ -490,7 +490,7 @@ pub const MAX_PROFILE: usize = 2048;
 
 /// How much history is kept: text messages and voice turns, each as a
 /// number per conversation and an age, whichever is reached first. Zero
-/// keeps none: only what arrives live, as on IRC. Set at four levels (the
+/// keeps none: only what arrives live. Set at four levels (the
 /// server, the conversation, the person, the device), each of which can
 /// only lower what the one above allows ([`Retention::min`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

@@ -34,11 +34,11 @@ what the server sees or what is encrypted, `privacy.md` and
 ## Rules that hold for every change
 
 - **Privacy.** The server must never be able to hear or read what people
-  say, or see their lists or keys. It knows who talks to whom and when,
-  like other chat servers; content stays end-to-end encrypted (MLS for
+  say, or see their lists or keys. It knows who talks to whom and when;
+  content stays end-to-end encrypted (MLS for
   groups, SFrame for audio). Admins cannot snoop, by design. Never log
   conversation content, keys, passwords, tokens or login links.
-- **Deniability as in other MLS apps.** Voice is deniable; text and notes
+- **Deniability.** Voice is deniable; text and notes
   are signed. Add nothing that proves who said what to a third party, and
   never put signatures in abuse reports.
 - **Accessibility, both ways.** Everything works with a screen reader
@@ -54,7 +54,8 @@ what the server sees or what is encrypted, `privacy.md` and
 - **Names in examples and tests.** Only `example.org`, `example.net`,
   `*.example`, `heimdall.test` and other reserved names, and test people
   such as Kim, Sam and Ana. Never real domains, real people, personal
-  details or local paths. Do not name other push-to-talk products.
+  details or local paths. Do not name or compare with other apps or
+  products.
 - **Never commit local data.** `dev/`, databases, `.env` files, keys and
   passwords stay out; the pre-commit hook refuses them.
 
