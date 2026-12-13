@@ -1,0 +1,521 @@
+# Message reference
+
+Every message that a Heimdall app and a server send each other, and
+that two servers send each other, with every field. The Rust types in
+`crates/heimdall-proto` define them, and each section names its type.
+[The wire protocol](protocol.md) and [Federation](federation.md) say
+how the messages are used.
+
+How to read the tables:
+
+- A field marked optional may be left out. So may a field that is
+  `false`, zero, empty text or an empty list where the Rust type gives
+  it a default.
+- Bytes are base64url without padding.
+- A time is Unix time in seconds.
+- An address is `name@domain`.
+- A request that the server refuses is answered with `error`.
+- Wire names are in snake case. Some hold the word `turn`, such as
+  `fetch_turn`: there it means a stored voice message.
+
+## Client to server
+
+`ClientMessage`, tagged with `type`.
+
+| `type` | Fields | Meaning and answer |
+|--------|--------|--------------------|
+| `login_start` | `username`, `request` (bytes), `protocol`, optional `device`, optional `key_device` | Starts a password login with the first OPAQUE message. `protocol` is the protocol version. `device` is a name for this device and asks for a device token. `key_device` is this install's encryption device id. Answer: `login_challenge`. |
+| `login_finish` | `finalization` (bytes) | The last OPAQUE message. Answer: `welcome`, `second_factor_needed` or `suspended`. |
+| `login_code` | `code` | A code from the authenticator app, or a backup code. Answer: `welcome`, or `second_factor_needed` with a `problem`. |
+| `token_login` | `token`, `protocol`, optional `device`, optional `key_device` | Logs in with a device token, a one-time login token or an OAuth token. Answer: `welcome` or `suspended`. |
+| `signup_start` | `username`, `request` (bytes), `protocol`, optional `invite`, `note`, optional `device`, optional `key_device` | Starts a sign-up. `invite` is a server invitation code. `note` is for the staff who approve sign-ups. Answer: `signup_challenge`. |
+| `signup_finish` | `record` (bytes) | The OPAQUE registration record. Answer: `welcome`, or `signup_pending` when the staff must approve the account. |
+| `forget_device` | optional `device` | Logs a device out for good: this one, or the one with that `id` in `device_list`. Its token and certificate go. Answer for another device: `device_list`. |
+| `end_login` | none | Ends this connection's device token. The device's certificate stays. The server closes the connection. |
+| `list_devices` | none | Answer: `device_list`. |
+| `login_link` | none | Asks for a one-time login for another device. Answer: `login_token`. |
+| `change_password_start` | `login` (bytes), `registration` (bytes) | A login with the current password and the start of the new one. Answer: `password_challenge`. |
+| `change_password_finish` | `login` (bytes), `record` (bytes) | Proves the current password and gives the new record. Answer: `password_changed`. |
+| `security` | `request` | A [security request](#security-requests). Answer: `security`. |
+| `invite` | `request` | A [server invitation request](#server-invitations). Answer: `invite_created` or `invites`. |
+| `push_subscribe` | `endpoint`, `p256dh`, `auth` | Push notifications about the inbox for this device, as in Web Push. Needs a device token. |
+| `push_unsubscribe` | none | Stops them. |
+| `admin` | `action`, and that action's fields | An [admin request](#admin-requests). The request's fields sit beside `type`. Answer: `admin_state`, `server_channels`, `pair_ticket_created` or `notice`. |
+| `set_identity` | `identity`, `replace`, optional `device`, optional `device_list` | Publishes the account's keys, with this device's certificate and the signed device list. With `replace` the account starts over and every other device's certificate goes. Without it, keys that the account has already stay, and the answer is `identity_changed` with them. |
+| `set_device` | `cert` | Publishes this device's certificate. |
+| `set_device_list` | `list` | Publishes the signed device list. The version must be newer. Answer: `devices`. |
+| `vault_get` | none | Answer: `vault`. |
+| `recovery_put` | `data` (bytes) | Keeps the account secret, sealed with a recovery key. |
+| `recovery_get` | none | Answer: `recovery`. |
+| `vault_put` | `version`, `data` (bytes) | Replaces the vault. `version` is the one the change was made from. Answer: `vault_saved` or `vault_conflict`. |
+| `inbox_ack` | `id` | Deletes an inbox item. |
+| `link_start` | `message` (bytes) | A new device waits to be linked, with its SPAKE2 message. |
+| `link_fetch` | none | The linking device asks for that message. Answer: `link_pending`. |
+| `link_answer` | `message` (bytes), `sealed` (bytes) | The linking device's SPAKE2 message and the sealed account secret. The new device gets `link_answered`. |
+| `set_keep` | `keep` | How much history the account wants its server to keep for it (a `Retention`). Answer: `keep`. |
+| `set_local_account` | `on` | See [local accounts](protocol.md#local-accounts). Answer: `local_account`. |
+| `contact_tickets` | `request` | A [contact ticket request](#contact-tickets). Answer: `contact_tickets`. |
+| `set_profile` | `data` (bytes) | Publishes the sealed profile, at most 2,048 bytes. Answer: `profile_saved`. |
+| `block` | `who`, `blocked` | `who` is `{"person": ADDRESS}` or `{"domain": DOMAIN}` (`BlockTarget`). `blocked` is false to take notes again. Answer: `blocked`. |
+| `bot_request` | `bot`, `about` | Asks for the bot mark, or gives it up. `about` has at most 500 characters. Answer: `bot_state`. |
+| `report` | `report` | A `NewReport`. See [reports](#reports). Answer: `report_sent` or `report_refused`. |
+| `report_withdraw` | `id` | Answer: `report_withdrawn`. |
+| `sent_reports` | none | Answer: `sent_reports`. |
+| `channel_limits` | none | Answer: `channel_limits`. |
+| `echo_start` | none | Asks to talk to Echo. Answer: `echo_granted`. |
+| `echo_end` | none | Stops talking to Echo. The playback follows: `echo_started`, then `echo_ended`. |
+| `room` | `request` | A [room request](#room-requests). |
+
+## Server to client
+
+`ServerMessage`, tagged with `type`.
+
+| `type` | Fields | Meaning |
+|--------|--------|---------|
+| `welcome` | `name`, `address`, `domain`, `server`, optional `role`, `auto_join`, optional `device_token`, optional `push_key`, optional `identity`, `devices`, optional `device_list`, optional `motd`, `history`, `keep`, optional `now`, optional `server_name` | The login worked. `name` is the account name as stored. `server` is the server software's name and version. `role` is the account's role on the server's staff: `moderator`, `admin` or `owner`. `auto_join` lists the public channels that everyone joins once. `push_key` is the server's VAPID public key. `identity` is the account's published keys, `devices` its device certificates and `device_list` its signed device list. `history` is the most the server keeps and `keep` what the account asked for (each a `Retention`). `now` is the server's clock. `server_name` is what the Owners call the server. |
+| `identity_changed` | `identity` | The account's keys changed. |
+| `devices` | `devices`, optional `device_list` | The account's device certificates and signed device list changed. |
+| `recovery` | optional `data` (bytes) | The sealed recovery copy, if there is one. |
+| `vault` | `version`, optional `data` (bytes) | The vault. There is no `data` before anything was saved. |
+| `vault_saved` | `version` | `vault_put` was saved as `version`. |
+| `vault_conflict` | `version`, optional `data` (bytes) | Another device saved first. This is the current vault: merge and send `vault_put` again. |
+| `vault_changed` | `version` | Another device of the account saved the vault. |
+| `inbox` | `items` | Sealed notes: all of them after login, then each new one. Each is an `InboxItem`. |
+| `link_waiting` | none | A new device waits to be linked. |
+| `link_pending` | `message` (bytes) | Answer to `link_fetch`. |
+| `link_answered` | `message` (bytes), `sealed` (bytes) | The linking device's answer, for the new device. |
+| `echo_granted` | `stream` | You may talk to Echo. |
+| `echo_started` | `stream` | Echo plays back what you said on `stream`. |
+| `echo_ended` | `stream`, optional `reason` | Talking to Echo, or its playback, ended. With `reason`, the server ended it. |
+| `notice` | `message` | A line for the user that is not an error. |
+| `restarting` | `seconds` | See [stopping](protocol.md#stopping). |
+| `restart_planned` | `seconds`, optional `reason` | See [a restart planned ahead](protocol.md#a-restart-planned-ahead). |
+| `restart_cancelled` | none | The planned restart is called off. |
+| `pair_ticket_created` | `hash` (bytes), `expires_at` | Answer to the admin request `pair_ticket`. |
+| `admin_changed` | optional `role` | The account's role on the server's staff changed. Without `role` it has none. |
+| `report_sent` | `id`, optional `added_to` | The server keeps the report. With `added_to`, it added what the report held to the open report with that id. |
+| `report_refused` | `id`, `reason` | The server did not take the report. `reason` is a sentence to show. |
+| `report_withdrawn` | `id` | The report is taken back. |
+| `report_reviewed` | `id`, `about` | The staff looked at the report. `about` is a `ReportAbout`. |
+| `sent_reports` | `reports` | Each is a `SentReport`, newest first. |
+| `channel_limits` | `public`, `private` | Each is a `ChannelPool`. |
+| `server_channels` | `channels` | Answer to the admin request `channels`. Each is a `ServerChannel`. |
+| `announcement` | `id`, `at`, `text` | A message from the server's staff to everyone. It is not end-to-end encrypted. `id` goes up. |
+| `warning` | `id`, `at`, `text` | A warning to this account. |
+| `suspended` | `until`, `reason` | The account is suspended until `until`. |
+| `server_name` | optional `name` | The Owners renamed the server, or took its name away. |
+| `motd` | optional `motd` | The message of the day changed. |
+| `keep` | `keep` | Answer to `set_keep`. |
+| `local_account` | `on`, `locked` | See [local accounts](protocol.md#local-accounts). |
+| `contact_tickets` | `answer` | A [contact ticket answer](#contact-tickets). |
+| `profile_saved` | none | Answer to `set_profile`. |
+| `blocked` | `people`, `domains` | Whom the account takes no notes from, in full. |
+| `bot_state` | `bot`, `pending` | Whether the account is marked as a bot, and whether its request waits. |
+| `error` | `message` | A refusal. |
+| `admin_state` | `pending`, `accounts`, `bots`, `settings`, `reports`, `more_reports`, `blocked_names` | What the role may see: waiting sign-ups (`PendingSignup`), accounts (`AccountInfo`), waiting bot requests (`PendingBot`), the `ServerSettings`, open reports (`Report`), how many more reports wait, and the public channel names that nobody may make. |
+| `signup_pending` | `address` | The account is made and waits for approval. The connection closes. |
+| `login_challenge` | `response` (bytes) | The server's OPAQUE message. A name with no account gets one too. |
+| `second_factor_needed` | `totp`, optional `problem` | Send `login_code`. `totp` says whether the account has an authenticator app. `problem` says why the last code was not taken. |
+| `signup_challenge` | `response` (bytes) | The server's OPAQUE registration message. |
+| `password_challenge` | `login` (bytes), `registration` (bytes) | The server's OPAQUE messages for a password change. |
+| `security` | `event` | A [security event](#security-events). |
+| `password_changed` | optional `device_token` | The new password is set, and every other device and browser is logged out. `device_token` replaces this connection's token. |
+| `login_token` | `token`, `seconds` | A token that logs another device in once, within `seconds`. |
+| `device_list` | `devices` | Each is a `DeviceInfo`. |
+| `invite_created` | `invite`, `code`, `link` | A new server invitation (`InviteInfo`). `code` is shown once. `link` is the [invitation link](#links). |
+| `invites` | `invites` | The server invitations that this account may see. Each is an `InviteInfo`. |
+| `room` | `event` | A [room event](#room-events). |
+
+## Room requests
+
+`RoomRequest`, inside `{"type":"room","request":{...}}`, tagged with
+`type`.
+
+| `type` | Fields | Meaning and answer |
+|--------|--------|--------------------|
+| `directory` | `name` | Looks up an account's keys and devices. Answer: `directory_entry`. |
+| `channel_find` | `name`, optional `reach` | `reach` is `local` or `federated`. Answer: `channel`. |
+| `channel_list` | optional `domain` | Asks for a server's public list: this server's, or that of `domain`. Answer: `channel_list`. |
+| `list_channel` | `room`, `name`, optional `description`, `signature` (bytes) | Puts an invite-only channel on the public list. An Owner of the channel signs. Answer: `channel_listed`. |
+| `unlist_channel` | `room`, `signature` (bytes) | Takes it off the list. Answer: `channel_listed`. |
+| `ask_to_join` | `name`, optional `token` | Asks the Admins of a listed channel to let the account in. `token` is 16 random bytes that the asker's device makes. Answer: `asked`. |
+| `answer_join_request` | `room`, `who`, `signature` (bytes) | An Admin or Owner of the channel dealt with the request of `who`. The server takes it off the list. The channel's Admins and Owners in the room get `join_requests`. |
+| `channel_create` | `name`, optional `roster`, optional `rules`, `federated` | Makes a public channel with its first signed staff list (`SignedRoster`) and rules (`SignedPolicy`). `federated` opens it to other servers. Answer: `channel`. |
+| `private_channel_create` | `room`, `roster`, optional `rules`, `federated` | Makes an invite-only channel. Answer: `private_channel`. |
+| `set_welcome` | `room`, `epoch`, `data` (bytes), optional `admin` (bytes) | A sealed copy of the welcome message. `admin` is a staff signature. The room gets `welcome`. |
+| `move_channel` | `room`, `new_room`, `auth_key` (bytes), optional `name`, `policy`, `version`, `move_signature` (bytes), `epoch`, `data` (bytes), `signature` (bytes), `open` | Moves the channel to a new room. `auth_key` is the new room's. `name` makes it public. `policy` is the signed rules for the new room and `version` their version. `data` is the sealed `MoveNote`. `open` opens the channel to other servers. The room gets `moved`. |
+| `create_ticket` | `room`, `hash` (bytes), `key` (bytes), optional `label`, optional `expires_in`, optional `uses`, optional `guest`, `listener`, `made`, `signature` (bytes) | Makes a join ticket. `hash` is the ticket's hash and `key` the public half of the ticket's key. `guest` makes it a guest pass of that many seconds. `listener` makes it listen-only. `made` is the time the maker's device signed, and `signature` is the maker's. Answer: `ticket_created`. |
+| `list_tickets` | `room`, optional `signature` (bytes) | Answer: `tickets`. |
+| `revoke_ticket` | `room`, `id`, optional `signature` (bytes) | Answer: `tickets_revoked`. |
+| `revoke_tickets` | `room`, `signature` (bytes) | Answer: `tickets_revoked`. |
+| `keep_guest` | `room`, `who`, `signature` (bytes) | Makes a guest a member whose time does not end. Answer: `passes`. |
+| `clear_listener` | `room`, `who`, `signature` (bytes) | Forgets that the account joined with a listen-only ticket. Answer: `passes`. |
+| `deliver` | `to`, `data` (bytes) | Leaves a sealed note in an account's inbox. Answer: `delivered`. |
+| `open` | `room`, optional `hub`, optional `at`, `auth_key` (bytes), `proof` (bytes), optional `watch`, optional `accept` | Opens a room. `proof` is the server's challenge, signed with the room's auth key. `hub` and `at` are for a room that another server hosts. `watch` is this device's push watch. `accept` is what the device signed to join with a join ticket (`JoinAccept`). Answer: `opened`, or `banned`, `restricted`, `channel_suspended`, `channel_full`, `ticket_refused`, `guest_ended` or `unreachable`. |
+| `leave` | `room` | Stops following a room. There is no answer. |
+| `leave_channel` | `room` | Leaves the channel for good. There is no answer. |
+| `visibility` | `hidden` | Hides this connection from the others in its rooms, or shows it. |
+| `close` | `room` | Deletes a room of two contacts for both. |
+| `fetch` | `room`, optional `from_epoch` | Asks for the group's state. Answer: `state`. |
+| `create` | `room`, `group_info` (bytes), `closable` | Starts the group of an open room at epoch 0. Answer: `accepted` or `rejected`. |
+| `commit` | `room`, `epoch`, `commit` (bytes), `group_info` (bytes) | A commit made in `epoch`. Answer: `accepted` or `rejected`. The others get `committed`. |
+| `post` | `room`, optional `to`, `data` (bytes) | A sealed note for the room's other connections, or for connection `to`. They get `posted`. |
+| `talk_start` | `room`, `note` (bytes), optional `admin` (bytes), optional `owner` (bytes) | Asks for the floor. `note` is the sealed talk note. `admin` is a staff signature that takes the floor. `owner` is the hash of the token that deletes the recording. Answer: `talk_granted`, `busy` or `listen_only`. |
+| `set_policy` | `room`, `policy` | New signed rules. The room gets `channel_changed`. Rules that are not newer are answered with `rules_outdated`. |
+| `set_admins` | `room`, `roster`, `policy` | The next signed staff list, with the rules signed again under it. The room gets `channel_changed`. |
+| `close_channel` | `room`, `signature` (bytes) | An Owner of the channel deletes it. The room gets `closed`. |
+| `kick` | `room`, `account`, `signature` (bytes) | The account's connections get `kicked`. |
+| `talk_end` | none | Gives the floor back. |
+| `nudge` | `room`, `data` (bytes), optional `admin` (bytes) | A sealed nudge, not stored. In a channel only its staff send one, with the signature `admin`. The others get `nudged`. |
+| `message` | `room`, `data` (bytes), optional `owner` (bytes) | A sealed text message. Everyone in the room, the sender included, gets `message`. |
+| `history` | `room`, `after`, `limit` | Stored text messages after number `after`, oldest first, at most `limit` and at most 200. Answer: `history`. |
+| `missed` | `room`, `after` | Stored voice messages after number `after`. Answer: `missed`. |
+| `fetch_turn` | `room`, `seq` | Downloads one stored voice message. Answer: `turn`. |
+| `remove` | `room`, `seq`, optional `admin` (bytes), optional `token` (bytes) | Deletes a stored item: its sender with `token`, or a channel's staff with `admin`. The room gets `removed`. |
+| `set_retention` | `room`, `retention` | How much of a contact conversation's history to keep. The room gets `retention_changed`. |
+| `watch` | `room`, `watch`, `endpoint`, `p256dh`, `auth` | A push watch on the room under the random name `watch`. |
+| `unwatch` | `room`, `watch` | Ends it. |
+
+## Room events
+
+`RoomEvent`, inside `{"type":"room","event":{...}}`, tagged with
+`type`.
+
+| `type` | Fields | Meaning |
+|--------|--------|---------|
+| `ready` | `challenge` (bytes) | Sent once after login. The device signs `challenge` to open rooms. |
+| `directory_entry` | `name`, optional `identity`, `devices`, optional `device_list`, optional `profile` (bytes), `bot`, optional `problem` | Answer to `directory`. There is no `identity` when there is no such account. `profile` is the sealed profile. `problem` is a `LookupProblem`. |
+| `channel` | `query`, optional `name`, `created`, `invite_only`, `local`, optional `problem` | Answer to `channel_find` and `channel_create`. `query` is what was asked. There is no `name` when there is no such channel. `local` marks a channel that lives on the server only. |
+| `channel_list` | optional `domain`, `channels`, `more`, optional `problem` | Each channel is a `ListedChannel`. `more` says the server has more than fit. |
+| `channel_listed` | `room`, optional `listing` | `listing` is a `Listing`. There is none once the channel is off the list. |
+| `asked` | `name`, optional `result`, optional `problem` | Answer to `ask_to_join`. `result` is an `AskResult`. |
+| `join_requests` | `room`, `waiting` | Each is a `JoinRequest`. |
+| `delivered` | `to` | The note was left. |
+| `opened` | `room`, `sub`, `exists`, `others`, `talk_limit`, `quality`, `packet_ms`, optional `channel`, `retention`, `last`, optional `ticket`, optional `accept` | The room is open. `sub` is this connection's number in it and `others` the other connections' numbers. `exists` says whether it has a group. `talk_limit` is the talk time limit in seconds. `quality` is the highest voice quality the hosting server allows. `packet_ms` is the shortest voice packets the hosting server allows, in ms. `channel` holds a channel's staff lists and rules (`ChannelState`). `retention` is how much of the room's history is kept. `last` is the newest stored item's number, 0 for none. `ticket` (`TicketRecord`) and `accept` (`JoinAccept`) are for an account that joined with a join ticket. |
+| `limits` | `room`, `talk_limit`, `quality`, `packet_ms` | The hosting server changed what it allows in the room: the talk time limit, the highest voice quality, or `packet_ms`, the shortest voice packets the hosting server allows, in ms. |
+| `channel_changed` | `room`, `state`, `talk_limit` | The channel's staff or rules changed. `state` is a `ChannelState`. |
+| `rules_outdated` | `room`, `state`, `talk_limit` | Rules that this connection sent were not newer than the channel's. `state` is what the channel has now. |
+| `banned` | `room` | The rules do not allow this account. Sent in place of `opened`, or when new rules rule it out. |
+| `restricted` | `room`, `server` | See [restrictions](protocol.md#warnings-suspensions-and-restrictions). |
+| `channel_suspended` | `room`, `server` | The staff of `server` suspended the channel. |
+| `channel_full` | `room`, `members`, `from_server` | The channel has as many members as it may have. With `from_server`, the asker's server has its share of them. |
+| `ticket_refused` | `room`, `why` | `why` is a `TicketRefusal`. |
+| `ticket_created` | `room`, `id`, `hash` (bytes) | Answer to `create_ticket`. |
+| `tickets` | `room`, `tickets` | Each is a `TicketInfo`. |
+| `tickets_revoked` | `room`, `count` | How many tickets were revoked. |
+| `passes` | `room`, `guests`, `listeners` | Each guest is a `GuestInfo`. Each Listener is what the account signed to join (`JoinAccept`). |
+| `listen_only` | `room` | This account is a Listener here: its request for the floor, its message or its nudge was refused. |
+| `guests_ended` | `room`, `who`, `accepted` | The guest passes of the addresses in `who` ended. `accepted` holds what each of them signed to join. |
+| `guest_ended` | `room` | This account's guest pass ended. |
+| `key_move_due` | `room` | Guests left with the room's key. An Admin's or Owner's device moves the channel to a new key. |
+| `kicked` | `room` | The channel's staff put this connection out of the room. |
+| `joined` | `room`, `sub` | Another connection opened the room. |
+| `left` | `room`, `sub` | Another connection left the room. |
+| `closed` | `room` | The room was deleted, or does not exist any more. |
+| `state` | `room`, optional `epoch`, `commits`, optional `group_info` (bytes) | Answer to `fetch`. There is no `epoch` when the room has no group. Each commit is a `RoomCommit`. |
+| `accepted` | `room`, `epoch` | This connection's `create` or `commit` was taken. The group is now in `epoch`. |
+| `rejected` | `room`, `reason` | It was not taken, usually because another came first. Send `fetch` and try again. |
+| `committed` | `room`, `epoch`, `commit` (bytes), optional `accept` | Another connection's commit was taken. |
+| `posted` | `room`, `from`, `data` (bytes) | A note that connection `from` posted. |
+| `talk_granted` | `room`, `stream` | This connection holds the floor. |
+| `busy` | `room`, `note` (bytes) | The floor is taken. `note` is the talker's sealed talk note. |
+| `talk_started` | `room`, `stream`, `from`, `note` (bytes) | Connection `from` started talking. |
+| `talk_ended` | `room`, `stream`, optional `reason` | The talk ended. With `reason`, the server ended it. |
+| `nudged` | `room`, `from`, `data` (bytes) | Connection `from` nudged the room. |
+| `message` | `room`, `seq`, `at`, `data` (bytes) | A text message, live. `seq` is 0 when it is not stored. |
+| `history` | `room`, `messages`, `more` | Answer to `history`. Each message is a `StoredMessage`. |
+| `missed` | `room`, `turns`, `more` | Answer to `missed`. Each voice message is a `TurnInfo`. |
+| `turn` | `room`, `seq`, `at`, `epoch`, `note` (bytes), `frames` (a list of bytes) | Answer to `fetch_turn`: a stored voice message. It is sent on the stream, never as datagrams. |
+| `turn_stored` | `room`, `turn` | A voice message was stored. `turn` is a `TurnInfo`. |
+| `moved` | `room`, `new_room`, `version`, `signature` (bytes), `epoch`, `data` (bytes) | The channel moved. `data` is the sealed `MoveNote`. Sent to the room, and after `opened` to whoever opens the old room later. |
+| `private_channel` | `room` | Answer to `private_channel_create`. |
+| `channel_open` | `room` | Other servers can reach the channel. |
+| `welcome` | `room`, `epoch`, `data` (bytes) | A sealed copy of the channel's welcome message. |
+| `removed` | `room`, `seq` | A stored item was deleted from the server. |
+| `retention_changed` | `room`, `retention` | How much of the room's history is kept changed. |
+| `unreachable` | `room`, `hub`, `problem` | See [Federation](federation.md#opening). |
+| `reachable` | `room` | The hosting server answers again. |
+| `gap` | `room`, `hub`, `from`, `to` | See [Federation](federation.md#deliveries). |
+| `error` | `message`, optional `room`, optional `request` | A refused room request. `request` is the `type` of the request, such as `move_channel`. |
+
+## Admin requests
+
+`AdminRequest`: `{"type":"admin","action":...}`. The server refuses a
+request from an account whose role is below the one in the table.
+[The wire protocol](protocol.md#message-families) says more about
+each.
+
+| `action` | Fields | Least role | What it does |
+|----------|--------|------------|--------------|
+| `state` | none | Moderator | Answer: `admin_state`. |
+| `set_settings` | `change` | Owner | Changes the server's settings. `change` is a `SettingsChange`. |
+| `set_role` | `name`, optional `role` | Owner | Makes an account a Moderator or an Admin, or takes its role away. |
+| `approve`, `reject` | `name` | Admin | Lets a waiting sign-up in, or turns it away. |
+| `approve_bot`, `reject_bot` | `name` | Admin | Marks an account as a bot, or does not. |
+| `disable`, `enable` | `name` | Admin | Stops an account from logging in, or lets it log in again. |
+| `announce` | `text` | Admin | Sends an `announcement` to everyone. |
+| `set_motd` | optional `motd` | Admin | Sets the message of the day, or clears it. |
+| `plan_restart` | `seconds`, optional `reason` | Owner | Plans a restart. |
+| `cancel_restart` | none | Owner | Calls it off. |
+| `channels` | none | Moderator | Answer: `server_channels`. |
+| `close_channel` | `room` | Moderator | Deletes a channel. |
+| `remove_from_channel`, `allow_in_channel` | `room`, `name` | Moderator | Keeps an account out of a channel, or lets it in again. |
+| `suspend_channel` | `room`, `reason` | Moderator | Suspends a channel. |
+| `unsuspend_channel` | `room` | Moderator | Lifts the suspension. |
+| `block_name`, `unblock_name` | `name` | Admin | A public channel name that nobody may make. |
+| `resolve_report` | `id`, `outcome` | Moderator | `outcome` is a `ReportOutcome`. |
+| `delete_report`, `forward_report` | `id` | Moderator | Deletes a report, or passes it on to another server. |
+| `warn` | `name`, `text`, optional `report` | Moderator | Sends the account a `warning`. |
+| `suspend` | `name`, `seconds`, `reason`, optional `report` | Admin | Suspends the account. |
+| `unsuspend` | `name` | Admin | Ends a suspension. |
+| `restrict` | `name`, `reason`, optional `report` | Moderator | Keeps the account out of public channels. |
+| `unrestrict` | `name` | Moderator | Lets it in again. |
+| `set_local_account` | `name`, `local` | Admin | Makes an account local to the server, or lets it reach other servers. |
+| `pair_ticket` | `hash` (bytes), optional `expires_in` | Owner | Answer: `pair_ticket_created`. |
+| `set_private_channels` | `name`, optional `most` | Admin | One account's number of invite-only channels. |
+| `set_channel_members` | `room`, optional `most` | Admin | One channel's number of members. |
+
+## Security requests
+
+`SecurityRequest`: the `request` of `security`, tagged with `action`.
+
+| `action` | Fields | Meaning |
+|----------|--------|---------|
+| `status` | none | Answer: `status`. |
+| `totp_start` | none | Starts turning on an authenticator app. Answer: `totp_setup`. |
+| `totp_confirm` | `code` | Turns it on with a code that it shows. Answer: `backup_codes` if the account had none, then `status`. |
+| `totp_off` | `code` | Turns it off, with a code from it or a backup code. |
+| `new_backup_codes` | `code` | Answer: `backup_codes`. |
+| `remove_passkey` | `id` | Removes the passkey with that `id`. |
+| `approve_browser` | `code` | Lets in the browser that shows `code`. Answer: `browser_approved`. |
+
+## Security events
+
+`SecurityEvent`: the `event` of `security`, tagged with `kind`.
+
+| `kind` | Fields | Meaning |
+|--------|--------|---------|
+| `status` | `status` | A `SecurityStatus`. |
+| `totp_setup` | `secret`, `uri` | The secret as base32 text, and the `otpauth://` link. |
+| `backup_codes` | `codes` | Shown once. |
+| `browser_approved` | none | The browser is let in. |
+
+## Server invitations
+
+`InviteRequest`: the `request` of `invite`, tagged with `action`.
+
+| `action` | Fields | Meaning |
+|----------|--------|---------|
+| `create` | optional `uses`, optional `days` | One use unless `uses` says more, which only an Admin may ask for. `days` is how long it lasts. Answer: `invite_created`. |
+| `list` | none | Answer: `invites`. |
+| `revoke` | `id` | Answer: `invites`. |
+
+## Contact tickets
+
+`ContactTicketRequest`: the `request` of `contact_tickets`, tagged with
+`do`. See [contact links](protocol.md#contact-links).
+
+| `do` | Fields | Meaning |
+|------|--------|---------|
+| `create` | `hash` (bytes), optional `label`, optional `expires_in`, optional `uses` | Keeps a ticket with that hash. |
+| `list` | none | The tickets that still let someone send a request. |
+| `revoke` | optional `id` | Revokes that ticket, or every ticket. |
+| `use` | `ticket`, `from` | Asks whether the ticket holds for a contact request from the address `from`. |
+
+`ContactTicketAnswer`: the `answer` of `contact_tickets`, tagged with
+`did`.
+
+| `did` | Fields | Meaning |
+|-------|--------|---------|
+| `created` | `id`, `hash` (bytes) | The ticket is kept. |
+| `list` | `tickets` | Each is a `TicketInfo`. |
+| `revoked` | `count` | How many tickets were revoked. |
+| `checked` | `from`, optional `refused` | The ticket holds, unless `refused` (a `TicketRefusal`) says why not. |
+
+## Reports
+
+See [reports](protocol.md#reports) for what each field means.
+
+| Type | Where | Fields |
+|------|-------|--------|
+| `NewReport` | `report` in the request `report` | `id`, `about`, `category`, `note`, `items`, optional `room`, optional `hub`, `forward`, `forward_with_name`, `forward_note`. |
+| `ReportedItem` | `items` | Optional `seq`, `from`, `at`, `kind` and that kind's fields. |
+| `SentReport` | `reports` in `sent_reports` | `id`, `about`, `category`, `at`, `state`. |
+| `Report` | `reports` in `admin_state` | `id`, `from`, `about`, `category`, `note`, `items`, optional `room`, optional `channel`, `at`, `state`, optional `outcome`, `forward`, `forward_with_name`, `forward_note`, optional `hub`, optional `forwarded_by`, optional `passed_to`. `forwarded_by` is the server that passed the report on to this one, and `passed_to` the server that this one passed it on to. |
+| `ChannelReport` | Sealed to the inbox key of each of a channel's staff | `kind` (always `channel_report`), `id`, `room`, `about`, `category`, `note`, `items`, optional `from`, `at`. |
+
+`ReportAbout`, tagged with `kind`:
+
+| `kind` | Fields | Meaning |
+|--------|--------|---------|
+| `person` | `address` | A person. |
+| `channel` | `address` | A public channel, as `#Name@domain`. |
+| `private_channel` | `room` | An invite-only channel. |
+
+`ReportedKind`, tagged with `kind`, inside each item:
+
+| `kind` | Fields | Meaning |
+|--------|--------|---------|
+| `text` | `text` | A text message. |
+| `voice` | `millis`, optional `audio` (bytes), `kept_audio` | A voice message: its length, and its recording if the reporter included it. `kept_audio` is how many bytes of recording the server keeps, where `audio` is left out. |
+| `welcome` | `text` | A channel's welcome message. |
+
+## Objects
+
+| Type | Where | Fields |
+|------|-------|--------|
+| `IdentityInfo` | `identity` | `identity_key`, `inbox_key`, `signature`, all bytes. The identity key signs the inbox key. |
+| `DeviceCert` | `cert`, `device` in `set_identity`, and each of `devices` | `address`, `device`, `key` (bytes), `signature` (bytes). |
+| `SignedDeviceList` | `device_list`, and `list` in `set_device_list` | `list` (bytes: the JSON as signed), `signature` (bytes). |
+| `DeviceList` | The JSON inside a signed device list | `address`, `version`, `devices`. At most 64 devices and 16 KiB. |
+| `DeviceEntry` | Each of `devices` in a `DeviceList` | `device`, `key` (bytes). |
+| `DeviceInfo` | Each of `devices` in `device_list` | `id`, `name`, `created_at`, optional `last_seen`, `this_device`. |
+| `InboxItem` | Each of `items` in `inbox` | `id`, `data` (bytes). |
+| `Retention` | `history`, `keep`, `retention` | `text_days`, `text_count`, `voice_hours`, `voice_count`. Zero keeps none. |
+| `ChannelState` | `channel` in `opened`, and `state` | `rosters`: the signed staff lists, oldest first, at most the newest 128. Optional `policy`: the signed rules. |
+| `SignedRoster` | `roster`, and each of `rosters` | `roster` (bytes: the JSON as signed), `by` (bytes: the signer's identity key), `signature` (bytes). |
+| `Roster` | The JSON inside a signed staff list | `origin` (the id of the room the channel was made in), `index` (from 1), `prev` (bytes: the hash of the list before) and `admins`. |
+| `Admin` | Each of `admins` in a `Roster` | `address`, `key` (bytes), `level`. |
+| `SignedPolicy` | `rules`, `policy` | `policy` (bytes: the JSON as signed), `by` (bytes), `signature` (bytes). |
+| `Policy` | The JSON inside signed rules | `room`, `version`, `roster`, `talk_limit`, `banned`, `servers`, optional `local_to`, optional `history`, optional `welcome` (bytes), optional `quality`, `private`, `no_reports`, `no_member_invites`, `no_join_requests`, `listeners` and `kept`. `roster` is the number of the staff list the rules were signed under. `welcome` is the hash of the welcome message. At most 64 KiB. |
+| `QualityRange` | `quality` in a `Policy` | `lowest`, `highest`. |
+| `Listed` | Each of `kept` in a `Policy`, at most 200 | `address`, `since`. |
+| `TicketRecord` | `ticket` in `opened`, and `record` | `hash` (bytes), `key` (bytes), optional `label`, optional `expires_in`, optional `uses`, optional `guest`, `listener`, `by`, `made`, `signature` (bytes). `key` is the public half of the ticket's key. `by` is the maker's address. |
+| `JoinAccept` | `accept`, and each of `accepted` and of `listeners` in `passes` | `address`, `ticket` (bytes: the ticket's hash), `seconds`, `listener`, `at`, `signature` (bytes), `proof` (bytes). `signature` is by the account's identity key and `proof` by the ticket's key. |
+| `JoinNote` | The authenticated data of a change that brings a device into a group | Optional `ticket`, optional `accept`. |
+| `TicketInfo` | Each of `tickets` | `id`, `by`, optional `label`, `created_at`, optional `expires_at`, optional `uses_left`, `used`, optional `guest`, `listener`. |
+| `GuestInfo` | Each of `guests` in `passes` | `address`, `until`, optional `accept`. |
+| `MoveNote` | Sealed, in `data` of `move_channel` and `moved` | `key` (bytes: the new room's key), optional `pass`. |
+| `MovePass` | `pass` in a `MoveNote` | `ticket` (the ticket itself, base64url), `record`. |
+| `WelcomeNote` | Sealed, in `data` of `set_welcome` and `welcome` | `text`, `nonce` (bytes). |
+| `JoinDeclined` | Sealed to the asker's inbox key | `kind` (always `join_declined`), `hub`, `channel`, `token`. |
+| `ListedChannel` | Each of `channels` in `channel_list` | `name`, optional `description`, `invite_only`, `requests`, `local`. |
+| `Listing` | `listing` in `channel_listed` | `name`, optional `description`. |
+| `JoinRequest` | Each of `waiting` in `join_requests` | `from`, `at`, optional `token`. |
+| `RoomCommit` | Each of `commits` in `state` | `epoch`, `commit` (bytes), optional `accept`. |
+| `StoredMessage` | Each of `messages` in `history` | `seq`, `at`, `data` (bytes). |
+| `TurnInfo` | Each of `turns` in `missed`, and `turn` in `turn_stored` | `seq`, `at`, `millis`, `size`, `epoch`, `note` (bytes). `millis` is how long the voice message is and `size` how many bytes. |
+| `ChannelPool` | `public` and `private` in `channel_limits` | `allowed`, `used`, `most`. A `most` of 0 is no limit. |
+| `ServerSettings` | `settings` in `admin_state` | Optional `name`, `signups`, `talk_seconds`, `voice_quality`, `voice_packet_ms`, `history`, `invites`, `announcement_days`, `channels`. `talk_seconds` is the talk time limit, from 1 to 600. `voice_packet_ms` is the shortest voice packets the server allows, in ms. `history` is a `Retention`. |
+| `InviteRules` | `invites` in the settings | `members`: every account may invite. `days`: how long an invitation lasts. `per_member`: how many one member may have waiting. |
+| `ChannelRules` | `channels` in the settings | `public` and `private`: who may make such channels. `per_account`, `private_per_account`, `private_members`, `public_members`: 0 is no limit. `auto_join`: at most 20 names. |
+| `SettingsChange` | `change` in `set_settings` | Each optional: `name`, `signups`, `talk_seconds`, `voice_quality`, `voice_packet_ms`, `text_days`, `text_count`, `voice_hours`, `voice_count`, `members_invite`, `invite_days`, `invites_per_member`, `announcement_days`, `public_channels`, `private_channels`, `channels_per_account`, `private_channels_per_account`, `private_members_per_channel`, `public_members_per_channel`, `auto_join`. What is left out stays. An empty `name` takes the server's name away. |
+| `AccountInfo` | Each of `accounts` in `admin_state` | `name`, optional `role`, `disabled`, `bot`, optional `suspended_until`, `restricted`, `local`, `local_locked`. |
+| `PendingSignup` | Each of `pending` in `admin_state` | `name`, `note`, `requested_at`. |
+| `PendingBot` | Each of `bots` in `admin_state` | `name`, `about`, `requested_at`. |
+| `ServerChannel` | Each of `channels` in `server_channels` | `room`, optional `name`, `created_at`, `owners`, `members`, optional `members_most`, `online`, `removed`, `suspended`. `removed` lists the accounts the server keeps out of the channel. |
+| `InviteInfo` | `invite`, and each of `invites` | `id`, `uses_left`, `used`, `created_at`, `expires_at`, optional `by`. |
+| `SecurityStatus` | `status` in the security event `status` | `totp`, `passkeys`, `backup_codes_left`. |
+| `PasskeyInfo` | Each of `passkeys` | `id`, `name`, `created_at`, optional `last_used_at`. |
+
+## Values
+
+| Type | Where | Values |
+|------|-------|--------|
+| `Reach` | `reach` | `local`, `federated`. |
+| `SignupMode` | `signups` | `closed`, `approval`, `open`. |
+| `ServerRole` | `role` | `moderator`, `admin`, `owner`. |
+| `Level` | `level` in a staff list | `moderator`, `admin`, `owner`. |
+| `ChannelMakers` | `public`, `private`, `public_channels`, `private_channels` | `everyone`, `staff` (the server's Moderators, Admins and Owners), `admins` (its Admins and Owners), `nobody`. |
+| `VoiceQuality` | `quality`, `voice_quality`, `lowest`, `highest` | `ultra_low`, `very_low`, `low`, `medium`, `standard`, `high`. Where a person types a quality, the first two are written `ultra-low` and `very-low`. |
+| `PacketLength` | `packet_ms`, `voice_packet_ms` | The number 10 or 20. |
+| `LookupProblem` | `problem` | `not_federating`, `refused`, `unreachable`, `local_account`. |
+| `AskResult` | `result` | `sent`, `waiting`, `not_listed`, `closed`, `member`, `too_many`. |
+| `TicketRefusal` | `why`, `refused` | `needed`, `unknown`, `expired`, `used_up`, `terms`. |
+| `ReportCategory` | `category` | `spam`, `harassment`, `hate`, `sexual`, `impersonation`, `illegal`, `other`. |
+| `ReportState` | `state` of a report | `open`, `resolved`, `withdrawn`. |
+| `ReportOutcome` | `outcome` | `acted`, `no_action`, `false`. |
+| `BlockTarget` | `who` in `block` | An object with one field: `person` with an address, or `domain` with a domain. |
+
+`PushEvent` is the push payload, encrypted for the device (RFC 8291)
+and tagged with `type`:
+
+| `type` | Fields | Meaning |
+|--------|--------|---------|
+| `talk` | `room` | Someone talks in a room that the device watches. |
+| `inbox` | none | The account's inbox has a new note. |
+
+## Between servers
+
+The bodies and answers of the requests in
+[Federation](federation.md#requests).
+
+| Type | Fields |
+|------|--------|
+| `FederationInfo` | The discovery document's `federation` object: `endpoint`, `keys`, `revoked`, optional `quic`, optional `contact`, `max_frame`. |
+| `ServerKey` | Each of `keys`: `id`, `key` (bytes), `expires`. |
+| `RevokedKey` | Each of `revoked`: `id`, `at`. |
+| `FederationQuic` | `quic`: `port`, optional `host`, optional `cert_sha256`. |
+| `Ping` | `nonce`: random bytes. |
+| `Pong` | `domain`: the answering server's domain. `server`: its software's name and version. `nonce`: the ping's. `key`: the id of the key the ping was signed with. |
+| `PairRequest` | `ticket`: the pairing ticket's 16 bytes. `nonce`: random bytes. |
+| `PairAnswer` | `domain`: the answering server's domain. `peer`: the sender's domain. `nonce`: the request's. |
+| `DirectoryQuery` | `names`: account names on the receiver, without the domain, at most 32. |
+| `DirectoryAnswer` | `entries`: one `RemoteAccount` for each name, in the order asked. |
+| `RemoteAccount` | `name`, and for an account that exists `identity`, `devices`, optional `device_list`, optional `profile` (bytes: the sealed profile) and `bot`. |
+| `ChannelQuery` | `name`: the channel's name, without the domain. |
+| `ChannelAnswer` | `name`: the name as the channel spells it, left out when there is no such channel. `invite_only`: the name is a listed invite-only channel's. |
+| `ChannelListQuery` | No fields. |
+| `ChannelListAnswer` | `channels`: each a `ListedChannel`. `more`. |
+| `AskQuery` | `from`: the asker's address. `name`: the channel's name, without the domain. Optional `token`. |
+| `AskAnswer` | `result`: an `AskResult`. |
+| `Note` | `to`: the account's name, without the domain. `from`: the sender's address. `data` (bytes): the sealed note. |
+| `ForwardedReport` | `id`, `about`, optional `from`, optional `room`, optional `channel`, `category`, optional `note`, `items`, `at`. |
+| `WithdrawnReport` | `id`. |
+| `QuicTicket` | `ticket`: 32 random bytes. |
+| `Wake` | `room`. |
+| `Deliveries` | `deliveries`: each a `Delivery`. |
+| `Delivery` | `id`, `room`, `at`, `item`. |
+| `DeliveriesAnswer` | `through`: the highest `id` the follower has. |
+| `Refusal` | `reason`. |
+
+`LinkFrame`: a message on the live link, tagged with `type`.
+
+| `type` | Fields | Meaning |
+|--------|--------|---------|
+| `conn` | `conn`, `account`, `challenge` (bytes), `hidden` | One device's connection, before its first request. |
+| `request` | `conn`, `request` | A room request from that device. |
+| `gone` | `conn` | The connection closed, or has no room open at the hub. |
+| `events` | `to`, `event` | A room event for each of the connections in `to`. |
+| `deliver` | `deliveries` | As the request `/deliver`. |
+| `delivered` | `through` | As the answer to `/deliver`. |
+| `wake` | `room` | As the request `/wake`. |
+
+`DeliveryItem`: the `item` of a `Delivery`, tagged with `type`.
+
+| `type` | Fields | Meaning |
+|--------|--------|---------|
+| `message` | `seq`, `data` (bytes) | A sealed text message. |
+| `removed` | `seq` | A stored item was deleted. |
+| `retention` | `retention` | How much of the room's history is kept. |
+| `closed` | none | The room was closed for good. |
+| `moved` | none | The channel moved to another room. |
+| `gap` | `from`, `to` | What happened between these times was dropped from the queue. |
+| `turn` | `seq`, `epoch`, `millis`, `note` (bytes), `frames` (a list of bytes) | A stored voice message. |
+
+## What the apps keep to themselves
+
+No server reads these. They travel sealed, or stay on the account's
+devices.
+
+| Type | Where | Fields or values |
+|------|-------|------------------|
+| `Availability` | Sealed in presence notes | `available`, `away`, `busy`, `invisible`. |
+| `Status` | In the vault. The availability also goes in sealed presence notes, and the message in the sealed profile | `availability`, `message`. |
+| `Target` | Whom a talk is for, inside the app | `kind`, which is `channel` or `contact`, and `name`. |
+| `SortOrder` | A setting in the vault | `added`, `name`, `online_first`, `recent`. |
+| `RosterPin` | The staff list that an account trusts for a channel, in the vault | `origin`, `index`, `hash` (bytes). |
+| `ChannelInfo` | Inside an app: a channel in the account's list | `name`, `online`, `can_hear`, optional `level`, optional `most_quality`, `private`, `muted`, optional `read_aloud`, optional `volume`, optional `local_volume`, `voice_muted`, `pinned`, optional `local_pinned`, `unreachable`, `no_reports`, optional `listed`, `asking`, `no_join_requests`, `local`, optional `on`, optional `maker`, optional `maker_name`, optional `nickname`, `disconnected`, optional `guest_until`, `listener`. |
+| `ContactInfo` | Inside an app: a contact in the account's list | `name`, `address`, optional `display_name`, `online`, `mutual`, `status`, `bot`, `verified`, `can_hear`, `strangers`, `muted`, optional `read_aloud`, optional `volume`, optional `local_volume`, `voice_muted`, `pinned`, optional `local_pinned`, `unreachable`, `local_account`. |
+
+## Links
+
+| Link | Written |
+|------|---------|
+| Public channel | `heimdall://channel/DOMAIN/NAME` |
+| Channel on one server only | `heimdall://local-channel/DOMAIN/NAME` |
+| Invite-only channel | `heimdall://channel/DOMAIN/NAME#KEY.TICKET`. Before the fragment it may have `?by=ADDRESS`, `guest=SECONDS` and `listen=1`, joined with `&`. |
+| Contact | `heimdall://contact/DOMAIN/NAME#TICKET` |
+| Server invitation | `heimdall://invite?domain=DOMAIN&server=URL&code=CODE`. `server` is the WebSocket URL. It is there only when the discovery document of `DOMAIN` does not lead to the server. |
+| One-time login | `heimdall://login?address=ADDRESS&server=URL&token=TOKEN` |
+| Pairing ticket | `heimdall-pair:DOMAIN#TICKET` |

@@ -2,9 +2,9 @@
 
 How a Heimdall app talks to its server: how it finds the server, the two
 transports, how messages are framed, and the families of messages it
-sends and receives. The definitions themselves, with every field, are the
-Rust types in `crates/heimdall-proto`, which the server and the apps both
-use; this page is a map of them, not a replacement.
+sends and receives. The Rust types in `crates/heimdall-proto`, which the
+server and the apps both use, define them. The
+[message reference](messages.md) lists every message with every field.
 
 The protocol is version 1 (`PROTOCOL_VERSION`). Heimdall is unreleased
 and very experimental, and the protocol can still change in ways that
@@ -64,7 +64,13 @@ On the wire a channel on another server is always written whole, with
 the `#`. Channel links are not addresses and have no sign in them: a
 link to a channel that other servers can reach starts
 `heimdall://channel/`, and one to a channel on one server only starts
-`heimdall://local-channel/`. An invitation to a channel and a link to one can name the account that made the channel: in a link as `?by=ADDRESS`, before the key. It is the word of whoever sent the invitation or made the link. The channel's first staff list, signed by its maker, says who made it once the channel is open.
+`heimdall://local-channel/`. An invitation to a channel and a link to
+one can name the account that made the channel: in a link as
+`?by=ADDRESS`, before the key. It is the word of whoever sent the
+invitation or made the link. The channel's first staff list, signed by
+its maker, says who made it once the channel is open. The
+[message reference](messages.md#links) lists every kind of link, with
+the server invitation link and the one-time login link.
 
 - Account names are 1 to 32 characters, compared with the PRECIS username
   profiles (RFC 8265): letters and digits of any script and the usual
@@ -116,7 +122,8 @@ saying where the server for that domain is.
 | `domain` | The domain the document is for. |
 | `websocket` | The WebSocket URL, such as `wss://heimdall.example.org/ws`. |
 | `protocol` | The protocol version. An app refuses a server whose version is not its own. |
-| `server` | The server's name and version. |
+| `server` | The server software's name and version. |
+| `name` | What the server's Owners call it, or null when they gave it no name. |
 | `signups` | `closed`, `approval` or `open`. |
 | `push_key` | The server's VAPID public key (base64url), when push is on. |
 | `web` | The base URL of the server's web pages, or null when there are none. |
@@ -198,7 +205,8 @@ gets a device token in `welcome`, to log in with next time. Passwords
 never leave the device. The steps are in [logging in](login.md).
 
 The server answers a successful login with `welcome`: the account's name
-and address, whether it is a server Admin or Owner, the device token if asked for,
+and address, its role on the server's staff if it has one (`role`), the
+device token if asked for,
 the account's published keys and devices, the message of the day, and the
 history limits. Right after, it sends the room `ready` event with the
 challenge that opens rooms.
@@ -256,8 +264,8 @@ certificate in place.
 ## Message families
 
 These are the groups of messages in `ClientMessage` (client to server) and
-`ServerMessage` (server to client). Their exact fields are in
-`crates/heimdall-proto/src/lib.rs`.
+`ServerMessage` (server to client). The
+[message reference](messages.md) lists each one with its fields.
 
 | Family | What it covers |
 |--------|----------------|

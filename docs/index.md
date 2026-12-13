@@ -15,6 +15,8 @@ See the [README](../README.md#very-experimental).
 - [The wire protocol](protocol.md): addresses, the discovery document,
   QUIC and WebSocket connections, framing, the message families and
   versioning.
+- [Message reference](messages.md): every message, value and field, and
+  every kind of link.
 - [Logging in](login.md): passwords with OPAQUE, second factors,
   passkeys, and letting an app or a browser in from another device.
 - [How Heimdall encrypts talk](encryption.md): MLS groups, SFrame audio,

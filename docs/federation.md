@@ -120,6 +120,9 @@ All but the last are `POST`, with a JSON body, under `endpoint`.
 | `/quic-ticket` | `{}` | `QuicTicket` | A ticket that opens one voice link to the receiver (below). Status 404 with `this server takes no QUIC` when it takes none. |
 | `/ws` | none (`GET`, a WebSocket upgrade) | The live link | Room requests and events for rooms the receiver hosts (below). It carries no audio. |
 
+The [message reference](messages.md#between-servers) lists every
+field of each body and answer.
+
 ## Pairing two servers
 
 Two servers whose federation is on can pair with a ticket, so that
@@ -208,6 +211,7 @@ and a `problem`:
 | `not_federating` | The device's own server does not talk to that server: federation is off, or the server is blocked or not on the allow list. |
 | `refused` | The other server does not talk to the device's server. |
 | `unreachable` | The other server could not be reached or gave an answer that could not be read. Try again later. |
+| `local_account` | The device's own account is local to its server, so the server asks no other server for it ([local accounts](#local-accounts)). |
 
 `channel_find` with `#General@example.net` works the same way through
 `/channel`. The answering `channel` event names the channel
@@ -248,7 +252,7 @@ While an account is local:
 - Its server sends no request to another server for it: no lookup, no
   note, no public list, no request to join, and it opens no room that
   another server hosts. A device that asks gets
-  `LookupProblem::LocalAccount` in the answer it would have got.
+  the `problem` `local_account` in the answer it would have got.
 - Its server opens no room for it that other servers can reach: a
   channel that is not on one server only, or a room another server
   follows.
@@ -473,7 +477,7 @@ When the hub cannot be asked, the device gets `unreachable` instead:
 { "type": "unreachable", "room": "...", "hub": "example.org", "problem": "unreachable" }
 ```
 
-`problem` is one of the three in the table above. The room is not open.
+`problem` is one of those in the table above. The room is not open.
 When the hub answers again, the device's server sends `reachable` with
 the room, and the device opens it again with a new proof. A device with
 the room open gets `unreachable` too when the link to the hub breaks.
