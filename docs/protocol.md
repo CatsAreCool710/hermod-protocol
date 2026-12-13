@@ -102,7 +102,7 @@ gives a new account no name whose skeleton one of its accounts has:
 "That name looks too much like kim, which already exists." Accounts
 that look alike and both existed before the server compared them are
 both kept. Two accounts on two servers can still look alike. Their
-addresses differ in the server's name, and the safety numbers of two
+addresses differ in the server's name, and the safety words of two
 people tell them apart whatever they are called.
 
 ## Discovery
