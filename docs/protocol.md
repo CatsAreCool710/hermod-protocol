@@ -192,12 +192,14 @@ most 1,500 bytes. The talk's sealed note names what the packet is, as
   quality.
 - `codec2_1600`: three Codec2 frames of 8 bytes, 120 ms, and after them
   the three of the packet before. `ultra_low` quality.
+- `codec2_1200`: six Codec2 frames of 6 bytes, 240 ms, and after them
+  the six of the packet before. `minimal` quality.
 
 Where a packet carries the one before it, a receiver that lost that
 one plays it from the copy. A talk's first packet has none before it:
 an `opus_twice` packet then carries itself twice, so that every packet
-of the talk is one size, and a `codec2_1600` packet carries its own
-three frames only. `opus` packets carry Opus's own smaller copy of the
+of the talk is one size, and a Codec2 packet carries its own frames
+only. `opus` packets carry Opus's own smaller copy of the
 packet before (in-band FEC). Opus leaves that copy out below about
 18 kbit/s, which is why the lower qualities carry the whole packet.
 
@@ -320,10 +322,11 @@ turn.
   busy, and tells the others that someone started talking. Audio follows, then
   `talk_end`. The server ends a talk past the talk time limit and tells the
   talker; a channel Admin may take the floor.
-- **Voice quality.** There are six qualities, each a constant bitrate:
-  `ultra_low` (Codec2, 1,600 bit/s), `very_low` (Opus, 8 kbit/s), `low`
-  (12 kbit/s), `medium` (16 kbit/s), `standard` (24 kbit/s) and `high`
-  (48 kbit/s). The four lowest send each packet's sound twice (see
+- **Voice quality.** There are seven qualities, each a constant
+  bitrate: `minimal` (Codec2, 1,200 bit/s), `ultra_low` (Codec2,
+  1,600 bit/s), `very_low` (Opus, 8 kbit/s), `low` (12 kbit/s), `medium`
+  (16 kbit/s), `standard` (24 kbit/s) and `high` (48 kbit/s). The five
+  lowest send each packet's sound twice (see
   [Messages](#messages)), so `medium` sends more bytes of sound a second
   than `standard`: 4,000 and 3,000.
   Three settings choose a quality, each within the one before. The server's
@@ -337,8 +340,12 @@ turn.
   40 ms long, and a packet of `high` quality voice 10 or 20 ms. A short
   packet is heard sooner. It costs more data, as every packet carries
   about 107 bytes besides the voice. The lower qualities have one
-  length each: 40 ms for `medium`, 60 for `low` and `very_low`, and 120
-  for `ultra_low`.
+  length each: 40 ms for `medium`, 60 for `low` and `very_low`, 120
+  for `ultra_low` and 240 for `minimal`. At the lowest qualities it is
+  the packets that cost, not the sound: `minimal` sends half as many
+  as `ultra_low`, and is about 6 kbit/s with all that a packet carries
+  where `ultra_low` is about 10. What is said is heard about a quarter
+  of a second later for it.
   A person chooses 10, 20 or 40 ms, or leaves it to the app. Each
   quality goes in the length nearest the choice that it has, so `high`
   goes in 20 ms packets where 40 is chosen. Left to itself, the app
@@ -366,9 +373,9 @@ turn.
   bytes that sealing adds at most (it adds 41 to 45). It holds each
   account to the most sound a second that the highest quality it
   allows, or any below it, sends, and a quarter as much again. In
-  bytes a second the qualities send 400, 2,000, 3,000, 4,000, 3,000 and
-  6,000, from `ultra_low` to `high`, so the limits are 500, 2,500,
-  3,750, 5,000, 5,000 and 7,500. That is the same in packets of any
+  bytes a second the qualities send 300, 400, 2,000, 3,000, 4,000,
+  3,000 and 6,000, from `minimal` to `high`, so the limits are 375,
+  500, 2,500, 3,750, 5,000, 5,000 and 7,500. That is the same in packets of any
   length, so a talk may change its packets as it goes.
   The limit is on data. A changed app could send `standard` quality
   sound where `low` or `medium` is the highest allowed, as that is no

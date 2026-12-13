@@ -1062,8 +1062,8 @@ them.
   tell it the settings of the talk and nothing of the words:
   - **Sizes.** Every quality is a constant bitrate: Opus is set to a
     hard constant bitrate (not variable, not constrained variable),
-    and Codec2 frames are 8 bytes each. A packet's sound is as many
-    bytes as its quality and its length make, whatever is said in it:
+    and Codec2 frames are 8 bytes each, or 6 at minimal quality. A
+    packet's sound is as many bytes as its quality and its length make, whatever is said in it:
     30 bytes for 10 ms at standard quality, 60 for 20 ms. Where a
     packet carries the packet before it too (every quality below
     standard), that copy is the same size, and the first packet of a

@@ -113,9 +113,9 @@ pub const SAMPLE_RATE: u32 = 48_000;
 /// Length of the shortest audio packet the apps send. An Opus packet
 /// says its own length: at standard quality the apps send packets of
 /// 10, 20 or 40 ms ([`moderation::PacketLength`]), at high quality 10
-/// or 20, at medium quality 40, at low and very low quality 60, and at
-/// ultra low quality 120 ms Codec2 packets (the codec is named in the
-/// talk's sealed note). The server cannot tell, as audio is sealed, so
+/// or 20, at medium quality 40, at low and very low quality 60, at
+/// ultra low quality 120 ms Codec2 packets and at minimal quality
+/// 240 ms ones (the codec is named in the talk's sealed note). The server cannot tell, as audio is sealed, so
 /// it counts the sound in each packet, and the packets.
 pub const FRAME_MS: u32 = 10;
 /// Samples in one 10 ms mono frame at 48 kHz.
