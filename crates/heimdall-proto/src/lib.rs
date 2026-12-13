@@ -329,6 +329,14 @@ pub struct ChannelInfo {
     /// comes live and it does not count among those who can hear.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub disconnected: bool,
+    /// This account is a guest here: the Unix time its guest pass ends,
+    /// as the server that hosts the channel said ([`RoomEvent::Passes`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub guest_until: Option<u64>,
+    /// This account is a Listener here: it hears and reads, and does
+    /// not talk, write or react. An app then does not offer to.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub listener: bool,
 }
 
 impl ChannelInfo {
