@@ -419,6 +419,17 @@ with `deliver`:
   says so before sending.
 - `from` is the reporter's full address. It is there only if the
   reporter chose to give it.
+- `about` and `from` are addresses and nothing else: a name an account
+  can have, `@`, and a domain a server can have, with no spaces. An
+  app drops a report where either is anything else.
+- `id` is the copy's own. It is not the `id` of the report the
+  reporter's server keeps. The same id would let someone who is on
+  the channel's staff, and who reads reports for a server, match the
+  two and learn from one what the reporter left out of the other.
+- A staff member's app keeps 100 of them for one channel. Past that,
+  it deletes the oldest report about the person whom the most reports
+  are about, so that many reports about one person do not push out a
+  report about another.
 - Nothing in it is signed, and it holds no key. Unlike an invitation,
   it cannot be checked against anyone's keys. What it says, and who it
   says wrote it, are claims.

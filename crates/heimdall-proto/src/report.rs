@@ -354,11 +354,15 @@ impl ChannelReport {
         if self.room.is_empty() || self.room.len() > 128 {
             return Err("That report names no channel.");
         }
+        // An address as accounts have them: a name an account can
+        // have and a domain a server can have, with nothing around or
+        // between them. What is not one is not shown or read out.
         let full = |address: &str| {
-            address.len() <= 320
-                && !address.chars().any(char::is_control)
+            address.len() <= crate::MAX_ADDRESS
+                && !address.chars().any(char::is_whitespace)
                 && matches!(crate::split_address(address), (name, Some(domain))
-                    if !name.is_empty() && !domain.is_empty())
+                    if crate::validate_username(name).is_ok()
+                        && crate::validate_domain(domain).is_ok())
         };
         if !full(&self.about) || self.from.as_deref().is_some_and(|f| !full(f)) {
             return Err("That report does not name a person by their full address.");
@@ -743,6 +747,28 @@ mod tests {
             },
             ChannelReport {
                 about: "sam@example.net\nTo: everyone".into(),
+                ..channel_report()
+            },
+            // Nothing that is not an address: words with spaces, a
+            // name no account can have, a domain no server can have.
+            ChannelReport {
+                about: "everyone in this channel, says the staff@example.net".into(),
+                ..channel_report()
+            },
+            ChannelReport {
+                about: "sam @example.net".into(),
+                ..channel_report()
+            },
+            ChannelReport {
+                about: "#sam@example.net".into(),
+                ..channel_report()
+            },
+            ChannelReport {
+                about: "sam@not a domain".into(),
+                ..channel_report()
+            },
+            ChannelReport {
+                from: Some("kim@example.org and friends".into()),
                 ..channel_report()
             },
             ChannelReport {
