@@ -4,9 +4,8 @@ How the servers of two domains talk, so that `sam@example.org` and
 `kim@example.net` can be contacts and share channels. The types are in
 `crates/heimdall-proto/src/federation.rs`; this page is a map of them.
 
-Federation is off unless a server's operator turns it on. Heimdall is
-unreleased and very experimental: this stays protocol version 1, can
-change without notice, and has not been independently reviewed.
+Federation is off unless a server's operator turns it on. It has not
+been independently reviewed.
 
 Nothing here lets a server hear or read a conversation. What crosses
 servers is as sealed as what a device sends its own server: MLS messages,
@@ -263,8 +262,8 @@ from then on, until an Admin lets the account reach other servers
 again.
 
 Nothing tells another server that an account is local, or that it was
-made local. Devices on other servers that hold a conversation with it
-from before see it as an account that is never there.
+made local. Devices on other servers that already hold a conversation
+with it see it as an account that is never there.
 
 ## Notes across servers
 

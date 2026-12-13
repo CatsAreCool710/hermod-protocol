@@ -11,11 +11,6 @@ and the messages in
 `crates/heimdall-proto` (protocol version 1, QUIC ALPN `heimdall/1`). `docs/privacy.md` covers the
 rest: accounts, devices, rooms and what the server can see.
 
-Heimdall is not released yet, and nothing here is kept compatible with
-earlier builds: key stores, history files and saved lists made by an
-older build are not read. A key store of an older layout is refused with
-a message saying so; delete it and link the device again.
-
 ## Pieces
 
 - **MLS** (Messaging Layer Security, RFC 9420), through OpenMLS, keeps a
@@ -1140,10 +1135,6 @@ them.
   device that comes into the group later does not judge the joins
   before its own, and relies on the devices that were there. Nobody
   judges the device that made a group, or made it again.
-- A member who joined an invite-only channel before tickets were signed
-  has no ticket to show. Nothing happens while one of the account's
-  devices is in the group. Once all are out, the account needs a new
-  invite link.
 - A device holds someone who joined with a listen-only ticket to
   listening only when it has what that account signed. A device that
   was in the group when the account joined has it from the change

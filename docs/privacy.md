@@ -82,13 +82,6 @@ requests, the Echo test contact, and conversations: group changes,
 presence, talk and audio. Rooms open on it by proving the room's key (see
 Rooms), and the server knows whose connection it is.
 
-Earlier versions kept conversations on a second, anonymous connection let
-in with blind one-time passes, so the server could not tell who talks to
-whom. That was dropped: it made bans and abuse handling nearly impossible,
-protected little for public channels (anyone, the operator included, can
-join one), and still leaked through IP addresses and timing without a
-relay such as Tor. What is said stays end-to-end encrypted either way.
-
 ## Identity and devices
 
 - Each account has an **account secret** (32 random bytes) made by its first
@@ -238,7 +231,7 @@ A room is one conversation: a channel, or two contacts.
   rooms cannot be closed. Leaving a channel just stops following its room
   and deletes this device's keys for it; the device stays listed in the
   group until someone takes it out, but can no longer read anything.
-- Inside, the MLS group works as before (see `encryption.md`): devices
+- Inside, the MLS group works as `encryption.md` describes: devices
   join by external commit, the server takes the first commit in each epoch,
   and every member checks every leaf: the certificate against the identity
   key the account publishes, that the device is on the account's signed
@@ -261,7 +254,7 @@ A room is one conversation: a channel, or two contacts.
   talk in an invite-only conversation that someone unverified joined since
   you last spoke there, it warns you first; in a contact's conversation it
   warns plainly of anyone in the group besides the two of you.
-- **Talk**: the server keeps one talker per room, as before, and passes on
+- **Talk**: the server keeps one talker per room, and passes on
   a sealed note saying who it is; it knows whose connection is talking.
 
 ## Stored history

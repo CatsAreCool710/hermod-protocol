@@ -6,9 +6,7 @@ sends and receives. The Rust types in `crates/heimdall-proto`, which the
 server and the apps both use, define them. The
 [message reference](messages.md) lists every message with every field.
 
-The protocol is version 1 (`PROTOCOL_VERSION`). Heimdall is unreleased
-and very experimental, and the protocol can still change in ways that
-break older apps and servers.
+The protocol is version 1 (`PROTOCOL_VERSION`).
 
 ## Addresses
 
@@ -105,9 +103,8 @@ their names.
 
 Account names are compared the same way (`account_skeleton`). A server
 gives a new account no name whose skeleton one of its accounts has:
-"That name looks too much like kim, which already exists." Accounts
-that look alike and both existed before the server compared them are
-both kept. Two accounts on two servers can still look alike. Their
+"That name looks too much like kim, which already exists." Two
+accounts on two servers can still look alike. Their
 addresses differ in the server's name, and the safety words of two
 people tell them apart whatever they are called.
 
@@ -855,9 +852,6 @@ What this means for members:
   joined with still checks out: its maker is on the staff, or still
   has a device in the group. Otherwise that member needs a new link
   too.
-- A member who joined before tickets were signed has no record to
-  show, and needs a new link once none of the account's devices is in
-  the group.
 
 What stays with the server that hosts the channel: it counts a
 ticket's uses, ends it at its time, and refuses a ticket to an account
@@ -1055,10 +1049,9 @@ it. There is no request for appealing. Staff lift a suspension with
 `PROTOCOL_VERSION` goes up whenever the wire format changes incompatibly.
 The client sends its version when it logs in and the server refuses a
 different one, saying which to update; the apps also check the discovery
-document's `protocol` before connecting. Fields added without breaking
-older peers are optional (absent fields take defaults), so they do not
-need a new version. While Heimdall is unreleased, breaking changes may
-still be made within version 1.
+document's `protocol` before connecting. A field that is added later is
+optional, and a field that is left out takes its default, so a new
+field does not need a new version.
 
 A change to the protocol is committed in this repository first; the server
 and client repositories then each commit the new submodule commit, so each

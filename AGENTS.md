@@ -49,7 +49,7 @@ what the server sees or what is encrypted, `privacy.md` and
   above all for cryptography, formats and protocols. Write code by hand
   only where no library fits, and say why in the commit. sqlx stays on
   0.8.
-- **Unreleased.** The protocol version stays 1 and there are no
+- **One protocol version.** The protocol version stays 1 and there are no
   compatibility shims: change the format and the code together.
 - **Names in examples and tests.** Only `example.org`, `example.net`,
   `*.example`, `heimdall.test` and other reserved names, and test people

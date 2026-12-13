@@ -6,8 +6,8 @@ documents describe the design. The server and client repositories each
 include this repository as a git submodule at `protocol/`, and have their
 own documentation for running a server and using the apps.
 
-Heimdall is very experimental. It has not been released, and its
-encryption and login code have not had an independent security audit.
+Heimdall is very experimental. Its encryption and login code have not
+had an independent security audit.
 See the [README](../README.md#very-experimental).
 
 ## Design

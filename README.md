@@ -10,13 +10,10 @@ end-to-end encrypted, so the server cannot hear or read what is said.
 
 ## Very experimental
 
-Heimdall is very experimental. It has not been released, its encryption
-and login code have not had an independent security audit, and its
-protocol, database and saved files still change in ways that break what
-came before: an update can mean setting passwords again, linking devices
-again and losing local history. Don't rely on it yet to keep anything
-private or to reach anyone when it matters. It's written with AI help; see
-[How Heimdall is made](#how-heimdall-is-made).
+Heimdall is very experimental. Its encryption and login code have not
+had an independent security audit. Do not rely on it yet to keep
+anything private or to reach anyone when it matters. It is written with
+AI help; see [How Heimdall is made](#how-heimdall-is-made).
 
 ## Layout
 

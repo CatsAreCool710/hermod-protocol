@@ -54,9 +54,6 @@ with Subresource Integrity, under a Content-Security-Policy that allows
 only that script and only on those pages. Without JavaScript they say so
 and offer logging in with the app instead.
 
-Accounts made before OPAQUE have no record: an Admin sets their password
-again with `heimdall-server user passwd NAME`.
-
 ## Second factors
 
 Both are off until the person turns them on, on the account page or in
@@ -82,8 +79,8 @@ OAuth 2 (`/.well-known/oauth-authorization-server`):
 
 - On the same computer, the authorization code flow with PKCE, coming back
   to `http://127.0.0.1:PORT/callback` on a port the app picks (RFC 8252,
-  7.3). The old copy-the-code address (`urn:ietf:wg:oauth:2.0:oob`) is
-  gone.
+  7.3). The copy-the-code address (`urn:ietf:wg:oauth:2.0:oob`) is not
+  supported.
 - Anywhere else, the device authorization grant (RFC 8628): the app gets
   an 8-letter code (like `BCDF-GHJK`, letters that cannot spell words or
   be mistaken for each other) and an address, `/device`; the person opens
