@@ -240,8 +240,15 @@ that achieves, without letting groups split:
   keeps doing it;
   in a room for two contacts, the other person is the only one who could.
 
-So an ordinary member cannot keep anyone out: all they can do is make them
-join again, and everyone is told who did it.
+So an ordinary member cannot keep anyone out of a public channel or a
+room for two contacts: all they can do is make them join again, and
+everyone is told who did it. In an invite-only channel a device joins
+again only with a ticket that still checks out. A member whose every
+device another member took out comes back by itself if the ticket it
+joined with was made by one of the staff, or by a member who is still
+in the group, or if the channel moved since it joined. Otherwise that
+member needs a new invite link, from anyone who may invite. Everyone
+is still told who took them out.
 
 ### Renewing keys
 
@@ -608,10 +615,12 @@ hash with those it keeps for the room without the time taken telling
 anything about them, and counts one use, in one step, so that two
 accounts cannot both take the last use. A ticket that has expired, has
 no use left, or is not known is refused, and so is no ticket at all. An
-account that opened the channel in the last 365 days, or is on its
-staff, opens it without a ticket. The server sees a ticket once, when
-it is used, and learns from it only that it was used to join a room it
-knows by id. It never writes a ticket or its hash to a log or to its
+account that is a member, which it stays for 365 days after it last
+opened the channel, or is on its staff, opens it without a ticket. A
+ticket lets one account in once: an account that left or was kicked
+does not come back with the ticket it joined with. The server sees a
+ticket when it is used, and learns from it only that it was used to
+join a room it knows by id. It never writes a ticket or its hash to a log or to its
 record of staff actions.
 
 Any member may make a ticket unless the channel's rules say that only
@@ -623,29 +632,37 @@ long, whether it is listen-only, and its label), with the room, the
 maker's address and the time. The server takes no ticket without a
 signature, and checks a staff member's against the signed staff list.
 
-The members' devices check every ticket's signature themselves. A new
-member's device signs for the ticket it joins with (`accept` in
+The members' devices check every ticket's signature themselves, and
+take nobody into the group of an invite-only channel without one. A
+new member's device signs for the ticket it joins with (`accept` in
 `open`), gets the ticket's signed record from the server, and puts the
-record into the change that brings it into the encrypted group, under
-its own signature and sealed with the room's key. A member's device
-that applies the change keeps the newcomer only if the record is for
-the ticket the newcomer signed for, and was signed by an account that
-had a device in the group just before, or is on the signed staff list,
-with the identity key the device knows that account by, and that
-account may make tickets under the rules. Otherwise it takes the
-newcomer out of the group, as it does someone the rules ban. So a
-server that passes a member's requests on cannot make a ticket in that
-member's name, staff or not, and cannot change a ticket's terms: the
-members' devices put out whoever joins with it. `protocol.md` has the
-rule in full, and what it leaves to the hosting server.
+record and what it signed into every change that brings it into the
+encrypted group, under its own signature and sealed with the room's
+key. A member's device that applies such a change keeps the newcomer
+without a ticket only if the account had a device in the group just
+before, or is on the signed staff list with the key in its
+credential. Anyone else stays only if the record is for this room and
+was signed by an account that had a device in the group just before,
+or is on the signed staff list, with the identity key the device
+knows that account by, and that account may make such a ticket under
+the rules. Otherwise the device takes the newcomer out of the group,
+as it does someone the rules ban. So the key alone gets nobody into
+the group, whatever the hosting server lets in. A server that passes a
+member's requests on cannot make a ticket in that member's name, staff
+or not, and cannot change a ticket's terms: the members' devices put
+out whoever joins with it. A member who was kicked, or who has no
+device left in the group, therefore needs a new invite link.
+`protocol.md` has the rule in full, and what it leaves to the hosting
+server.
 
 The channel's Admins and Owners list the open
 tickets and revoke one or all of them. Revoking changes no key, bans
 nobody, and leaves the members where they are. A ticket is revoked
-when its maker leaves the channel, is banned from it, or is blocked
-from it by the server's staff. A channel
+when its maker leaves the channel, is kicked or banned from it, or is
+blocked from it by the server's staff. A channel
 that moves to a new key starts with no tickets: those of its old room
-do not open the new one.
+do not open the new one. Its members come into the new room's group
+with a ticket that the move itself carries (below).
 
 ### Guest passes
 
@@ -782,7 +799,11 @@ an old link or the banned person's key on a new account, gets a note they
 cannot open. Stored history on the server stays behind and goes.
 
 The group does not move: the new room starts a new group, and each
-member's device joins it by itself, as it joins any room. A device opens
+member's device joins it by itself, as it joins any room. In an
+invite-only channel a device joins a group only with a ticket, so the
+note carries one for the new room (`pass`), signed by the Admin who
+moves the channel. Every member who can open the note has it, shows it
+in the new room, and keeps it for as long as the channel is there. A device opens
 nothing that was sealed before it joined. So for the first seconds after
 a move, a device holds the text messages its user writes there until
 the accounts that were connected to the old room are in the new group,

@@ -23,6 +23,16 @@ What changed in each release of the Heimdall protocol, the wire protocol and end
 - `/report` and `/report/withdraw` between servers are answered before the receiver keeps or withdraws anything, so the time an answer takes says nothing of what the receiver has. They wait in one line of at most 256, worked in the order they came. A receiver whose line is full answers status 503.
 - `validate_domain` refuses names it took before: a label of more than 63 bytes, a name of more than 253, a label that starts or ends with a hyphen, and a number that reads as an IPv4 address written another way, such as `0x7f000001`. It reads the host as the `url` crate does and holds it to the `idna` crate's strict rules.
 - `text::plain` and `text::printable` take out every Unicode control and format character, the zero-width joiner and non-joiner among them. An emoji made of several joined together comes out as those several, and some words in Persian and in Indic scripts join differently.
+- The members' devices take nobody into the encrypted group of an invite-only channel without a signed join ticket. A device that comes into the group by a change of its own, whose account had no device there and is not on the signed staff list, must show the ticket's record in the change (`JoinNote`), and for a guest pass or a listen-only ticket what the account signed for it as well; the other members' devices take it out otherwise. `JoinNote` carries `accept` beside `ticket`, and `opened` hands `accept` back with `ticket` at every open. Before, a change that came with no `accept` from the server was not judged. Apps from before this show nothing and are taken out.
+- `kick` names an account, where it named one connection: `account` in place of `sub`, signed over `kick ACCOUNT`. It puts out every connection of the account. In an invite-only channel it also ends the membership and the tickets the account made, whether or not the account was connected. A kicked member comes back only with a new join ticket.
+- A join ticket lets one account in once. A hosting server answers `used_up` to an account that is no member any more and sends a ticket it joined with before. Before, only a guest pass was held to that.
+- A move of a channel to an invite-only room carries a ticket for the new room in its sealed note (`pass` in `MoveNote`), signed by the Admin who moves the channel. Members show it in the new room. A move made by an app from before this carries none, and the members' devices then take each other out of the new room's group.
+
+### Upgrading
+
+- Update the server and every app together, as for any change before version 1.0. In an invite-only channel, an app from before this is taken out of the encrypted group by the newer apps when it next comes into it, and its user is told that the invite link did not check out.
+- Members stay where they are: nothing is asked of a device that is in a channel's group. A member who joined before join tickets were signed has no ticket to show. Such a member needs a new invite link once none of the account's devices is in the group, or after the channel next moves to a new key if their app could not follow the move.
+- A kick from an invite-only channel now ends the membership. Use it for someone who should need a new invitation to come back, and a ban for someone who should not come back.
 
 ### Added
 

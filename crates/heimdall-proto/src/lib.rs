@@ -647,10 +647,20 @@ pub const MOVED_ROOM_DAYS: u64 = 90;
 /// so a member who cannot open the note can still tell that the admins
 /// moved the channel; a member who can checks that the key is the new
 /// room's.
+///
+/// A move to an invite-only room carries `pass`: a ticket for the new
+/// room that the admin who moves the channel signs, with no terms and
+/// a hash no ticket has. Only the members of the room the channel
+/// leaves can open the note, so only they get it. Each shows it when
+/// its device comes into the new room's encrypted group
+/// ([`JoinNote`]), where the members' devices take nobody without a
+/// ticket.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MoveNote {
     #[serde(with = "serde_with::As::<B64>")]
     pub key: Vec<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pass: Option<TicketRecord>,
 }
 
 impl std::fmt::Debug for MoveNote {
@@ -1087,6 +1097,13 @@ impl TicketRecord {
             && accept.seconds == self.guest.unwrap_or(0)
             && accept.listener == self.listener
     }
+
+    /// Whether the ticket makes less than a full member of whoever
+    /// joins with it: a guest, or a Listener. Whoever shows such a
+    /// ticket shows what it signed for it too ([`JoinNote::accept`]).
+    pub fn limits(&self) -> bool {
+        self.listener || self.guest.is_some()
+    }
 }
 
 /// Most bytes of a [`JoinNote`] as it is written.
@@ -1094,29 +1111,40 @@ pub const MAX_JOIN_NOTE: usize = 2048;
 
 /// What a device says in the change that brings it into a room's
 /// encrypted group, in the clear part that the change's signature
-/// covers (MLS authenticated data): the ticket it joined an
-/// invite-only channel with, as its maker signed it. It is sealed with
-/// the room's key like the rest of the change, so no server reads it.
+/// covers (MLS authenticated data): the ticket its account holds for
+/// an invite-only channel, as the ticket's maker signed it, and what
+/// the account signed to join with it. It is sealed with the room's
+/// key like the rest of the change, so no server reads it, and no
+/// server can leave it out: the change does not check out without it.
 ///
-/// Every member's device reads it when it applies the change. If the
-/// channel's server says the account joined with a ticket, in the
-/// account's own signed words ([`JoinAccept`]), the ticket here must be
-/// that one, signed by a member of the group at that moment, or by one
-/// of the channel's staff, who may make tickets under the channel's
-/// rules. Otherwise the device takes the newcomer out of the group.
+/// Every member's device reads it when it applies the change. In an
+/// invite-only channel, an account that had no device in the group
+/// just before, and is not on the channel's signed staff list, stays
+/// only if the ticket here is for this room and signed by a member of
+/// the group at that moment, or by one of the channel's staff, who may
+/// make such a ticket under the channel's rules. For a guest pass or a
+/// listen-only ticket, `accept` must be the account's own signature
+/// for that ticket and its terms. Otherwise the device takes the
+/// newcomer out of the group.
+///
+/// The ticket is the one the account joined with
+/// ([`RoomEvent::Opened`]), or, in a room the channel moved to, the
+/// one the move carried ([`MoveNote::pass`]).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct JoinNote {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ticket: Option<TicketRecord>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accept: Option<JoinAccept>,
 }
 
 impl JoinNote {
     /// The note as it goes into the change: nothing at all for a note
     /// that says nothing.
     pub fn to_bytes(&self) -> Vec<u8> {
-        match &self.ticket {
-            None => Vec::new(),
-            Some(_) => serde_json::to_vec(self).expect("a join note is plain data"),
+        match (&self.ticket, &self.accept) {
+            (None, None) => Vec::new(),
+            _ => serde_json::to_vec(self).expect("a join note is plain data"),
         }
     }
 
@@ -3392,11 +3420,16 @@ pub enum RoomRequest {
         #[serde(with = "serde_with::As::<crate::B64>")]
         signature: Vec<u8>,
     },
-    /// One of the channel's staff puts connection `sub` out of the room
-    /// (action `kick <sub>`), unless it is someone above them.
+    /// One of the channel's staff puts the account at address
+    /// `account` out of the room, every connection of it (action
+    /// `kick <account>`, the address as servers compare addresses,
+    /// [`account_key`]), unless it is someone of their own level or
+    /// above. In an invite-only channel the account is no member from
+    /// then on, and the tickets it made end: it comes back only with a
+    /// join ticket it has not used before.
     Kick {
         room: String,
-        sub: u32,
+        account: String,
         #[serde(with = "serde_with::As::<crate::B64>")]
         signature: Vec<u8>,
     },
@@ -3655,6 +3688,11 @@ pub enum RoomEvent {
         /// be made again.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         ticket: Option<TicketRecord>,
+        /// What the account signed to join with that ticket, as the
+        /// server kept it: given with `ticket`, and shown with it.
+        /// Boxed, so that every other event stays small.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        accept: Option<Box<JoinAccept>>,
     },
     /// A channel's admins or rules changed.
     ChannelChanged {
@@ -6106,12 +6144,36 @@ mod tests {
         );
         assert!(JoinNote::default().to_bytes().is_empty());
         assert_eq!(JoinNote::from_bytes(&[]), JoinNote::default());
+        let accept = JoinAccept {
+            address: format!("{}@{}", "a".repeat(64), "b".repeat(255)),
+            ticket: vec![0xff; 32],
+            seconds: u32::MAX,
+            listener: true,
+            at: u64::MAX,
+            signature: vec![0xff; 64],
+        };
         let note = JoinNote {
             ticket: Some(signed.clone()),
+            accept: Some(accept.clone()),
         };
         let bytes = note.to_bytes();
         assert!(bytes.len() < MAX_JOIN_NOTE);
         assert_eq!(JoinNote::from_bytes(&bytes), note);
+        // What the account signed goes without a ticket too.
+        let alone = JoinNote {
+            ticket: None,
+            accept: Some(accept.clone()),
+        };
+        assert_eq!(JoinNote::from_bytes(&alone.to_bytes()), alone);
+        // A guest pass and a listen-only ticket limit their holder.
+        assert!(!plain.limits());
+        assert!(
+            TicketRecord {
+                listener: true,
+                ..plain.clone()
+            }
+            .limits()
+        );
         // Too long, or not a note, says nothing.
         assert_eq!(JoinNote::from_bytes(b"{"), JoinNote::default());
         assert_eq!(
@@ -6129,8 +6191,10 @@ mod tests {
             signature: vec![0xff; 64],
             ..signed
         };
+        assert!(longest.limits());
         let bytes = JoinNote {
             ticket: Some(longest),
+            accept: Some(accept),
         }
         .to_bytes();
         assert!(bytes.len() <= MAX_JOIN_NOTE, "{}", bytes.len());
@@ -6965,6 +7029,7 @@ mod tests {
                 retention: Retention::NONE,
                 last: 4,
                 ticket: None,
+                accept: None,
             },
         ];
         let wrap = |event| ServerMessage::Room { event };

@@ -314,7 +314,7 @@ pub fn channel_room_id(name: &str, domain: &str, reach: crate::Reach) -> String 
 /// What a channel admin signs with their own identity key to act as an
 /// admin on a connection: the connection's challenge (sent with `Ready`
 /// after login), so it cannot be replayed on another connection, the room,
-/// and the action (`talk` to take the floor, `kick <sub>`, and so on). The
+/// and the action (`talk` to take the floor, `kick <account>`, and so on). The
 /// server checks it against the identity keys of the channel's admins,
 /// from its newest roster ([`crate::moderation::Roster`]).
 pub fn channel_admin_message(challenge: &[u8], room: &str, action: &str) -> Vec<u8> {

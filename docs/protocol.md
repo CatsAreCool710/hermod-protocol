@@ -559,10 +559,24 @@ change a ticket's terms, and cannot make a ticket in the name of a
 member, staff or not, that the members' devices take.
 
 A ticket ends with its maker's place: when the maker leaves the
-channel, the channel's rules ban the account, or the server's staff
-block the account from the channel, the server revokes the tickets that
-account made. A kick ends no ticket: a kicked account is still a
-member.
+channel, is kicked from it, is banned by the channel's rules, or is
+blocked from the channel by the server's staff, the server revokes the
+tickets that account made.
+
+`kick` (`room`, `account`) puts an account out of a channel's room,
+every connection of it. It carries the `signature` of one of the
+channel's staff over `kick ACCOUNT`, the address as servers compare
+addresses. The server refuses it for an account of the signer's own
+level or above, with "You cannot kick someone with the same or a
+higher role in this channel." Each connection that is put out gets
+`kicked` (`room`). In a
+public channel that is all: the account opens the channel again. In an
+invite-only channel the account is no member from then on, whether or
+not it was connected. Its place is free, and it opens the channel
+again only with a join ticket it has not used before. The staff
+member's device also takes the account's devices out of the encrypted
+group, and the members' devices let none of them back in without a
+ticket (below).
 
 `create_ticket` is answered with `ticket_created` (`room`, `id`,
 `hash`). `list_tickets`
@@ -659,9 +673,12 @@ and forgets the request.
 member yet. The server counts one use and answers `opened`. Without a
 good ticket it answers `ticket_refused` with the `room` and `why`:
 `needed`, `unknown`, `expired`, `used_up` or `terms`. An account that
-opened the
-channel in the last 365 days, or is on its staff, needs no ticket, and
-one it sends is not counted. Between servers the server that hosts the
+is a member, which it stays for 365 days after it last opened the
+channel, or is on its staff, needs no ticket, and one it sends is not
+counted. A ticket lets one account in once. An account that is no
+member any more, because it left, was kicked, or stayed away for 365
+days, and sends a ticket it joined with before, is answered `used_up`,
+and no use is counted. Between servers the server that hosts the
 channel checks the ticket: the other server passes `open` on with the
 ticket and keeps no copy of it.
 
@@ -686,40 +703,86 @@ identity key the account publishes. Otherwise it answers
 another server it asks that server for the key, as for any lookup.
 
 The server keeps `accept` and the ticket's record with the membership.
-`opened` carries `ticket` for such an account: the record, with the
-ticket's `hash`, its terms, `by` (the maker's address), `made` and the
-maker's `signature`. The device puts the record into the change that
-brings it into the encrypted group, as that change's authenticated
-data: JSON, `{"ticket":{...}}`, at most 2,048 bytes, under the device's
-own signature and sealed with the room's key like the rest of the
-change. The server sends `accept` along with every change such an
-account's devices make to the group: `committed` has `accept`, and so
-has each of the `commits` in `state`.
+`opened` carries both for such an account, at every open: `ticket`,
+the record, with the ticket's `hash`, its terms, `by` (the maker's
+address), `made` and the maker's `signature`, and `accept`. The device
+puts both into every change that brings it into the encrypted group,
+as that change's authenticated data: JSON,
+`{"ticket":{...},"accept":{...}}`, at most 2,048 bytes, under the
+device's own signature and sealed with the room's key like the rest of
+the change. No server reads it, and no server can take it out: the
+change does not check out without it. The server also sends `accept`
+along with every change such an account's devices make to the group:
+`committed` has `accept`, and so has each of the `commits` in `state`.
+A device keeps it to know who joined to listen only. It does not need
+it to judge the join.
 
-A member's device judges a newcomer when all of this holds: the
-channel is invite-only, the change brings in a device of an account
-that had no device in the group, and the change came with an `accept`
-that is for this room and checks out against the identity key in the
-newcomer's own credential. The device then keeps the newcomer only if:
+In a room that a channel moved to, the ticket a device shows is the
+one the move carried. The Admin whose device moves a channel to an
+invite-only room signs a ticket record for the new room, with no terms
+and a hash that no ticket has, and puts it into the sealed move note
+as `pass`, beside the new key. Only the members of the group the
+channel leaves can open the note. Each keeps the record with the
+channel, and its devices show it as `ticket` in the new room for as
+long as the channel is there. The record a member joined the old room
+with names the old room, and counts for nothing in the new one.
 
-- the change carries a ticket record, with the hash and the terms that
-  `accept` names;
+A member's device judges every device that comes into the group of an
+invite-only channel by a change of its own. It keeps the newcomer
+without a ticket in two cases only:
+
+- the account had a device in the group just before the change;
+- the account is on the channel's signed staff list, with the identity
+  key in the newcomer's credential.
+
+Anyone else stays only if all of this holds:
+
+- the change carries a ticket record for this room;
 - the record's maker had a device in the group just before the change,
   or is on the channel's signed staff list, and the record's signature
   checks out against that account's identity key, from the group or
   from the staff list;
 - the maker may make such a ticket: the maker is on the staff if the
   rules have `no_member_invites`, is no guest, and if the maker is a
-  Listener the ticket is listen-only.
+  Listener the ticket is listen-only;
+- for a guest pass or a listen-only ticket, the change carries an
+  `accept` that is for this room, checks out against the identity key
+  in the newcomer's credential, and names the record's hash and terms.
+  For another ticket, an `accept` in the change must do the same if
+  there is one.
 
 Otherwise the device takes the newcomer out of the group, as it does
-someone the rules ban. So a ticket that a server made up in a member's
-name lets nobody stay. A change that comes with no `accept` is not
-judged: an account that comes back within 365 days, or is on the
-staff, joins without a ticket, and a device cannot tell that from a
-server that hands on no `accept`. The server that hosts a channel
-stays the gate for who may join it; what it cannot do is have the
-members' devices take a forged ticket for a member's.
+someone the rules ban, and tells its user why. So the key of an
+invite-only channel alone gets nobody into its group, whatever the
+server that hosts the channel lets in, and a ticket that a server made
+up in a member's name lets nobody stay.
+
+What this means for members:
+
+- A member who was kicked from an invite-only channel needs a new
+  invite link to come back. The server that hosts the channel refuses
+  the link the account joined with before, and the members' devices
+  take out an account that shows no ticket.
+- So does a member who has no device left in the group: one who lost
+  every device and started over with new keys, whose `accept` no
+  longer checks out, and one whose devices were all taken out.
+- A member whose only device was taken out of the group by another
+  member, with no cause, comes back by itself when the ticket it
+  joined with still checks out: its maker is on the staff, or still
+  has a device in the group. Otherwise that member needs a new link
+  too.
+- A member who joined before tickets were signed has no record to
+  show, and needs a new link once none of the account's devices is in
+  the group.
+
+What stays with the server that hosts the channel: it counts a
+ticket's uses, ends it at its time, and refuses a ticket to an account
+that used it before. The members' devices cannot count uses, and a
+change carries no time that they can trust. So a hosting server that
+works with a former member could let that account in again with the
+record it once joined with, or with the record a move carried, for as
+long as the record's maker is in the channel or on its staff. A ban is
+in the channel's signed rules, and holds whatever the server does.
 
 A device judges a join as it applies the change that made it, and not
 later. A device that comes into the group afterwards does not judge
@@ -732,7 +795,8 @@ may have left since, may have new keys, or may have become a guest or
 a Listener. So a later device relies on the devices that were in the
 group at the time, which took out a newcomer whose ticket did not
 check out. It judges every join from its own on, which includes a
-new join by an account that was taken out.
+new join by an account that was taken out. The same holds for a group
+that is made again: nobody judges the device that made it.
 
 #### Guest passes
 
