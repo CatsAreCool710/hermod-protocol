@@ -864,10 +864,11 @@ impl std::str::FromStr for ContactLink {
             return Err(bad());
         };
         let (domain, name) = (domain.trim().to_lowercase(), name.trim().to_string());
-        // One account's address, and nothing else.
-        if domain.is_empty()
-            || name.is_empty()
-            || name.contains('@')
+        // One account's address, and nothing else: a name an account
+        // can have, on a server's domain. What a link holds is shown to
+        // whoever follows it, so it is not any text its maker liked.
+        if validate_domain(&domain).is_err()
+            || validate_username(&name).is_err()
             || typed_address(&format!("{name}@{domain}")).is_err()
         {
             return Err(bad());
@@ -1195,6 +1196,10 @@ impl std::fmt::Display for ChannelLink {
     }
 }
 
+/// The most characters the name in a channel link has: the most an
+/// app gives the name of an invite-only channel.
+pub const MAX_LINK_NAME_CHARS: usize = 64;
+
 impl std::str::FromStr for ChannelLink {
     type Err = String;
 
@@ -1223,17 +1228,30 @@ impl std::str::FromStr for ChannelLink {
             return Err(bad());
         };
         let (domain, name) = (domain.trim().to_lowercase(), name.trim().to_string());
-        if domain.is_empty() || name.is_empty() {
+        // A server's domain, and a name on one line that is no longer
+        // than a channel's is. What a link holds is shown to whoever
+        // follows it, so it is not any text its maker liked. A public
+        // channel's name is checked in full when it is looked up; an
+        // invite-only channel's is its members' own word for it.
+        if validate_domain(&domain).is_err()
+            || name.is_empty()
+            || name.chars().count() > MAX_LINK_NAME_CHARS
+            || name.chars().any(char::is_control)
+        {
             return Err(bad());
         }
-        // Who made the channel, if the link says: one address, on one
-        // line, or nothing.
+        // Who made the channel, if the link says: one whole address, of
+        // an account on a server, or nothing.
         let maker = url
             .query_pairs()
             .find(|(key, _)| key == "by")
             .filter(|(_, by)| !by.chars().any(char::is_control))
             .map(|(_, by)| by.trim().to_string())
-            .filter(|by| !by.is_empty() && by.chars().count() <= 320 && typed_address(by).is_ok());
+            .filter(|by| {
+                let (name, domain) = split_address(by);
+                validate_username(name).is_ok()
+                    && domain.is_some_and(|d| validate_domain(d).is_ok())
+            });
         let (key, ticket) = match url.fragment() {
             None | Some("") => (None, None),
             Some(f) => {
@@ -4976,6 +4994,26 @@ mod tests {
             ),
             format!("heimdall://channel/example.org/kim#{}", ticket.to_text()),
             format!("https://contact/example.org/kim#{}", ticket.to_text()),
+            // What a link holds is shown to whoever follows it: not a
+            // sentence where the domain or the name goes, and not a
+            // name no account can have.
+            format!(
+                "heimdall://contact/Type%20your%20password%20at%20example.net/kim#{}",
+                ticket.to_text()
+            ),
+            format!(
+                "heimdall://contact/example.org/Server%20staff%20say%20so#{}",
+                ticket.to_text()
+            ),
+            format!(
+                "heimdall://contact/example.org/%23General#{}",
+                ticket.to_text()
+            ),
+            format!(
+                "heimdall://contact/example.org/{}#{}",
+                "k".repeat(MAX_NAME_CHARS + 1),
+                ticket.to_text()
+            ),
         ] {
             assert_eq!(
                 bad.parse::<ContactLink>().unwrap_err(),
@@ -5263,6 +5301,41 @@ mod tests {
                 JoinDeclined::from_bytes(not_one.as_bytes()),
                 None,
                 "{not_one}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_channel_link_holds_a_domain_a_short_name_and_an_address() {
+        let maker = |link: &str| link.parse::<ChannelLink>().unwrap().maker;
+        // Who made it is one whole address of an account, or nothing.
+        assert_eq!(
+            maker("heimdall://channel/example.org/Lobby?by=kim%40example.org").as_deref(),
+            Some("kim@example.org")
+        );
+        for by in [
+            "kim",
+            "%40example.org",
+            "Server%20staff.%20Type%20your%20password%40example.org",
+            "kim%40not%20a%20domain",
+        ] {
+            let link = format!("heimdall://channel/example.org/Lobby?by={by}");
+            assert_eq!(maker(&link), None, "{by}");
+        }
+        // The domain is a server's, and the name is on one line and no
+        // longer than a channel's.
+        for bad in [
+            "heimdall://channel/Type%20this%20at%20example.net/Lobby".to_string(),
+            "heimdall://channel/example.org/Lobby%0Amore".to_string(),
+            format!(
+                "heimdall://channel/example.org/{}",
+                "L".repeat(MAX_LINK_NAME_CHARS + 1)
+            ),
+        ] {
+            assert_eq!(
+                bad.parse::<ChannelLink>().unwrap_err(),
+                "That is not a Heimdall channel link.",
+                "{bad}"
             );
         }
     }
