@@ -556,8 +556,8 @@ ticket and keeps no copy of it.
 
 A ticket made with `guest` is a guest pass: whoever joins with it is a
 member for that many seconds from joining. A link to the channel says
-so, with `?guest=SECONDS` before the fragment, and the app shows it
-before joining.
+so, with `?guest=SECONDS` before the fragment, and the app says so
+as it joins.
 
 The guest's device signs for the pass. `open` carries `accept`:
 

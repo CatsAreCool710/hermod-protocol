@@ -801,12 +801,19 @@ impl std::fmt::Display for BadTicketTerms {
                 f,
                 "A label has at most {MAX_TICKET_LABEL} characters, on one line."
             ),
-            BadTicketTerms::Expires => f.write_str("A link lasts at most 366 days."),
-            BadTicketTerms::Uses => write!(
-                f,
-                "A link lets in at least 1 and at most {MOST_TICKET_USES} people."
-            ),
-            BadTicketTerms::Guest => f.write_str("A guest pass lasts 30 days at most."),
+            BadTicketTerms::Expires => {
+                const { assert!(MOST_TICKET_SECONDS == 366 * 86_400) };
+                f.write_str("A link lasts at most 366 days.")
+            }
+            BadTicketTerms::Uses => {
+                // Written out, as people read numbers.
+                const { assert!(MOST_TICKET_USES == 100_000) };
+                f.write_str("A link lets in at least 1 person and at most 100,000.")
+            }
+            BadTicketTerms::Guest => {
+                const { assert!(MOST_GUEST_SECONDS == 30 * 86_400) };
+                f.write_str("A guest pass lasts at most 30 days.")
+            }
         }
     }
 }
@@ -5515,7 +5522,11 @@ mod tests {
         }
         assert_eq!(
             BadTicketTerms::Guest.to_string(),
-            "A guest pass lasts 30 days at most."
+            "A guest pass lasts at most 30 days."
+        );
+        assert_eq!(
+            BadTicketTerms::Uses.to_string(),
+            "A link lets in at least 1 person and at most 100,000."
         );
         assert_eq!(
             BadTicketTerms::Label.to_string(),

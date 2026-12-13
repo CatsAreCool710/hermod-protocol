@@ -298,11 +298,14 @@ impl Policy {
 
     /// Whether the rules make the account at `address` a member whose
     /// time does not end, for a guest pass it signed for at `at`: an
-    /// admin kept the guest after that.
+    /// admin kept the guest after that. The two times are by two
+    /// devices' clocks, the guest's and the admin's, so the admin's may
+    /// read up to [`crate::GUEST_ACCEPT_SKEW`] behind.
     pub fn keeps(&self, address: &str, at: u64) -> bool {
-        self.kept
-            .iter()
-            .any(|k| crate::same_address(&k.address, address) && at <= k.since)
+        self.kept.iter().any(|k| {
+            crate::same_address(&k.address, address)
+                && at <= k.since.saturating_add(crate::GUEST_ACCEPT_SKEW)
+        })
     }
 
     /// Whether the lists of Listeners and of kept guests are ones a
@@ -1342,8 +1345,11 @@ mod tests {
         // A pass signed for before the guest was kept is over.
         assert!(p.keeps("sam@b.example", 100));
         assert!(p.keeps("sam@b.example", 200));
-        // One signed for afterwards is a new pass.
-        assert!(!p.keeps("sam@b.example", 201));
+        // So is one signed a little after by the guest's clock: the
+        // admin's may be behind.
+        assert!(p.keeps("sam@b.example", 200 + crate::GUEST_ACCEPT_SKEW));
+        // One signed for later than that is a new pass.
+        assert!(!p.keeps("sam@b.example", 201 + crate::GUEST_ACCEPT_SKEW));
         assert!(!p.keeps("kim@b.example", 100));
         assert!(
             serde_json::to_string(&p)

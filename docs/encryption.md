@@ -642,7 +642,7 @@ whose time does not end, with a signature the server checks
 (`KeepGuest`).
 
 A link to a guest pass says that it is one, and for how long
-(`?guest=SECONDS`), and the app shows it before joining. The guest's
+(`?guest=SECONDS`), and the app says so as it joins. The guest's
 device then signs for the pass with the account's identity key
 (`GuestAccept`): this account joins this room as a guest for this many
 seconds from now, with the ticket of this hash. The server takes a
