@@ -314,24 +314,27 @@ turn.
   Each device has its own choice. A device talks at its own choice,
   brought within the channel's range and then down to the server's
   limit.
-- **Voice packets.** A packet of `standard` or `high` quality voice is
-  10 or 20 ms long. A short packet is heard sooner. It costs more
-  data, as every packet carries about 107 bytes besides the voice. The
-  lower qualities have one length each: 40 ms for `medium`, 60 for
-  `low` and `very_low`, and 120 for `ultra_low`.
-  A person chooses 10 or 20 ms, or leaves it to the app. The app then
+- **Voice packets.** A packet of `standard` quality voice is 10, 20 or
+  40 ms long, and a packet of `high` quality voice 10 or 20 ms. A short
+  packet is heard sooner. It costs more data, as every packet carries
+  about 107 bytes besides the voice. The lower qualities have one
+  length each: 40 ms for `medium`, 60 for `low` and `very_low`, and 120
+  for `ultra_low`.
+  A person chooses 10, 20 or 40 ms, or leaves it to the app. Each
+  quality goes in the length nearest the choice that it has, so `high`
+  goes in 20 ms packets where 40 is chosen. Left to itself, the app
   measures how the connection does (packets lost, the round trip and
-  how much it varies, and how fast the connection takes data) and
-  sends 20 ms packets when it does badly and 10 ms packets again when
-  it does well. It may do so in the middle of a talk, between two
-  packets. Nothing says so on the wire: an Opus packet says its own
-  length, so an app plays both lengths, and both in one talk.
-  What is said never changes a packet's length or size (see
-  [Limits](encryption.md#limits)).
-  There is no longer packet to choose at `standard` and `high`. A
-  packet of 40 or 60 ms there is two or three Opus frames, and the
-  copy that rebuilds a lost packet from the next one covers one frame
-  only. A lower quality takes less data and keeps its packets whole.
+  how much it varies, and how fast the connection takes data). It
+  sends longer packets when the connection does badly and shorter
+  ones again when it does well. It may do so in the middle of a talk,
+  between two packets. Nothing says so on the wire: an Opus packet
+  says its own length, so an app plays every length, and all of them
+  in one talk. What is said never changes a packet's length or size
+  (see [Limits](encryption.md#limits)).
+  The lengths are these for a reason. The copy that rebuilds a lost
+  packet from the next one covers one Opus frame. A 40 ms packet of
+  `standard` is one frame. A 40 ms packet of `high` would be two, and
+  half of each lost packet would be gone.
   The server's Owners may set the shortest packets the server allows
   (`voice_packet_ms` in its settings, 10 as a server starts), and an
   app sends none shorter in a room that server hosts.
@@ -345,12 +348,13 @@ turn.
   account to the sound a second that the highest quality it allows
   sends, and a quarter as much again: 3,750 bytes for `standard`, which
   sends 3,000 (an `ultra_low` packet carries each Codec2 frame twice,
-  48 bytes in 120 ms). That is the same in packets of either length, so a
+  48 bytes in 120 ms). That is the same in packets of any length, so a
   talk may change its packets as it goes, and a talk above the
   server's highest quality is seen in packets of any length. The
   server also counts packets: what the shortest packets it allows come
   to in a second, and half as many again (150 for 10 ms packets, 75
-  for 20 ms ones). It lets two seconds' worth through at once, for
+  for 20 ms ones, and for 40 ms ones 75 where `high` is allowed and 37
+  where it is not). It lets two seconds' worth through at once, for
   what a device held while it waited for the floor, and drops the
   sound past that. The count is kept from one talk of an account to
   its next. For a room another server hosts, that server's limits are

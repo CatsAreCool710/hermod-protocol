@@ -185,7 +185,7 @@ pub enum VoiceQuality {
     Low,
     /// Opus at 16 kbit/s, wide band, in 40 ms packets.
     Medium,
-    /// Opus at 24 kbit/s, in packets of 10 ms or 20
+    /// Opus at 24 kbit/s, in packets of 10, 20 or 40 ms
     /// ([`PacketLength`]).
     #[default]
     Standard,
@@ -200,24 +200,25 @@ pub enum VoiceQuality {
 /// heard sooner: at 10 ms, 10 ms less waits in the talker's app than at
 /// 20. It costs more packets, and each packet carries about 107 bytes
 /// besides the voice, so 10 ms packets cost about 43 kbit/s more than
-/// 20 ms ones for the talker and for each listener.
+/// 20 ms ones for the talker and for each listener, and 20 ms ones
+/// about 21 more than 40 ms ones.
 ///
 /// A person chooses a length, or leaves it to their app, which then
 /// goes by how the connection does and may change the length in the
 /// middle of a talk. A server may allow none shorter than one it names
-/// ([`crate::RoomEvent::Opened`]). An app plays both, and both in one
-/// talk: an Opus packet says its own length.
+/// ([`crate::RoomEvent::Opened`]). An app plays them all, and all in
+/// one talk: an Opus packet says its own length.
 ///
-/// There is nothing longer to choose. The lower qualities have a
-/// longer length of their own ([`VoiceQuality::shortest_ms`]), which
-/// no choice changes. At standard and high quality a packet of 40 or
-/// 60 ms would be two or three Opus frames, and the copy that
-/// rebuilds a lost packet from the next one (Opus's in-band FEC)
-/// covers one frame only: on the connections that would want longer
-/// packets, most of each lost one would be gone. A lower quality
-/// takes less data than that.
+/// Each quality goes in the length nearest the one asked for that it
+/// has ([`VoiceQuality::packet_ms`]). Standard has all three. High has
+/// 10 and 20 ms: a 40 ms packet of it would be two Opus frames, and the
+/// copy that rebuilds a lost packet from the next one (Opus's in-band
+/// FEC) covers one frame only, so half of each lost packet would be
+/// gone. A 40 ms packet of standard is one frame, and its copy covers
+/// all of it. The lower qualities have one length each. Nothing is
+/// 60 ms by choice: a lower quality takes less data than that would.
 ///
-/// On the wire it is the number of milliseconds: 10 or 20.
+/// On the wire it is the number of milliseconds: 10, 20 or 40.
 #[derive(
     Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
 )]
@@ -226,18 +227,21 @@ pub enum PacketLength {
     /// 10 ms: least delay.
     #[default]
     Ms10,
-    /// 20 ms: fewer packets.
+    /// 20 ms.
     Ms20,
+    /// 40 ms: least data. Standard quality only; high goes in 20 ms.
+    Ms40,
 }
 
 impl PacketLength {
-    pub const ALL: [PacketLength; 2] = [PacketLength::Ms10, PacketLength::Ms20];
+    pub const ALL: [PacketLength; 3] = [PacketLength::Ms10, PacketLength::Ms20, PacketLength::Ms40];
 
     /// The sound in one packet, in ms.
     pub const fn ms(self) -> u32 {
         match self {
             PacketLength::Ms10 => 10,
             PacketLength::Ms20 => 20,
+            PacketLength::Ms40 => 40,
         }
     }
 
@@ -257,7 +261,7 @@ impl TryFrom<u32> for PacketLength {
     type Error = String;
 
     fn try_from(ms: u32) -> Result<Self, Self::Error> {
-        Self::of_ms(ms).ok_or_else(|| format!("voice packets are 10 or 20 ms long, not {ms}"))
+        Self::of_ms(ms).ok_or_else(|| format!("voice packets are 10, 20 or 40 ms long, not {ms}"))
     }
 }
 
@@ -323,12 +327,28 @@ impl VoiceQuality {
         }
     }
 
+    /// The longest packets this quality goes in, in ms: 40 at standard
+    /// and 20 at high ([`PacketLength`] says why), and otherwise the
+    /// one length it has.
+    pub const fn longest_ms(self) -> u32 {
+        match self {
+            VoiceQuality::Standard => 40,
+            VoiceQuality::High => 20,
+            _ => self.shortest_ms(),
+        }
+    }
+
     /// How much sound one packet carries, in ms, for a talk in packets
-    /// of `length`: that, or the quality's own shortest where that is
-    /// longer.
+    /// of `length`: that, brought within the lengths this quality has.
     pub const fn packet_ms(self, length: PacketLength) -> u32 {
-        let (own, asked) = (self.shortest_ms(), length.ms());
-        if own > asked { own } else { asked }
+        let (least, most, asked) = (self.shortest_ms(), self.longest_ms(), length.ms());
+        if asked < least {
+            least
+        } else if asked > most {
+            most
+        } else {
+            asked
+        }
     }
 
     /// The sound in one packet, in bytes, before it is sealed. An
@@ -1104,14 +1124,15 @@ mod tests {
 
     #[test]
     fn a_quality_goes_in_packets_no_shorter_than_its_own() {
-        use PacketLength::{Ms10, Ms20};
+        use PacketLength::{Ms10, Ms20, Ms40};
         let ms = |q: VoiceQuality| PacketLength::ALL.map(|l| q.packet_ms(l));
-        assert_eq!(ms(VoiceQuality::High), [10, 20]);
-        assert_eq!(ms(VoiceQuality::Standard), [10, 20]);
-        assert_eq!(ms(VoiceQuality::Medium), [40, 40]);
-        assert_eq!(ms(VoiceQuality::Low), [60, 60]);
-        assert_eq!(ms(VoiceQuality::VeryLow), [60, 60]);
-        assert_eq!(ms(VoiceQuality::UltraLow), [120, 120]);
+        // High has no 40 ms packets: it goes in 20 ms ones.
+        assert_eq!(ms(VoiceQuality::High), [10, 20, 20]);
+        assert_eq!(ms(VoiceQuality::Standard), [10, 20, 40]);
+        assert_eq!(ms(VoiceQuality::Medium), [40, 40, 40]);
+        assert_eq!(ms(VoiceQuality::Low), [60, 60, 60]);
+        assert_eq!(ms(VoiceQuality::VeryLow), [60, 60, 60]);
+        assert_eq!(ms(VoiceQuality::UltraLow), [120, 120, 120]);
         // Every quality's packets hold the same sound a second at any
         // length: the bitrate is constant.
         for q in VoiceQuality::ALL {
@@ -1125,27 +1146,32 @@ mod tests {
         }
         assert_eq!(VoiceQuality::Standard.packet_bytes(Ms10), 30);
         assert_eq!(VoiceQuality::Standard.packet_bytes(Ms20), 60);
+        assert_eq!(VoiceQuality::Standard.packet_bytes(Ms40), 120);
         assert_eq!(VoiceQuality::High.packet_bytes(Ms20), 120);
+        assert_eq!(VoiceQuality::High.packet_bytes(Ms40), 120);
         assert_eq!(VoiceQuality::Low.packet_bytes(Ms10), 90);
         // Short packets cost more: the sealing of each.
         assert_eq!(VoiceQuality::Standard.bytes_a_second(Ms10), 7_500);
         assert_eq!(VoiceQuality::Standard.bytes_a_second(Ms20), 5_250);
+        assert_eq!(VoiceQuality::Standard.bytes_a_second(Ms40), 4_125);
         assert_eq!(VoiceQuality::Medium.bytes_a_second(Ms10), 3_125);
         assert_eq!(VoiceQuality::High.bytes_a_second(Ms10), 10_500);
         // Packets a second, and half as many again.
         assert_eq!(VoiceQuality::High.most_packets_a_second(Ms10), 150);
         assert_eq!(VoiceQuality::High.most_packets_a_second(Ms20), 75);
+        assert_eq!(VoiceQuality::High.most_packets_a_second(Ms40), 75);
+        assert_eq!(VoiceQuality::Standard.most_packets_a_second(Ms40), 37);
         assert_eq!(VoiceQuality::Medium.most_packets_a_second(Ms10), 37);
         assert_eq!(VoiceQuality::UltraLow.most_packets_a_second(Ms10), 12);
     }
 
     #[test]
     fn a_packet_length_goes_over_the_network_as_its_milliseconds() {
-        for (length, ms) in PacketLength::ALL.into_iter().zip(["10", "20"]) {
+        for (length, ms) in PacketLength::ALL.into_iter().zip(["10", "20", "40"]) {
             assert_eq!(serde_json::to_string(&length).unwrap(), ms);
             assert_eq!(serde_json::from_str::<PacketLength>(ms).unwrap(), length);
         }
-        for other in ["0", "5", "15", "40", "60", "120", "\"10\"", "-10"] {
+        for other in ["0", "5", "15", "30", "60", "120", "\"10\"", "-10"] {
             assert!(
                 serde_json::from_str::<PacketLength>(other).is_err(),
                 "{other}"
@@ -1158,8 +1184,8 @@ mod tests {
         );
         assert_eq!(PacketLength::default(), PacketLength::Ms10);
         assert!(PacketLength::Ms10.is_shortest() && !PacketLength::Ms20.is_shortest());
-        assert_eq!(PacketLength::of_ms(20), Some(PacketLength::Ms20));
-        assert_eq!(PacketLength::of_ms(40), None);
+        assert_eq!(PacketLength::of_ms(40), Some(PacketLength::Ms40));
+        assert_eq!(PacketLength::of_ms(60), None);
     }
 
     #[test]

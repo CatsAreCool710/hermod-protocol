@@ -111,9 +111,9 @@ pub const MAX_FRAME: usize = 1024 * 1024;
 /// Opus is always coded at 48 kHz mono.
 pub const SAMPLE_RATE: u32 = 48_000;
 /// Length of the shortest audio packet the apps send. An Opus packet
-/// says its own length: at standard and high quality the apps send
-/// packets of 10 or 20 ms ([`moderation::PacketLength`]), at
-/// medium quality 40, at low and very low quality 60, and at
+/// says its own length: at standard quality the apps send packets of
+/// 10, 20 or 40 ms ([`moderation::PacketLength`]), at high quality 10
+/// or 20, at medium quality 40, at low and very low quality 60, and at
 /// ultra low quality 120 ms Codec2 packets (the codec is named in the
 /// talk's sealed note). The server cannot tell, as audio is sealed, so
 /// it counts the sound in each packet, and the packets.
@@ -3784,8 +3784,8 @@ pub enum RoomEvent {
         /// allows ([`ServerSettings::voice_quality`]).
         quality: moderation::VoiceQuality,
         /// The shortest voice packets the server that hosts the room
-        /// allows, in ms: 10, or 20 where its Owners hold everyone to
-        /// longer packets
+        /// allows, in ms: 10, or 20 or 40 where its Owners hold everyone
+        /// to longer packets
         /// ([`ServerSettings::voice_packet_ms`]). An app sends none
         /// shorter.
         packet_ms: moderation::PacketLength,
@@ -4745,8 +4745,8 @@ pub struct ServerSettings {
     /// ([`moderation::VoiceQuality::most_sound_a_second`]).
     pub voice_quality: moderation::VoiceQuality,
     /// The shortest voice packets anyone sends in a conversation this
-    /// server hosts, in ms: 10, or 20 for half as many packets, each
-    /// heard 10 ms later ([`moderation::PacketLength`]). The server
+    /// server hosts, in ms: 10, or 20 or 40 for fewer packets, each
+    /// heard later ([`moderation::PacketLength`]). The server
     /// tells a device with `opened` and `limits`, and counts packets
     /// by it ([`moderation::VoiceQuality::most_packets_a_second`]).
     pub voice_packet_ms: moderation::PacketLength,
