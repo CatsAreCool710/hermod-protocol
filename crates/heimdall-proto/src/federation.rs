@@ -12,9 +12,6 @@
 
 use serde::{Deserialize, Serialize};
 
-/// The version in the server-to-server API's path: `/s2s/1`.
-pub const S2S_VERSION: u32 = 1;
-
 /// The path of the server-to-server API under a server's own host.
 pub const S2S_PATH: &str = "/s2s/1";
 
