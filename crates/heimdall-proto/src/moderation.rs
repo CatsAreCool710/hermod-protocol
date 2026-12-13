@@ -134,10 +134,10 @@ pub struct Policy {
     /// The same goes for an account that joined with a listen-only
     /// ticket and that an admin made a full member
     /// ([`crate::RoomRequest::ClearListener`]): what it signed for
-    /// before then holds it to nothing. An
-    /// entry is of no use once [`KEPT_FOR_SECONDS`] have passed, and
-    /// whoever signs the rules next leaves it out. At most
-    /// [`MAX_KEPT`].
+    /// before then holds it to nothing. What an account signed to
+    /// listen never ends, so an entry stays for as long as there is
+    /// room for it: whoever signs the rules when the list is full
+    /// leaves out the oldest. At most [`MAX_KEPT`].
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub kept: Vec<Listed>,
 }
@@ -439,12 +439,6 @@ pub fn listener_mark(address: &str) -> String {
 
 /// Most kept guests a channel's rules may list ([`Policy::kept`]).
 pub const MAX_KEPT: usize = 200;
-
-/// Seconds an entry of [`Policy::kept`] is of use: the longest a guest
-/// pass lasts, and the time after its end in which a device still acts
-/// on it ([`crate::GUEST_ENDED_SECONDS`]).
-pub const KEPT_FOR_SECONDS: u64 =
-    crate::MOST_GUEST_SECONDS as u64 + crate::GUEST_ENDED_SECONDS + crate::GUEST_ACCEPT_SKEW;
 
 /// Whether the ban `entry` covers `address`: the address itself, or, for
 /// an entry that is an at sign and a domain (`@example.net`), every
@@ -1601,10 +1595,6 @@ mod tests {
             serde_json::to_string(&p)
                 .unwrap()
                 .contains(r#""kept":[{"address":"Sam@B.example","since":200}]"#)
-        );
-        // An entry outlives every pass it could be about.
-        assert!(
-            KEPT_FOR_SECONDS > u64::from(crate::MOST_GUEST_SECONDS) + crate::GUEST_ENDED_SECONDS
         );
     }
 
