@@ -788,7 +788,8 @@ accounts whose signature it was handed: see Limits.
 
 A key handed around cannot be taken back, so a channel moves instead: to
 shut out someone banned from an invite-only channel (who still holds its
-key, and may hold a join ticket for another account), or to
+key, and may hold a join ticket for another account), to shut out
+someone kicked with a change of key (below), or to
 make a channel invite-only or public. An Admin's device first looks up
 whoever is in the group and waits until everyone in it checks out, as for
 audio and text: nobody the rules shut out, nobody whose keys or devices
@@ -821,6 +822,34 @@ the accounts that were connected to the old room are in the new group,
 for 10 seconds at most, and then sends them. A member who was not
 connected when the channel moved joins when its device next connects,
 and cannot open what was sent in the new room before that: see Limits.
+
+#### Kick and change key
+
+A kick takes an account's devices out of the group and has the server
+forget the membership. The channel stays in its room, so the ticket
+the account once joined with still names that room and still carries a
+signature the members' devices take. The server refuses it, because it
+was used. The members' devices cannot tell that it was used. So after
+a kick alone, keeping the account out is left to the server that hosts
+the channel.
+
+An Admin or Owner of an invite-only channel can kick with a change of
+key instead: the device kicks the account, and at once moves the
+channel to a new key, as above. It makes the move only once none of
+the account's devices is in the group, and takes them out itself if
+they still are. The move note is sealed for the group as it is then,
+so the kicked account cannot open it and gets neither the new key nor
+the ticket the note carries. The ticket it joined with names the room
+the channel left, and the members' devices take nobody into the new
+room's group with it. Without a ticket for the new room they take
+nobody in at all. So the account comes back only with a new invite
+link that a member makes for the new room, whatever the hosting server
+does.
+
+A device refuses this for someone on the channel's staff, who come
+into the group with no ticket: they are taken off the staff first. It
+refuses it in a public channel, whose key comes from its name. A
+Moderator can kick, and cannot move a channel.
 
 ### Welcome messages
 
@@ -1077,6 +1106,51 @@ them.
   Carrying the group itself over to the new room would close this. It
   is not built: a group is bound to its room, which each member's
   credential in the group names.
+- After a kick alone from an invite-only channel, the server that
+  hosts the channel is what keeps the kicked account out. A hosting
+  server that works with that account could let it in again with the
+  ticket it once joined with, or with the ticket a move carried, for as
+  long as the ticket's maker is in the channel or on its staff: the
+  members' devices cannot count a ticket's uses, and no time in it is
+  one they can trust. Kick and change key closes this for the account
+  that is kicked. It costs a move: every member's device changes keys,
+  and a member who was not connected misses what is sent until their
+  device joins. A ban holds without it.
+- In an invite-only channel, a member whose devices are all out of the
+  group comes back by itself only while the ticket it joined with
+  still checks out: its maker is on the staff, or still has a device in
+  the group. If a plain member invited you and has left since, and
+  another member takes every device of yours out of the group, or the
+  group is made again, you need a new invite link. So here an ordinary
+  member can keep another out until someone invites them again. The
+  devices still say who did it.
+- A device judges a join when it applies the change that made it. A
+  device that comes into the group later does not judge the joins
+  before its own, and relies on the devices that were there. Nobody
+  judges the device that made a group, or made it again.
+- A member who joined an invite-only channel before tickets were signed
+  has no ticket to show. Nothing happens while one of the account's
+  devices is in the group. Once all are out, the account needs a new
+  invite link.
+- A device holds someone who joined with a listen-only ticket to
+  listening only when it has what that account signed. A device that
+  was in the group when the account joined has it from the change
+  itself. A device that joined later has it only if the hosting server
+  hands it over (`passes`). A hosting server that leaves it out frees
+  the account on those devices, where only the server's own refusal
+  stands. The same goes for a move: an Admin's device that was never
+  handed the signature does not list the account as a Listener in the
+  new room. To hold such an account on every device whatever the
+  server does, an Admin makes it a Listener in the channel's rules.
+- On a desktop, a link to an invite-only channel or to a contact
+  holds a join ticket or the room's key. When you open such a link
+  from another program, the desktop starts the app with the link as
+  an argument, which other programs of the same user can read while
+  that copy runs. The copy hands the link to the running app and ends
+  at once, or starts the app again without it. The desktop builds
+  that command line before any code of the app runs, so the app
+  cannot keep the link off it. Pasting the link into the app avoids
+  it. Android hands links over without a command line.
 - The server can drop epoch marks, as it can drop any note. Members then
   do not learn of a split from the marks, though they still stop
   understanding each other.

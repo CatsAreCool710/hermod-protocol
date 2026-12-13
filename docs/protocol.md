@@ -806,6 +806,13 @@ record it once joined with, or with the record a move carried, for as
 long as the record's maker is in the channel or on its staff. A ban is
 in the channel's signed rules, and holds whatever the server does.
 
+An Admin's or Owner's device can close this for an account it kicks:
+it sends `kick`, and then `move_channel` once none of the account's
+devices is in the group (Kick and change key in `encryption.md`). No
+message is new. The move note is sealed for the members who are left,
+and the record the kicked account holds names the room the channel
+left, so it counts for nothing in the new one.
+
 A device judges a join as it applies the change that made it, and not
 later. A device that comes into the group afterwards does not judge
 the joins before its own, and nothing a server could hand it would
