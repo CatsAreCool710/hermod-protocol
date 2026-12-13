@@ -314,6 +314,14 @@ Replays are refused:
   was where in those epochs, so it can tell whose they are. A device that
   never heard a frame has no counter for its key; for it, the binding to the talk
   is what keeps old audio out (see Talks and Limits).
+- A frame counts as heard only once the app accepts its sender. Any member
+  can work out any other member's key, so a frame that opens proves only
+  that a member made it. The app accepts a note when the member whose place
+  sealed it signed it, and audio when that member is the one whose signed
+  note started the talk. A frame that fails this is dropped and leaves no
+  mark: it does not move the window and it is not kept in the key store. So
+  a member cannot seal one frame under another member's key, with a counter
+  far ahead, to make every device drop what that member really sends.
 - The counter is sealed with each frame, and a sender counts its audio
   frames one by one, so listeners put audio in order and notice lost
   frames by it, not by the server's frame number, which the server could

@@ -74,7 +74,9 @@ pub use profile::{Profile, ProfileShare, open_profile};
 pub use room::RoomKey;
 use serde::{Deserialize, Serialize};
 use sframe::error::SframeError;
-use sframe::frame::validation::{ReplayAttackProtection, Tolerance};
+use sframe::frame::validation::{
+    FrameValidation, ReplayAttackProtection, Tolerance, UnvalidatedFrame,
+};
 use sframe::frame::{EncryptedFrame, MediaFrame, MonotonicCounter};
 use sframe::key::{DecryptionKey, EncryptionKey};
 use sframe::mls::{MlsExporter, MlsKeyId, MlsKeyIdBitRange};
@@ -348,17 +350,36 @@ impl Received {
 
     /// Opens a frame unless it was heard before. Returns it and whether
     /// its counter is the highest heard yet.
-    fn open(&mut self, frame: &EncryptedFrame) -> Result<(MediaFrame, bool), OpenError> {
+    ///
+    /// The frame counts as heard only once `accept` has said, of what
+    /// it holds, that its sender made it. Any member can work out any
+    /// other member's key, which is what makes voice deniable. So a
+    /// frame that opens proves only that a member made it, and one
+    /// made under another member's key with a counter far ahead would
+    /// otherwise move that member's window past everything they really
+    /// send, and nobody would hear them for the rest of the epoch.
+    fn open(
+        &mut self,
+        frame: &EncryptedFrame,
+        accept: impl FnOnce(&MediaFrame) -> bool,
+    ) -> Result<(MediaFrame, bool), OpenError> {
         let counter = frame.header().counter();
         if self.floor.is_some_and(|floor| counter <= floor) {
             return Err(OpenError::Replayed);
         }
-        let media = frame
-            .validated_decrypt(&self.key, &mut self.replay)
-            .map_err(|e| match e {
-                SframeError::FrameValidationFailed(_) => OpenError::Replayed,
-                other => OpenError::Failed(anyhow!("{other}")),
-            })?;
+        // Screened, opened, accepted, and only then recorded.
+        let token = self
+            .replay
+            .screen(UnvalidatedFrame::new(frame.header(), frame.meta_data()))
+            .map_err(|_| OpenError::Replayed)?;
+        let media = frame.decrypt(&self.key).map_err(|e| match e {
+            SframeError::FrameValidationFailed(_) => OpenError::Replayed,
+            other => OpenError::Failed(anyhow!("{other}")),
+        })?;
+        if !accept(&media) {
+            return Err(OpenError::NotTheirs);
+        }
+        self.replay.record(token);
         let newest = self.high.is_none_or(|high| counter > high);
         if newest {
             self.high = Some(counter);
@@ -1431,6 +1452,11 @@ pub enum OpenError {
     /// A text message this device sent itself. MLS does not let a device
     /// open its own messages: it knows what it sent.
     Own,
+    /// A note or audio frame that opened, and that the app then said its
+    /// sender did not make: a note that the member whose place sealed it
+    /// did not sign, or audio from a member who is not the one talking.
+    /// Another member made it. It does not count as heard.
+    NotTheirs,
     /// It does not open: not for this room, turn or kind, from an epoch
     /// whose keys are gone, or tampered with.
     Failed(anyhow::Error),
@@ -1441,6 +1467,7 @@ impl std::fmt::Display for OpenError {
         match self {
             OpenError::Replayed => f.write_str("a frame that was already played, or came too late"),
             OpenError::Own => f.write_str("a message this device sent itself"),
+            OpenError::NotTheirs => f.write_str("a frame that its sender did not make"),
             OpenError::Failed(e) => write!(f, "{e:#}"),
         }
     }
@@ -1449,7 +1476,7 @@ impl std::fmt::Display for OpenError {
 impl std::error::Error for OpenError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
-            OpenError::Replayed | OpenError::Own => None,
+            OpenError::Replayed | OpenError::Own | OpenError::NotTheirs => None,
             OpenError::Failed(e) => Some(e.as_ref()),
         }
     }
@@ -2601,20 +2628,38 @@ impl Device {
         self.seal_frame(room, Kind::Audio, &audio_binding(turn), payload)
     }
 
-    /// Opens a note from the room.
-    pub fn decrypt(&mut self, room: &str, data: &[u8]) -> Result<Opened, OpenError> {
-        self.open_frame(room, Kind::Note, NOTE_BINDING, data)
+    /// Opens a note from the room, if `accept` says that the member
+    /// whose place sealed it made it: a note is signed, so that is a
+    /// check of its signature against [`Opened::sender`].
+    ///
+    /// Any member can seal a frame under another member's place. One
+    /// that `accept` turns down does not open
+    /// ([`OpenError::NotTheirs`]), and does not count as heard: it leaves
+    /// no trace in the replay window or in the key store, so the real
+    /// member's notes go on opening.
+    pub fn decrypt(
+        &mut self,
+        room: &str,
+        data: &[u8],
+        accept: impl FnOnce(&Opened) -> bool,
+    ) -> Result<Opened, OpenError> {
+        self.open_frame(room, Kind::Note, NOTE_BINDING, data, accept)
     }
 
     /// Opens one audio frame of a turn from the room. A frame from any
-    /// other turn does not open.
+    /// other turn does not open. Nor does one that `accept` turns down:
+    /// audio is not signed, so that is a check that
+    /// [`Opened::sender`] is the member whose signed note started the
+    /// turn. Such a frame does not count as heard
+    /// ([`Device::decrypt`]).
     pub fn decrypt_audio(
         &mut self,
         room: &str,
         turn: &Turn,
         data: &[u8],
+        accept: impl FnOnce(&Opened) -> bool,
     ) -> Result<Opened, OpenError> {
-        self.open_frame(room, Kind::Audio, &audio_binding(turn), data)
+        self.open_frame(room, Kind::Audio, &audio_binding(turn), data, accept)
     }
 
     /// Seals a text message for the room as an MLS application message
@@ -2989,6 +3034,7 @@ impl Device {
         kind: Kind,
         binding: &[u8],
         data: &[u8],
+        accept: impl FnOnce(&Opened) -> bool,
     ) -> Result<Opened, OpenError> {
         let Device {
             groups,
@@ -3018,10 +3064,39 @@ impl Device {
             return Err(anyhow!("a frame counter out of range").into());
         }
         let group = base16ct::lower::encode_string(g.mls.group_id().as_slice());
-        // A key is kept only once a frame opened with it, so frames with
-        // made-up key ids cannot fill the cache.
-        let (media, newest) = match g.receive.get_mut(&(epoch, key_id)) {
-            Some(known) => known.open(&frame)?,
+        // Who sent it, from its place in the group in the frame's epoch.
+        let sender = u32::try_from(mls_id.member_index())
+            .ok()
+            .and_then(|leaf| keys.members.get(&leaf))
+            .cloned();
+        // A frame of an epoch that is over is marked so, as stored ones
+        // are: whoever kept that epoch's keys could have sealed it since.
+        let ended = (epoch != g.mls.epoch().as_u64()).then(|| {
+            archived(conn, room, epoch)
+                .iter()
+                .filter_map(|a| a.ended)
+                .max()
+                .unwrap_or_else(now_secs)
+        });
+        // What the frame holds, once it opens: handed to `accept`
+        // before anything counts it as heard.
+        let mut opened = None;
+        let accept = |media: &MediaFrame| {
+            let frame = Opened {
+                payload: media.payload().to_vec(),
+                sender,
+                ended,
+                counter,
+            };
+            let accepted = accept(&frame);
+            opened = Some(frame);
+            accepted
+        };
+        // A key is kept only once a frame opened with it and was
+        // accepted, so frames with made-up key ids cannot fill the
+        // cache.
+        let (_, newest) = match g.receive.get_mut(&(epoch, key_id)) {
+            Some(known) => known.open(&frame, accept)?,
             None => {
                 // Not heard from in this run, or dropped from memory: the
                 // key store has the highest counter heard with this key
@@ -3040,7 +3115,7 @@ impl Device {
                     key_id,
                     floor,
                 );
-                let (media, newest) = known.open(&frame)?;
+                let (media, newest) = known.open(&frame, accept)?;
                 if g.receive.len() >= MAX_RECEIVE_KEYS {
                     // Drop the oldest epoch's first key from memory. Its
                     // highest counter stays in the key store, so its frames
@@ -3057,26 +3132,7 @@ impl Device {
         if newest {
             keep_heard(conn, &group, epoch, key_id, counter)?;
         }
-        // Who sent it, from its place in the group in the frame's epoch.
-        let sender = u32::try_from(mls_id.member_index())
-            .ok()
-            .and_then(|leaf| keys.members.get(&leaf))
-            .cloned();
-        // A frame of an epoch that is over is marked so, as stored ones
-        // are: whoever kept that epoch's keys could have sealed it since.
-        let ended = (epoch != g.mls.epoch().as_u64()).then(|| {
-            archived(conn, room, epoch)
-                .iter()
-                .filter_map(|a| a.ended)
-                .max()
-                .unwrap_or_else(now_secs)
-        });
-        Ok(Opened {
-            payload: media.payload().to_vec(),
-            sender,
-            ended,
-            counter,
-        })
+        opened.ok_or_else(|| anyhow!("a frame that opened was not looked at").into())
     }
 }
 
