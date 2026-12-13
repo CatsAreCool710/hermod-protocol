@@ -36,7 +36,7 @@ is meant, so a channel's address is never taken for a person's.
 
 A new channel lives on its server only. Its maker opens it to other
 servers when making it (`federated` in `channel_create` and
-`private_channel_create`), or an owner does later (`open` in
+`private_channel_create`), or an Owner does later (`open` in
 `move_channel`), which moves the channel to a new room. Nothing makes a
 channel local again. See "Channels on one server only" in
 `federation.md`.
@@ -188,7 +188,7 @@ gets a device token in `welcome`, to log in with next time. Passwords
 never leave the device. The steps are in [logging in](login.md).
 
 The server answers a successful login with `welcome`: the account's name
-and address, whether it is a server admin or owner, the device token if asked for,
+and address, whether it is a server Admin or Owner, the device token if asked for,
 the account's published keys and devices, the message of the day, and the
 history limits. Right after, it sends the room `ready` event with the
 challenge that opens rooms.
@@ -197,7 +197,7 @@ challenge that opens rooms.
 
 ### A restart planned ahead
 
-A server's owners can plan a restart ahead (an owner's request,
+A server's Owners can plan a restart ahead (an Owner's request,
 `plan_restart`, or the server's own command line), so people can finish
 what they are saying. Every connection is told:
 
@@ -206,10 +206,10 @@ what they are saying. Every connection is told:
 ```
 
 `seconds` is how long until the restart; `reason`, if there is one, is
-what the admins wrote, from the server and not end-to-end encrypted. It
+what the Owners wrote, from the server and not end-to-end encrypted. It
 comes when the restart is planned, again ten minutes, one minute and ten
 seconds before, and at login while one is planned. A newer one replaces
-the last. If the admins call it off (`cancel_restart`):
+the last. If the Owners call it off (`cancel_restart`):
 
 ```json
 {"type":"restart_cancelled"}
@@ -287,7 +287,7 @@ turn.
   sealed note of who is talking); the server grants it or says the room is
   busy, and tells the others a turn started. Audio follows, then
   `talk_end`. The server ends a turn past the talk limit and tells the
-  talker; a channel admin may take the floor.
+  talker; a channel Admin may take the floor.
 - **Messages, nudges and stored history.** Sealed text messages,
   nudges, fetching stored history and missed voice turns, deleting stored
   items, and each conversation's history setting.
@@ -535,11 +535,11 @@ trusted as it is for the member's other requests.
 `hash`). `list_tickets`
 is answered with `tickets`: every open ticket's `id`, `by`, `label`,
 `created_at`, `expires_at`, `uses_left`, `used`, `guest` and `listener`
-for a channel admin
-or owner, who signs `ticket list`, otherwise those the account made.
+for a channel Admin
+or Owner, who signs `ticket list`, otherwise those the account made.
 `revoke_ticket` (`room`, `id`) revokes one's own ticket, or any with an
-admin's signature over `ticket revoke ID`; `revoke_tickets` revokes all
-of a channel's, with an admin's signature over `ticket revoke-all`. Both
+Admin's signature over `ticket revoke ID`; `revoke_tickets` revokes all
+of a channel's, with an Admin's signature over `ticket revoke-all`. Both
 are answered with `tickets_revoked` and a `count`. A channel has at most
 100 open tickets.
 
@@ -560,13 +560,13 @@ A server has a public list of channels. `channel_list` asks for it,
 this server's or with `domain` another's, and is answered with
 `channel_list`: up to 500 `channels` by name, and `more` if the server
 has more. Each has a `name`. A public channel has nothing else. An
-invite-only channel that its owner put on the list has `invite_only`,
-its `description` if it has one, and `requests` if its admins take
+invite-only channel that its Owner put on the list has `invite_only`,
+its `description` if it has one, and `requests` if its Admins take
 requests to join. A channel that lives on the server only has `local`,
 and only the server's own accounts are sent such a channel.
 
 `list_channel` (`room`, `name`, `description`) puts an invite-only
-channel on the list, signed by one of its owners over `list NAME
+channel on the list, signed by one of its Owners over `list NAME
 DESCRIPTION`, each base64url. The account must be one that may make
 public channels on the server (`ChannelRules::public`). The name must
 be free among the server's public and listed channels, and the
@@ -581,7 +581,7 @@ name of a listed channel with `invite_only`, and nobody joins it by
 name.
 
 `ask_to_join` (`name`, or `#Name@domain` for another server's channel)
-asks the admins of a listed channel to let the account in. It is
+asks the Admins of a listed channel to let the account in. It is
 answered with `asked` and a `result`: `sent`, `waiting` (asked before,
 no answer yet), `not_listed`, `closed` (the channel's rules have
 `no_join_requests`), `member`, or `too_many`. The channel's server
@@ -590,13 +590,13 @@ one channel, of which at most 25 are from accounts of any one other
 server, and counts asking like leaving notes for the limits on how
 often. An account the channel bans is answered as anyone is, `sent`
 and then `waiting`, and its request is never shown to the channel's
-admins. It sends `join_requests` (`room`, `waiting`: each `from` and
-`at`) to the channel's admins and owners in the room after `opened`
-and whenever the list changes. An admin's device lets the asker in
+Admins. It sends `join_requests` (`room`, `waiting`: each `from` and
+`at`) to the channel's Admins and Owners in the room after `opened`
+and whenever the list changes. An Admin's device lets the asker in
 with an invitation, which carries a join ticket for one account, or
 leaves the asker a note that says the request was declined (below).
 Either way it sends `answer_join_request` (`room`, `who`), signed by
-the admin over `join request WHO` (base64url), and the server takes
+the Admin over `join request WHO` (base64url), and the server takes
 the request off the list. The server is not told which it was. The
 same account can ask the same channel again a day later. Between
 servers, the asker's server passes `ask_to_join` to the server that
@@ -667,13 +667,13 @@ only if all of this holds:
 
 The server's word alone takes nobody out of the group. A guest who
 left still holds the room's key, so the server sends `key_move_due`
-(`room`) to the channel's admins and owners in the room, no sooner than
+(`room`) to the channel's Admins and Owners in the room, no sooner than
 an hour after the key last moved, and one of their devices moves the
 channel to a new key with `move_channel`.
 
 `keep_guest` (`room`, `who`) makes a guest a member whose time does not
-end. It carries the `signature` of an admin or owner over `guest keep
-ADDRESS`, and is answered with `passes` to the room. The admin's device
+end. It carries the `signature` of an Admin or Owner over `guest keep
+ADDRESS`, and is answered with `passes` to the room. The Admin's device
 also signs new rules that list the account under `kept` with the time,
 so the old signature for the pass takes the account out of nothing
 afterwards, whatever a server says. An entry under `kept` is of use for
@@ -683,7 +683,7 @@ afterwards, whatever a server says. An entry under `kept` is of use for
 
 A Listener hears and reads in a channel, and does not talk, write or
 react. The channel's signed rules list them under `listeners`, each
-with `address` and `since`, a Unix time by the clock of the admin's
+with `address` and `since`, a Unix time by the clock of the Admin's
 device that signed. The server that hosts the channel refuses a
 Listener's `talk_start`, `message` and `nudge` with `listen_only`
 (`room`). Each member's device drops what comes live from a Listener
@@ -698,9 +698,9 @@ with `?listen=1`. The server keeps that with the membership, names the
 account in `passes` under `listeners`, and refuses it the floor and
 its messages as above. That list is the server's word: devices show
 it, and the account's own device knows why it is refused, but no
-device drops anything on it. An admin who wants the members' devices
+device drops anything on it. An Admin who wants the members' devices
 to hold a ticket Listener to it lists the account in the rules.
-`clear_listener` (`room`, `who`), signed by an admin or owner over
+`clear_listener` (`room`, `who`), signed by an Admin or Owner over
 `listener clear ADDRESS`, has the server forget that the account
 joined with a listen-only ticket, and is answered with `passes` to the
 room.
@@ -708,7 +708,7 @@ room.
 A channel has only so many members: the accounts that opened it in the
 last 30 days. The most is the hosting server's number for its kind, 100
 for an invite-only channel and 1,000 for a public one as a server
-starts, or the channel's own number, which the server's admins set with
+starts, or the channel's own number, which the server's Admins set with
 `set_channel_members` (`room`, and `most`: 0 for no limit, left out for
 the server's number again). When a channel has that many and an account
 that is not one of them opens it, `open` is answered with `channel_full`

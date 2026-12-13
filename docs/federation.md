@@ -129,13 +129,13 @@ neither operator edits an allow list by hand.
 
 A **pairing ticket** is written `heimdall-pair:DOMAIN#TICKET`
 (`PairingTicket`): the domain of the server that made it, and 16 random
-bytes in base64url. An owner of that server makes it, on the server's
+bytes in base64url. An Owner of that server makes it, on the server's
 command line or in an app (`AdminRequest::PairTicket`, which sends the
 hash of a ticket the device made). The server keeps only the ticket's
 hash, its end (30 minutes unless said otherwise, a day at most) and who
 made it. A ticket pairs one server, once.
 
-The owner gives the ticket to the other server's operator, out of band.
+The Owner gives the ticket to the other server's operator, out of band.
 That operator's server then sends `POST /pair` to the server the ticket
 names, with a `PairRequest`: the ticket and a random nonce. The request
 is signed as every request is, which proves the sender's domain.
@@ -235,7 +235,7 @@ the asking server to its share of the channel's requests, 25 of 100.
 ## Local accounts
 
 An account can be local to its server: its owner sets it
-(`set_local_account`), or the server's admins do, or the server starts
+(`set_local_account`), or the server's Admins do, or the server starts
 new accounts that way. The server tells the account's devices with
 `local_account`: after `welcome` at each login while the account is
 local, and when it changes. A device that is not told has an account
@@ -255,9 +255,9 @@ While an account is local:
   channel that is not on one server only, or a room another server
   follows.
 
-An admin sets it for an account with the admin request
+An Admin sets it for an account with the admin request
 `set_local_account`. The person's own `set_local_account` is refused
-from then on, until an admin lets the account reach other servers
+from then on, until an Admin lets the account reach other servers
 again.
 
 Nothing tells another server that an account is local, or that it was
@@ -513,7 +513,7 @@ channel nudge, the welcome message, deleting someone's item,
 `close_channel`, and the `move` of `move_channel`) is signed
 differently for a room on another server
 (`keys::remote_channel_admin_message`): over the challenge of the
-device's own connection, the room, the hub's domain, the admin's own
+device's own connection, the room, the hub's domain, the Admin's own
 address, the time and the action. The field that carries the signature
 then holds the time, 8 bytes big-endian, followed by the signature
 (`keys::remote_admin_field`).
@@ -521,16 +521,16 @@ then holds the time, 8 bytes big-endian, followed by the signature
 - The hub takes it only if the address is the connection's account and
   one of the channel's staff with that identity key, the time is within
   2 minutes of its own clock, and it has not seen the signature before.
-  So the admin's own server cannot use it for another account, at
+  So the Admin's own server cannot use it for another account, at
   another hub, or again later.
 - To delete a stored item the action is `remove`, a space, and the
   item's hash in base64 (`keys::remote_remove_action`). The hash is the
   SHA-256 of the item as every server keeps it and every device gets
   it: a message's sealed data, or a voice message's sealed talk note
   (`keys::item_hash`). Each server numbers what it keeps itself, so the
-  admin's server gives the hub its number for the item in `seq`. The
+  Admin's server gives the hub its number for the item in `seq`. The
   hub takes the signature only if the item it numbers `seq` has that
-  hash, so the admin's server cannot point the deletion at another
+  hash, so the Admin's server cannot point the deletion at another
   item.
 
 A follower holds its own people to a channel's rules too. It does not
@@ -567,7 +567,7 @@ another server that guesses the name of a local public channel can try
 to open its room, and learns from the refusal that the room is in use.
 It gets nothing else. An invite-only channel's room cannot be guessed.
 
-An owner opens a local channel with `move_channel` and `open`. The
+An Owner opens a local channel with `move_channel` and `open`. The
 channel moves to a new room: for a public channel the room its name
 gives a channel that other servers can reach, for an invite-only one a
 room with a new random key. Its rules lose `local_to`. Links and

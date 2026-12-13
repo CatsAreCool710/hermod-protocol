@@ -45,7 +45,7 @@ can be `kim@example.net` while the server lives on
 `heimdall.example.net`. Clients find it through
 `https://example.net/.well-known/heimdall`, which names the server's QUIC
 port and certificate and its WebSocket fallback, so users only type their
-address. Channel rules are signed by the channel's owners and admins with their own
+address. Channel rules are signed by the channel's Owners and Admins with their own
 identity keys and name people by full address, so members can check them
 without trusting the server.
 

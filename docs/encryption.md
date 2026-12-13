@@ -229,14 +229,14 @@ that achieves, without letting groups split:
 - After applying a removal made by another account's device, each member
   looks into it with the same shared data as above, fetched fresh from
   the directory: it was called for if the one taken out no longer belongs,
-  or if the device that made it belongs to one of the channel's admins
-  (an admin's kick or ban; the admin's identity key is on the channel's
+  or if the device that made it belongs to one of the channel's Admins
+  (an Admin's kick or ban; the Admin's identity key is on the channel's
   signed roster). A device taking out another device of its own account
   is always fine.
 - A removal that was not called for is reported to the user, naming who
   made it, once per person and conversation. The device that was taken
   out joins again by itself (an external commit, as any join), up to 30
-  times a session. A channel's admins can ban someone who keeps doing it;
+  times a session. A channel's Admins can ban someone who keeps doing it;
   in a room for two contacts, the other person is the only one who could.
 
 So an ordinary member cannot keep anyone out: all they can do is make them
@@ -432,7 +432,7 @@ later:
   to the room, the epoch and what they are. They are not MLS messages,
   because they must open more than once and on devices that join later
   in the epoch; they name no sender (a welcome message is pinned by its
-  hash in the signed rules, a move by an admin's signature). The notes
+  hash in the signed rules, a move by an Admin's signature). The notes
   key of past epochs is kept as long as text may be: at most 90 days.
 
 A stored message or turn must be signed before its epoch ended (as this
@@ -454,12 +454,12 @@ in what it stores says so either: a message's sender is encrypted by MLS,
 and a turn's note and frames are wrapped. The sending device gives the
 server the SHA-256 of a deletion token instead: an HMAC of the room and
 the message's or turn's id, under a key only that device holds. Handing
-over the token deletes the server's copy; a channel's admins can delete
-any with a signature from an admin's identity key. Devices delete their
+over the token deletes the server's copy; a channel's Admins can delete
+any with a signature from an Admin's identity key. Devices delete their
 own copies only on a message in the conversation saying so: from the
-item's sender, or from a device of one of the channel's admins (MLS says
+item's sender, or from a device of one of the channel's Admins (MLS says
 which member sent it, and the roster says whether that account is an
-admin). The server saying an item is gone deletes nothing a device kept.
+Admin). The server saying an item is gone deletes nothing a device kept.
 
 Each device also keeps its own history of what it heard, sent or caught
 up on, in an SQLite file next to its key store. Who sent each item and
@@ -566,13 +566,13 @@ are not a recovery key and open nothing.
 A channel's room key comes from its name (normalised, see Pieces) and the
 server's domain, so anyone who knows the name can join. The server can
 work out a channel's room id too: it refuses to let a channel's room be
-made deletable, and an admin can start a broken or taken-over channel over
+made deletable, and an Admin can start a broken or taken-over channel over
 (`heimdall-server channel reset NAME`). Members make a new group the next
 time they connect.
 
 An **invite-only channel** has a random room key instead, so only those
 given it can join. Its creator's device makes the key, and tells the
-server only the room id and the channel's first roster of admins: the
+server only the room id and the channel's first roster of Admins: the
 server keeps it as a channel (its rosters, rules and bans) without its
 name, and lists it nowhere. An invitation never adds a channel by
 itself: it waits for the user to join or decline it, unless they chose
@@ -580,12 +580,12 @@ to join those from contacts they verified at once. The rules say whether
 the channel is invite-only (`private`), and the server refuses
 rules that change that.
 
-An owner can put an invite-only channel on its server's public list,
+An Owner can put an invite-only channel on its server's public list,
 with its name and a short description. That tells the server, and
 everyone who reads the list, those two things and nothing else: the key
 stays random and unknown to the server, and nobody joins by the name.
 Someone who finds the channel there asks to join. The channel's server
-shows the request to the channel's admins, and one of them lets the
+shows the request to the channel's Admins, and one of them lets the
 asker in with an ordinary sealed invitation, or declines with a sealed
 note that names nobody.
 
@@ -614,14 +614,14 @@ record of staff actions.
 
 Any member may make a ticket unless the channel's rules say that only
 its staff do (`no_member_invites`), which only the channel's
-admins and owners set: the server then takes a ticket only with a
+Admins and Owners set: the server then takes a ticket only with a
 staff member's signature. That signature names the ticket's hash and
 every one of its terms (how long it lasts, how many it lets in,
 whether it is a guest pass and for how long, whether it is listen-only,
 and its label), and a ticket from an account on the channel's staff
 counts only with it. A server that passes a staff member's request on
 therefore cannot change the terms, or make a ticket in that member's
-name. The channel's admins and owners list the open
+name. The channel's Admins and Owners list the open
 tickets and revoke one or all of them. Revoking changes no key, bans
 nobody, and leaves the members where they are. A channel that moves to
 a new key starts with no tickets: those of its old room do not open the
@@ -636,7 +636,7 @@ end with the membership, tells the room who is a guest until when
 (`passes`), and at the end puts the guest's connections out
 (`guest_ended`), forgets the membership, and tells the room
 (`guests_ended`). The account then opens the channel only with a new
-ticket. An admin or owner of the channel can make a guest a member
+ticket. An Admin or Owner of the channel can make a guest a member
 whose time does not end, with a signature the server checks
 (`keep_guest`).
 
@@ -660,8 +660,8 @@ not on the server's word:
 - By the device's own clock, the time signed for is over, and has not
   been over for more than a day. After a day an old signature does
   nothing: the account may have joined again with another ticket.
-- The channel's signed rules do not say that an admin made the guest a
-  member since (`kept` in the rules). An admin's device adds the account
+- The channel's signed rules do not say that an Admin made the guest a
+  member since (`kept` in the rules). An Admin's device adds the account
   there, with the time, when it keeps a guest. An entry is of use for
   31 days: the longest pass, and the day after its end.
 - The account is not on the channel's staff.
@@ -678,10 +678,10 @@ not sign is not let in.
 
 A guest who left still holds the room's key. So the channel moves to a
 new key, as after a ban, but not once for each guest: the server tells
-the connections of the channel's admins and owners that a move is due
+the connections of the channel's Admins and Owners that a move is due
 (`key_move_due`) no sooner than an hour after the channel's key last
 moved, and one of their devices moves it. Guests whose passes end
-within the hour are covered by one move. Until an admin's or owner's device is connected, no move
+within the hour are covered by one move. Until an Admin's or Owner's device is connected, no move
 happens: the ended guests are out of the room and out of the group,
 and hold a key the server takes from nobody without a ticket.
 
@@ -691,14 +691,14 @@ A **Listener** is a member who hears and reads in a channel, and does
 not talk, write or react. A Listener is in the encrypted group as any
 member is, and counts among those who can hear.
 
-The channel's admins and owners make a member a Listener, or a full
+The channel's Admins and Owners make a member a Listener, or a full
 member again, in the signed rules (`listeners`: whole
 addresses, each with the time it was listed, at most 1000). The server
 that hosts the channel refuses a Listener the floor, messages and
 nudges (`listen_only`). Each member's device drops audio, messages and
 reactions that come live from a Listener all the same, so a server
 that ignored the rules could not let one talk. Rules are signed by an
-admin or owner under the newest roster, so nobody else, the server
+Admin or Owner under the newest roster, so nobody else, the server
 included, can take a Listener off the list or put a member on it.
 Someone on the channel's staff is no Listener, whatever the list says.
 
@@ -713,13 +713,13 @@ time is the sender's word.
 
 A join ticket can be **listen-only**: whoever joins with it is a
 Listener from the first moment, and the link says so (`?listen=1`). No
-admin's device may be connected then to sign rules, so the server
+Admin's device may be connected then to sign rules, so the server
 keeps that with the membership, holds the account to it, and tells the
 room (`passes`). That list is the server's word, not the staff's.
 Devices show it, and the account's own device knows from it why it is
 refused. No device drops anything on it: a server could otherwise
 silence a member by naming them. To have the members' devices hold a
-ticket's Listener to it, an admin or owner lists the account in the
+ticket's Listener to it, an Admin or Owner lists the account in the
 rules. `clear_listener`, signed, has the server forget that the account
 joined with a listen-only ticket.
 
@@ -728,7 +728,7 @@ joined with a listen-only ticket.
 A key handed around cannot be taken back, so a channel moves instead: to
 shut out someone banned from an invite-only channel (who still holds its
 key, and may hold a join ticket for another account), or to
-make a channel invite-only or public. An admin's device first looks up
+make a channel invite-only or public. An Admin's device first looks up
 whoever is in the group and waits until everyone in it checks out, as for
 audio and text: nobody the rules shut out, nobody whose keys or devices
 the directory does not list, no contact whose changed keys wait to be
@@ -736,13 +736,13 @@ accepted. Then it makes a new room key (for going public, the one the
 name gives) and a `MoveNote` with the new key, seals the note with the
 old room's notes key of the current epoch, so only the members of the
 group at that moment can read it, and asks the server to move the channel
-(`move_channel`), with rules signed for the new room and the admin's
+(`move_channel`), with rules signed for the new room and the Admin's
 signature over the old room, the new room and the rules' version.
 
 The server moves the channel's rosters, rules and bans to the new room.
 It keeps the old room for 90 days only to hand out the note and the
 commits leading to it, and refuses anything else there. Members check the
-move's signature against the identity keys of the admins they trust for
+move's signature against the identity keys of the Admins they trust for
 the channel (kept in their saved lists), follow it, and carry their own
 history over. Anyone else who opens the old room, with an old invitation,
 an old link or the banned person's key on a new account, gets a note they
@@ -760,7 +760,7 @@ and cannot open what was sent in the new room before that: see Limits.
 ### Welcome messages
 
 A channel's welcome message is sealed for its members, not put in its
-rules. An admin writes it as a `WelcomeNote` (the text and a random
+rules. An Admin writes it as a `WelcomeNote` (the text and a random
 nonce), puts the SHA-256 of that in the signed rules, and seals it with
 the room's notes key of the current epoch, under its own binding, so it
 cannot pass for anything else. The server keeps a few sealed copies per
@@ -768,7 +768,7 @@ room and sends them after `opened` and whenever one changes. When the
 group moves to a new epoch (someone joins or leaves), a member whose copy
 is older seals it again for the new one, once everyone in the group
 checks out: the server takes a copy for a newer epoch from any member, and
-a different message in the same epoch only with an admin's signature. A
+a different message in the same epoch only with an Admin's signature. A
 newcomer reads it once a member who has it has been online since they
 joined. Members take only a copy whose hash the signed rules pin, so the
 server cannot hand back an older or different one, and keep it on the
@@ -779,21 +779,21 @@ join and read it like anyone else; in an invite-only one it cannot.
 
 ## Channel moderation
 
-A channel's admins are accounts, and each signs what they do as an admin
-with their own account's **identity key**. There is no key that admins
+A channel's Admins are accounts, and each signs what they do as an Admin
+with their own account's **identity key**. There is no key that Admins
 share.
 
-- **Rosters** say who the admins are: each admin's address and identity
+- **Rosters** say who the Admins are: each Admin's address and identity
   key. The channel's creator signs the first roster, naming themselves,
-  when the channel is made. Every later roster is signed by an admin of
+  when the channel is made. Every later roster is signed by an Admin of
   the one before, and carries its number in the chain and the hash of the
   roster before it (the first carries a value made from the id of the
   room the channel was made in). So the rosters form one chain from the
   creator on: a roster cannot be moved to another place or another
-  channel, and nobody who is not an admin can add to it. Making someone
-  an admin, or taking an admin off, is one more roster. An admin who was
+  channel, and nobody who is not an Admin can add to it. Making someone
+  an Admin, or taking an Admin off, is one more roster. An Admin who was
   taken off holds nothing that still works, and nothing has to be handed
-  to the admins who stay. A channel has at most 64 admins; the server
+  to the Admins who stay. A channel has at most 64 Admins; the server
   keeps the newest 128 rosters.
 - **Rules**: the longest turn, banned addresses and servers (a server is
   written `@example.net`), the only servers whose people may be in the
@@ -801,34 +801,34 @@ share.
   the welcome message's hash, the least and most voice quality members
   send at (kept to by their apps, as the server cannot see the audio),
   whether the channel is invite-only, its Listeners with the time
-  each was listed, and the guests an admin made members. The
+  each was listed, and the guests an Admin made members. The
   rules are a signed document with the channel's room id, a version that
   only goes up, and the number of the roster they were signed under. Only
-  rules signed by an admin of the newest roster, under that roster, count,
-  so they cannot be moved to another channel or rolled back, and an admin
+  rules signed by an Admin of the newest roster, under that roster, count,
+  so they cannot be moved to another channel or rolled back, and an Admin
   who was taken off cannot sign new ones. A new roster always comes with
   the rules signed again under it.
 - **Taking the floor** from whoever is talking, **putting a connection
   out** of the room, nudging the channel, setting the welcome message,
   deleting a stored item and moving the channel: signed together with the
   connection's challenge, so they cannot be replayed on another
-  connection. For a channel that another server hosts, the admin's own
+  connection. For a channel that another server hosts, the Admin's own
   server passes the request on, so the signature also covers the hosting
-  server's domain, the admin's address and the time. The hosting server
+  server's domain, the Admin's address and the time. The hosting server
   takes it only from that account, within 2 minutes of its own clock,
-  and once: the admin's own server cannot use it for anyone or anything
+  and once: the Admin's own server cannot use it for anyone or anything
   else (see [federation.md](federation.md), "A channel's staff on other
   servers").
 
 Every signature names its signer's key, or is checked against each
-admin's key in turn, so what an admin did can be traced to that admin.
+Admin's key in turn, so what an Admin did can be traced to that Admin.
 
-Members pin the roster, so a server cannot slip in admins of its own:
+Members pin the roster, so a server cannot slip in Admins of its own:
 the first roster chain a member sees for a channel is trusted (as a
 contact's key is the first time), and after that only rosters that follow
-from the pinned one in an unbroken chain. The pin and the admins' keys
+from the pinned one in an unbroken chain. The pin and the Admins' keys
 are kept in the account's saved lists, so all its devices follow the same
-chain and know the admins before the server says anything. A chain that
+chain and know the Admins before the server says anything. A chain that
 does not follow is ignored, with its rules, and the user is told. The
 creator pins the first roster at the moment of making the channel.
 
@@ -843,8 +843,8 @@ holds audio and text while such a member is in it, so a server that
 ignored the rules still could not let a banned person listen.
 
 Nobody on the staff acts on someone of their own rank or above, only on
-those below: an admin does not put out or ban another admin or an
-owner, and an owner does not put out or ban another owner. The server
+those below: an Admin does not put out or ban another Admin or an
+Owner, and an Owner does not put out or ban another Owner. The server
 that hosts the channel refuses a request to put out a connection of
 such an account, and refuses rules that keep out such an account which
 the rules before them let in, by a ban of the account, a ban of its
@@ -855,8 +855,8 @@ who was kept out before are signed again by whoever changes anything
 else, of any rank that may sign rules. A member who checks rules later
 has no earlier rules to compare, and so holds them only to this: rules
 that keep out someone above their signer do not count. To ban one of
-their own rank, an owner first changes the staff list, which only an
-owner can do: the change that takes someone off the staff or moves
+their own rank, an Owner first changes the staff list, which only an
+Owner can do: the change that takes someone off the staff or moves
 them below the signer can carry the ban.
 
 All of this is built to work across servers: rosters and rules name
@@ -968,14 +968,14 @@ them.
   version seen is remembered only while the app runs. After a restart
   the server could hand out an older list of theirs once, with a device
   they had removed, until a newer one is seen.
-- A member who was away while a channel's admins changed, and comes back
+- A member who was away while a channel's Admins changed, and comes back
   after the channel also moved to a new key, cannot check the move: the
-  old room no longer has the rosters that lead from the admins they knew
-  to the admin who signed it. The app says so and does not follow; they
+  old room no longer has the rosters that lead from the Admins they knew
+  to the Admin who signed it. The app says so and does not follow; they
   need a new invitation.
 - A removal nobody called for cannot be refused (see Who may take whom
   out): it is reported, and the device joins again. Someone who keeps at
-  it can keep a group busy rejoining until an admin bans them.
+  it can keep a group busy rejoining until an Admin bans them.
 - For five minutes after a turn starts, the server could play that whole
   turn, note and audio as they were, to a device of the room that did not
   hear it the first time (it was offline, or the device was just linked).

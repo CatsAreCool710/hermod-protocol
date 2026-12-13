@@ -54,7 +54,7 @@ with Subresource Integrity, under a Content-Security-Policy that allows
 only that script and only on those pages. Without JavaScript they say so
 and offer logging in with the app instead.
 
-Accounts made before OPAQUE have no record: an admin sets their password
+Accounts made before OPAQUE have no record: an Admin sets their password
 again with `heimdall-server user passwd NAME`.
 
 ## Second factors

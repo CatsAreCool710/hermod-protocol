@@ -21,14 +21,14 @@ talk. This page says what the server keeps and sees, and why.
 | Each account's inbox: sealed notes | Contact requests and channel invites. The server sees who sent them, not what they say. For a note from another server it keeps that server's domain with the note, so the notes can go when its operator blocks that server. |
 | Each account's block list: addresses and domains | The people and servers the account takes no notes from. The server drops their notes; they are not told. |
 | Where federation is on: what other servers publish of the accounts looked up on them | The identity key, device certificates, signed device list and sealed profile of each account on another server that someone here looked up, so an older device list is never handed out. Not who looked. Deleted 30 days after the last lookup. |
-| Channel names, and for each channel: the signed lists of its staff (owners, admins and moderators: their addresses and identity keys) and the signed rules | The public channel directory and its moderation. The rules list banned addresses; the staff lists say who has which role and which staff member signed each change. |
+| Channel names, and for each channel: the signed lists of its staff (Owners, Admins and Moderators: their addresses and identity keys) and the signed rules | The public channel directory and its moderation. The rules list banned addresses; the staff lists say who has which role and which staff member signed each change. |
 | In memory only, while connected: which accounts have which rooms open | To pass conversations on, and keep banned accounts out of channels. Never stored or logged; gone when they disconnect. |
 | Rooms: an id, an encrypted MLS group, its encrypted commits, whether it can be closed | A conversation. Stored without its members' names. |
 | Room watches: a random name and a push endpoint | To wake a phone when someone talks. Stored without the account. |
 | Stored history: each room's sealed text and voice messages, with when, how long, how big, the epoch, and the hash of a deletion token | So devices that were away can catch up. The server cannot open them, does not store who sent them, and cannot work it out from what it stores (see Stored history). Kept only as long as the server's, the conversation's and (for contacts) both people's settings allow, then deleted. |
 | How long each person wants contact conversations kept, if they chose: the account, the room and the setting | The shorter of the two people's choices counts. Only stored for someone who changed it, and it links them to that room. |
 | Each account's own history setting, and the last announcement it was shown | What it is given of stored history, and announcements not shown yet. |
-| Announcements and the message of the day | From the server's admins to everyone, kept a week by default. |
+| Announcements and the message of the day | From the server's Admins to everyone, kept a week by default. |
 | Server invites: a hash of each code, who created it, uses left and when it expires | To let someone sign up when sign-ups are closed. The code itself is not stored, and nothing records who signed up with which invite. |
 | Each device that stays logged in: a hash of its token, the name it gave, when it logged in and was last used | So you can see your devices and log one out. |
 
@@ -359,17 +359,17 @@ the account's devices, since the inbox is the account's own.
   from and went to, so it can tell the two are the same channel.
   It learns when an account leaves a channel for good, and then forgets
   that the account was a member.
-- For an invite-only channel that its owner put on the public list: the
-  name and the description the owner gave, which it shows to every
+- For an invite-only channel that its Owner put on the public list: the
+  name and the description the Owner gave, which it shows to every
   account that asks for the list, on this server and on servers it
   talks to. The channel's key, what is said and written in it, and its
   welcome message stay unknown to the server. For each request to join
   it keeps the asker's address and the time, until one of the channel's
-  admins deals with it or 30 days pass, and then for a day more that a
+  Admins deals with it or 30 days pass, and then for a day more that a
   request was dealt with, so the same account does not ask at once
   again. It is not told whether the asker was let in or declined; it
   learns of a join when the account opens the channel with its ticket.
-  The asker is not told who the channel's admins are.
+  The asker is not told who the channel's Admins are.
 - When a conversation's stored text and voice messages were sent and how big
   they are, for as long as they are kept (see Stored history). Live, as
   with talk, it sees who sends a message or a nudge to which room.
