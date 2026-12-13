@@ -245,7 +245,6 @@ pub struct ChannelInfo {
     /// those whose devices are in the channel's encrypted group and pass
     /// the membership checks, counted on this device from the group itself,
     /// not from anything the server says. Invisible members count.
-    #[serde(default)]
     pub can_hear: u32,
     /// This account's place on the channel's staff, if it has one: what it
     /// may do there, signing with its own identity key.
@@ -257,11 +256,9 @@ pub struct ChannelInfo {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub most_quality: Option<moderation::VoiceQuality>,
     /// Invite-only: its members invite others; it is not in the directory.
-    #[serde(default)]
     pub private: bool,
     /// Muted on this account: its messages and nudges are kept but make
     /// no sound and are not spoken.
-    #[serde(default)]
     pub muted: bool,
     /// Whether its messages are read aloud as they come: `None` follows
     /// the app's own setting for every conversation.
@@ -278,10 +275,8 @@ pub struct ChannelInfo {
     pub local_volume: Option<u16>,
     /// Its voices are not played on this account: turns there are dropped
     /// unheard. For a contact it is their voice everywhere.
-    #[serde(default)]
     pub voice_muted: bool,
     /// Pinned to the top of the list on every device of the account.
-    #[serde(default)]
     pub pinned: bool,
     /// This device's own pin, which counts instead of `pinned` when set;
     /// `None` follows the account's.
@@ -302,7 +297,6 @@ pub struct ChannelInfo {
     pub listed: Option<String>,
     /// How many requests to join the channel wait for an answer: told
     /// to its admins and owners only, and 0 for everyone else.
-    #[serde(default)]
     pub asking: u32,
     /// The channel's rules say it takes no requests to join
     /// ([`moderation::Policy::no_join_requests`]).
@@ -361,7 +355,6 @@ pub struct ContactInfo {
     pub name: String,
     /// Their full address, name@domain, as shown to people; `name` is how
     /// commands name them.
-    #[serde(default)]
     pub address: String,
     /// The name they chose to be shown by, from their encrypted profile,
     /// once they shared it. Their address stays how they are reached.
@@ -372,18 +365,15 @@ pub struct ContactInfo {
     /// Whether they have added you back. You can only talk if they have.
     pub mutual: bool,
     /// What they set, while online.
-    #[serde(default)]
     pub status: Status,
     /// Their profile says the account is a bot: a program, such as a
     /// bridge or a voice model, not a person.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub bot: bool,
     /// You compared safety words with them and marked them verified.
-    #[serde(default)]
     pub verified: bool,
     /// Whether they can hear what you say to them: a device of theirs is
     /// in your conversation's encrypted group and checks out.
-    #[serde(default)]
     pub can_hear: bool,
     /// Accounts other than the two of you whose devices are in your
     /// conversation's encrypted group, by address. There should be none:
@@ -392,7 +382,6 @@ pub struct ContactInfo {
     pub strangers: Vec<String>,
     /// Muted on this account: its messages and nudges are kept but make
     /// no sound and are not spoken.
-    #[serde(default)]
     pub muted: bool,
     /// Whether its messages are read aloud as they come: `None` follows
     /// the app's own setting for every conversation.
@@ -409,10 +398,8 @@ pub struct ContactInfo {
     pub local_volume: Option<u16>,
     /// Its voices are not played on this account: turns there are dropped
     /// unheard. For a contact it is their voice everywhere.
-    #[serde(default)]
     pub voice_muted: bool,
     /// Pinned to the top of the list on every device of the account.
-    #[serde(default)]
     pub pinned: bool,
     /// This device's own pin, which counts instead of `pinned` when set;
     /// `None` follows the account's.
@@ -471,7 +458,6 @@ impl Availability {
 /// group; the message is part of the person's encrypted profile.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct Status {
-    #[serde(default)]
     pub availability: Availability,
     /// Free text on one line, such as "driving". Empty for none.
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -503,10 +489,6 @@ pub struct Retention {
     pub voice_hours: u32,
     /// Most voice messages kept per conversation.
     pub voice_count: u32,
-}
-
-fn no_history() -> Retention {
-    Retention::NONE
 }
 
 impl Retention {
@@ -1290,7 +1272,6 @@ pub struct TicketInfo {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub uses_left: Option<u32>,
     /// How many accounts joined with it.
-    #[serde(default)]
     pub used: u32,
     /// It is a guest pass: whoever joins with it is a member for this
     /// many seconds.
@@ -1311,8 +1292,7 @@ pub struct GuestInfo {
     pub until: u64,
     /// What the guest's device signed to join. Members' devices go by
     /// this, not by `until`, when the pass ends.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub accept: Option<JoinAccept>,
+    pub accept: JoinAccept,
 }
 
 /// Most contact tickets one account has open at once.
@@ -1586,8 +1566,7 @@ pub struct JoinRequest {
     pub at: u64,
     /// The asker's token for the request, to go into the answer
     /// ([`RoomRequest::AskToJoin`]).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub token: Option<RequestToken>,
+    pub token: RequestToken,
 }
 
 /// What became of [`RoomRequest::AskToJoin`].
@@ -2084,7 +2063,6 @@ pub enum ClientMessage {
     /// racing to set the account up cannot undo each other.
     SetIdentity {
         identity: IdentityInfo,
-        #[serde(default)]
         replace: bool,
         /// This device's certificate under the new keys, and the
         /// account's device list signed with them. Kept together with the
@@ -2176,11 +2154,7 @@ pub enum ClientMessage {
     /// [`MAX_BOT_ABOUT`] characters), and the request waits for one to
     /// approve it ([`AdminRequest::ApproveBot`]). `false` takes the mark,
     /// or the request, away at once. Answered with `BotState`.
-    BotRequest {
-        bot: bool,
-        #[serde(default)]
-        about: String,
-    },
+    BotRequest { bot: bool, about: String },
     /// Show the server's admins something: a person or a channel,
     /// what happened, and whatever was said that the reporter chose to
     /// copy out, as plain text and plain audio. Never a signed message:
@@ -2240,7 +2214,6 @@ pub enum ServerMessage {
         push_key: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         identity: Option<IdentityInfo>,
-        #[serde(default)]
         devices: Vec<DeviceCert>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         device_list: Option<SignedDeviceList>,
@@ -2248,20 +2221,17 @@ pub enum ServerMessage {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         motd: Option<String>,
         /// The most history the server keeps. Devices keep past epochs'
-        /// keys this long at most, so a server that does not say keeps none.
-        #[serde(default = "no_history")]
+        /// keys this long at most.
         history: Retention,
         /// What this account asked its server to keep for it
         /// ([`ClientMessage::SetKeep`]).
-        #[serde(default)]
         keep: Retention,
         /// The server's clock as it sent this, in seconds since 1970. A
         /// device compares its own to it, to say when one of them is off:
         /// others' signed notes are only believed within minutes of the
         /// device's own clock. Never used in place of the device's clock,
         /// so a server cannot make old notes look new.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        now: Option<i64>,
+        now: i64,
         /// What the server's owners call it, if they named it
         /// ([`AdminRequest::SetSettings`]).
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2497,9 +2467,7 @@ pub enum ServerMessage {
     /// after login if there is anyone, and whenever it changes. Addresses
     /// are `name@domain`, as [`address_key`] spells them.
     Blocked {
-        #[serde(default)]
         people: Vec<String>,
-        #[serde(default)]
         domains: Vec<String>,
     },
     /// Whether the account is marked as a bot, and whether it asked to
@@ -2519,20 +2487,17 @@ pub enum ServerMessage {
         pending: Vec<PendingSignup>,
         accounts: Vec<AccountInfo>,
         /// Requests to be marked as a bot, waiting.
-        #[serde(default)]
         bots: Vec<PendingBot>,
         /// What the owners set from the apps.
         settings: ServerSettings,
         /// Open reports waiting for the staff, oldest first, without
         /// their recordings ([`ReportedItem::without_audio`]).
-        #[serde(default)]
         reports: Vec<Report>,
         /// How many more open reports wait that did not fit in this
         /// message. They come as the ones before them are resolved.
         #[serde(default, skip_serializing_if = "report::is_zero")]
         more_reports: u32,
         /// Public channel names nobody may make.
-        #[serde(default)]
         blocked_names: Vec<String>,
     },
     /// Answer to `SignupFinish`: the account `address` is made, and waits
@@ -3138,11 +3103,7 @@ pub enum RoomRequest {
     /// request, and their devices put it into the invitation or the
     /// note that declines ([`JoinDeclined`]): the asker's device takes
     /// either as the answer only with the token of its own request.
-    AskToJoin {
-        name: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        token: Option<RequestToken>,
-    },
+    AskToJoin { name: String, token: RequestToken },
     /// Say the request of `who` to join `room` was dealt with, so it
     /// waits for no admin any more: `signature` is one of the channel's
     /// admins' or owners' over [`join_request_action`]. The server is
@@ -3466,7 +3427,6 @@ pub enum RoomRequest {
         room: String,
         #[serde(with = "serde_with::As::<crate::B64>")]
         group_info: Vec<u8>,
-        #[serde(default)]
         closable: bool,
     },
     /// A commit made in `epoch`, with the GroupInfo of the epoch after it.
@@ -3693,7 +3653,6 @@ pub enum RoomEvent {
         name: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         identity: Option<IdentityInfo>,
-        #[serde(default)]
         devices: Vec<DeviceCert>,
         /// The account's own signed list of its devices, if it has one.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -3725,7 +3684,6 @@ pub enum RoomEvent {
         query: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         name: Option<String>,
-        #[serde(default)]
         created: bool,
         /// The name is that of an invite-only channel on the server's
         /// public list: it is joined with an invitation, which
@@ -3746,7 +3704,6 @@ pub enum RoomEvent {
     ChannelList {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         domain: Option<String>,
-        #[serde(default)]
         channels: Vec<ListedChannel>,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         more: bool,
@@ -3776,7 +3733,6 @@ pub enum RoomEvent {
     /// whenever the list changes.
     JoinRequests {
         room: String,
-        #[serde(default)]
         waiting: Vec<JoinRequest>,
     },
     /// The note was left.
@@ -3790,7 +3746,6 @@ pub enum RoomEvent {
         exists: bool,
         others: Vec<u32>,
         /// The talk time limit here, in seconds.
-        #[serde(default)]
         talk_limit: u32,
         /// The highest voice quality the server that hosts the room
         /// allows ([`ServerSettings::voice_quality`]).
@@ -3806,11 +3761,9 @@ pub enum RoomEvent {
         channel: Option<moderation::ChannelState>,
         /// How much of this room's history the server keeps: its own
         /// limits and the conversation's together.
-        #[serde(default)]
         retention: Retention,
         /// The newest stored item's sequence number, 0 for none: compare
         /// with the last one this device has to know whether to catch up.
-        #[serde(default)]
         last: u64,
         /// The join ticket this open used, as its maker signed it
         /// ([`JoinNote`]). Also given at every later open to an account
@@ -4048,7 +4001,6 @@ pub enum RoomEvent {
     Missed {
         room: String,
         turns: Vec<TurnInfo>,
-        #[serde(default)]
         more: bool,
     },
     /// Answer to `FetchTurn`: the turn's sealed talk note and its sealed
@@ -4517,7 +4469,6 @@ pub struct ServerChannel {
     /// Unix time it was made.
     pub created_at: i64,
     /// Its owners, from its newest roster.
-    #[serde(default)]
     pub owners: Vec<String>,
     /// Accounts that opened it in the last [`ACTIVE_MEMBER_DAYS`] days.
     pub members: u32,
@@ -4620,27 +4571,21 @@ pub const PUBLIC_CHANNEL_MEMBERS: u32 = 1000;
 pub struct ChannelRules {
     /// Who may make public channels: the server's staff, unless the
     /// owners open it to everyone.
-    #[serde(default = "ChannelRules::public_makers")]
     pub public: ChannelMakers,
-    #[serde(default)]
     pub private: ChannelMakers,
     /// Most public channels one account may have made and still have; 0
     /// for no limit. Server staff are not limited.
-    #[serde(default)]
     pub per_account: u32,
     /// Most invite-only channels one account may have made and still
     /// have; 0 for no limit. Counted apart from the public ones. Server
     /// staff are not limited, and the server's admins can give one
     /// account another number.
-    #[serde(default = "ChannelRules::private_pool")]
     pub private_per_account: u32,
     /// Most members of one invite-only channel
     /// ([`ServerChannel::members`]); 0 for no limit. The server's admins
     /// can give one channel another number.
-    #[serde(default = "ChannelRules::private_cap")]
     pub private_members: u32,
     /// Most members of one public channel; 0 for no limit.
-    #[serde(default = "ChannelRules::public_cap")]
     pub public_members: u32,
     /// Public channels everyone joins once ([`ServerMessage::Welcome`]).
     /// None unless the owners name some.
@@ -4772,7 +4717,6 @@ pub struct ServerSettings {
     /// Days an announcement waits for those not logged in, 1 to 365.
     pub announcement_days: u32,
     /// Who makes channels, how many, how big, and which everyone joins.
-    #[serde(default)]
     pub channels: ChannelRules,
 }
 
@@ -5010,7 +4954,6 @@ impl SettingsChange {
 pub struct PendingSignup {
     pub name: String,
     /// What the person wrote to the admins, if anything.
-    #[serde(default)]
     pub note: String,
     /// Unix time of the request.
     pub requested_at: i64,
@@ -5045,7 +4988,6 @@ pub struct AccountInfo {
 pub struct PendingBot {
     pub name: String,
     /// What the bot does and who runs it, as the request said.
-    #[serde(default)]
     pub about: String,
     /// Unix time of the request.
     pub requested_at: i64,
@@ -5068,7 +5010,6 @@ pub struct DeviceInfo {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_seen: Option<i64>,
     /// The device this list was asked from.
-    #[serde(default)]
     pub this_device: bool,
 }
 
@@ -5448,26 +5389,17 @@ mod settings_tests {
             ),
             (5, 3)
         );
-        // Rules written before the pool existed get it as it starts,
-        // and keep who they said may make public channels.
-        let old: ChannelRules =
-            serde_json::from_str(r#"{"public":"everyone","private":"everyone","per_account":2}"#)
-                .unwrap();
-        assert_eq!(
-            (old.public, old.per_account, old.private_per_account),
-            (ChannelMakers::Everyone, 2, 25)
-        );
-        assert_eq!(
-            serde_json::from_str::<ChannelRules>("{}").unwrap(),
-            ChannelRules::default()
+        // Rules say every number.
+        assert!(
+            serde_json::from_str::<ChannelRules>(
+                r#"{"public":"everyone","private":"everyone","per_account":2}"#
+            )
+            .is_err()
         );
         // Members: 100 in an invite-only channel and 1,000 in a public
-        // one as a server starts, each changed on its own. The one
-        // number rules had before is not read.
+        // one as a server starts, each changed on its own.
         let rules = ChannelRules::default();
         assert_eq!((rules.members(true), rules.members(false)), (100, 1000));
-        let before: ChannelRules = serde_json::from_str(r#"{"members":7}"#).unwrap();
-        assert_eq!(before, rules);
         let capped = settings()
             .changed(&SettingsChange {
                 private_members_per_channel: Some(0),
@@ -5770,9 +5702,8 @@ mod tests {
         assert!(c.is_pinned());
         c.local_pinned = Some(false);
         assert!(!c.is_pinned());
-        // Older entries, without them, read as not pinned.
-        let old: ContactInfo = serde_json::from_str(r#"{"name":"kim","address":"kim@example.org","online":true,"mutual":true,"verified":false,"can_hear":true,"strangers":[]}"#).unwrap();
-        assert!(!old.pinned && old.local_pinned.is_none());
+        // An entry says whether it is pinned.
+        assert!(serde_json::from_str::<ContactInfo>(r#"{"name":"kim","address":"kim@example.org","online":true,"mutual":true,"verified":false,"can_hear":true,"strangers":[]}"#).is_err());
         for order in SortOrder::ALL {
             assert_eq!(SortOrder::named(order.name()), Some(order));
         }
@@ -6512,19 +6443,6 @@ mod tests {
                 "{unsigned}"
             );
         }
-        let passes = RoomEvent::Passes {
-            room: "r".into(),
-            guests: vec![GuestInfo {
-                address: "sam@example.net".into(),
-                until: 1_700_000_000,
-                accept: None,
-            }],
-            listeners: Vec::new(),
-        };
-        assert_eq!(
-            serde_json::to_string(&passes).unwrap(),
-            r#"{"type":"passes","room":"r","guests":[{"address":"sam@example.net","until":1700000000}]}"#
-        );
         assert_eq!(
             serde_json::to_string(&RoomEvent::GuestsEnded {
                 room: "r".into(),
@@ -6559,10 +6477,17 @@ mod tests {
             serde_json::to_string(&GuestInfo {
                 address: "sam@example.net".into(),
                 until: 1_700_003_600,
-                accept: Some(accept.clone()),
+                accept: accept.clone(),
             })
             .unwrap(),
             format!(r#"{{"address":"sam@example.net","until":1700003600,"accept":{written}}}"#)
+        );
+        // A guest is listed with what its device signed, always.
+        assert!(
+            serde_json::from_str::<GuestInfo>(
+                r#"{"address":"sam@example.net","until":1700003600}"#
+            )
+            .is_err()
         );
         let open = RoomRequest::Open {
             room: "r".into(),
@@ -6670,7 +6595,7 @@ mod tests {
         let token = RequestToken::from_text("AAAAAAAAAAAAAAAAAAAAAA").unwrap();
         let ask = RoomRequest::AskToJoin {
             name: "#General@example.org".into(),
-            token: Some(token.clone()),
+            token: token.clone(),
         };
         assert_eq!(
             serde_json::to_string(&ask).unwrap(),
@@ -6681,7 +6606,7 @@ mod tests {
             serde_json::to_string(&JoinRequest {
                 from: "sam@example.net".into(),
                 at: 5,
-                token: Some(token.clone()),
+                token: token.clone(),
             })
             .unwrap(),
             r#"{"from":"sam@example.net","at":5,"token":"AAAAAAAAAAAAAAAAAAAAAA"}"#
@@ -7063,8 +6988,10 @@ mod tests {
             ServerRole::Moderator
         );
         // A channel that is not suspended does not say so.
-        let channel: ServerChannel =
-            serde_json::from_str(r#"{"room":"r","created_at":1,"members":2,"online":1}"#).unwrap();
+        let channel: ServerChannel = serde_json::from_str(
+            r#"{"room":"r","created_at":1,"owners":[],"members":2,"online":1}"#,
+        )
+        .unwrap();
         assert!(!channel.suspended);
         assert_eq!(channel.members_most, None);
         assert!(
@@ -7214,9 +7141,15 @@ mod tests {
         assert!(!both.keeps_voice());
         assert_eq!(Retention::ANY.min(server), server);
         assert!(!Retention::NONE.keeps_text());
-        // Missing from an older message: no limit of its own.
+        // A server says what it keeps, and the rest, every time.
+        assert!(
+            serde_json::from_str::<RoomEvent>(
+                r#"{"type":"opened","room":"r","sub":1,"exists":true,"others":[],"quality":"high","packet_ms":10}"#,
+            )
+            .is_err()
+        );
         let opened: RoomEvent = serde_json::from_str(
-            r#"{"type":"opened","room":"r","sub":1,"exists":true,"others":[],"quality":"high","packet_ms":10}"#,
+            r#"{"type":"opened","room":"r","sub":1,"exists":true,"others":[],"talk_limit":60,"retention":{"text_days":0,"text_count":0,"voice_hours":0,"voice_count":0},"last":3,"quality":"high","packet_ms":10}"#,
         )
         .unwrap();
         let RoomEvent::Opened {
@@ -7229,7 +7162,7 @@ mod tests {
         else {
             panic!()
         };
-        assert_eq!((retention, last), (Retention::ANY, 0));
+        assert_eq!((retention, last), (Retention::NONE, 3));
         assert_eq!(quality, moderation::VoiceQuality::High);
         assert_eq!(packet_ms, moderation::PacketLength::Ms10);
     }
@@ -7518,7 +7451,7 @@ mod tests {
             motd: None,
             history: Retention::ANY,
             keep: Retention::ANY,
-            now: Some(1_800_000_000),
+            now: 1_800_000_000,
             server_name: Some("Hilltop".into()),
         };
         let text = format!("{welcome:?}");
@@ -7526,9 +7459,15 @@ mod tests {
             text.contains("kim@a.example") && !text.contains(secret),
             "{text}"
         );
+        let kept = r#""history":{"text_days":0,"text_count":0,"voice_hours":0,"voice_count":0},"keep":{"text_days":0,"text_count":0,"voice_hours":0,"voice_count":0}"#;
         let welcome =
-            ServerMessage::from_json(r#"{"type":"welcome","name":"Kim","address":"Kim@a.example","domain":"a.example","server":"x"}"#)
+            ServerMessage::from_json(&format!(r#"{{"type":"welcome","name":"Kim","address":"Kim@a.example","domain":"a.example","server":"x","devices":[],{kept},"now":5}}"#))
                 .unwrap();
+        // Nothing of it is left out.
+        assert!(
+            ServerMessage::from_json(&format!(r#"{{"type":"welcome","name":"Kim","address":"Kim@a.example","domain":"a.example","server":"x","devices":[],{kept}}}"#))
+                .is_err()
+        );
         assert!(matches!(
             welcome,
             ServerMessage::Welcome {
@@ -7850,11 +7789,11 @@ mod tests {
             r#"{"availability":"invisible"}"#
         );
         assert_eq!(Availability::Invisible.label(), "invisible");
-        // Lists written before can_hear and display names still read.
-        let contact: ContactInfo =
-            serde_json::from_str(r#"{"name":"kim","online":true,"mutual":true}"#).unwrap();
-        assert_eq!(contact.display_name, None);
-        assert!(!contact.can_hear && contact.strangers.is_empty());
+        // A contact says whether they can hear, always.
+        assert!(
+            serde_json::from_str::<ContactInfo>(r#"{"name":"kim","online":true,"mutual":true}"#)
+                .is_err()
+        );
     }
 
     #[test]

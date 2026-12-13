@@ -72,7 +72,7 @@ How to read the tables:
 
 | `type` | Fields | Meaning |
 |--------|--------|---------|
-| `welcome` | `name`, `address`, `domain`, `server`, optional `role`, `auto_join`, optional `device_token`, optional `push_key`, optional `identity`, `devices`, optional `device_list`, optional `motd`, `history`, `keep`, optional `now`, optional `server_name` | The login worked. `name` is the account name as stored. `server` is the server software's name and version. `role` is the account's role on the server's staff: `moderator`, `admin` or `owner`. `auto_join` lists the public channels that everyone joins once. `push_key` is the server's VAPID public key. `identity` is the account's published keys, `devices` its device certificates and `device_list` its signed device list. `history` is the most the server keeps and `keep` what the account asked for (each a `Retention`). `now` is the server's clock. `server_name` is what the Owners call the server. |
+| `welcome` | `name`, `address`, `domain`, `server`, optional `role`, `auto_join`, optional `device_token`, optional `push_key`, optional `identity`, `devices`, optional `device_list`, optional `motd`, `history`, `keep`, `now`, optional `server_name` | The login worked. `name` is the account name as stored. `server` is the server software's name and version. `role` is the account's role on the server's staff: `moderator`, `admin` or `owner`. `auto_join` lists the public channels that everyone joins once. `push_key` is the server's VAPID public key. `identity` is the account's published keys, `devices` its device certificates and `device_list` its signed device list. `history` is the most the server keeps and `keep` what the account asked for (each a `Retention`). `now` is the server's clock. `server_name` is what the Owners call the server. |
 | `identity_changed` | `identity` | The account's keys changed. |
 | `devices` | `devices`, optional `device_list` | The account's device certificates and signed device list changed. |
 | `recovery` | optional `data` (bytes) | The sealed recovery copy, if there is one. |
@@ -138,7 +138,7 @@ How to read the tables:
 | `channel_list` | optional `domain` | Asks for a server's public list: this server's, or that of `domain`. Answer: `channel_list`. |
 | `list_channel` | `room`, `name`, optional `description`, `signature` (bytes) | Puts an invite-only channel on the public list. An Owner of the channel signs. Answer: `channel_listed`. |
 | `unlist_channel` | `room`, `signature` (bytes) | Takes it off the list. Answer: `channel_listed`. |
-| `ask_to_join` | `name`, optional `token` | Asks the Admins of a listed channel to let the account in. `token` is 16 random bytes that the asker's device makes. Answer: `asked`. |
+| `ask_to_join` | `name`, `token` | Asks the Admins of a listed channel to let the account in. `token` is 16 random bytes that the asker's device makes. Answer: `asked`. |
 | `answer_join_request` | `room`, `who`, `signature` (bytes) | An Admin or Owner of the channel dealt with the request of `who`. The server takes it off the list. The channel's Admins and Owners in the room get `join_requests`. |
 | `channel_create` | `name`, optional `roster`, optional `rules`, `federated` | Makes a public channel with its first signed staff list (`SignedRoster`) and rules (`SignedPolicy`). `federated` opens it to other servers. Answer: `channel`. |
 | `private_channel_create` | `room`, `roster`, optional `rules`, `federated` | Makes an invite-only channel. Answer: `private_channel`. |
@@ -384,14 +384,14 @@ See [reports](protocol.md#reports) for what each field means.
 | `JoinAccept` | `accept`, and each of `accepted` and of `listeners` in `passes` | `address`, `ticket` (bytes: the ticket's hash), `seconds`, `listener`, `at`, `signature` (bytes), `proof` (bytes). `signature` is by the account's identity key and `proof` by the ticket's key. |
 | `JoinNote` | The authenticated data of a change that brings a device into a group | Optional `ticket`, optional `accept`. |
 | `TicketInfo` | Each of `tickets` | `id`, `by`, optional `label`, `created_at`, optional `expires_at`, optional `uses_left`, `used`, optional `guest`, `listener`. |
-| `GuestInfo` | Each of `guests` in `passes` | `address`, `until`, optional `accept`. |
+| `GuestInfo` | Each of `guests` in `passes` | `address`, `until`, `accept`. |
 | `MoveNote` | Sealed, in `data` of `move_channel` and `moved` | `key` (bytes: the new room's key), optional `pass`. |
 | `MovePass` | `pass` in a `MoveNote` | `ticket` (the ticket itself, base64url), `record`. |
 | `WelcomeNote` | Sealed, in `data` of `set_welcome` and `welcome` | `text`, `nonce` (bytes). |
 | `JoinDeclined` | Sealed to the asker's inbox key | `kind` (always `join_declined`), `hub`, `channel`, `token`. |
 | `ListedChannel` | Each of `channels` in `channel_list` | `name`, optional `description`, `invite_only`, `requests`, `local`. |
 | `Listing` | `listing` in `channel_listed` | `name`, optional `description`. |
-| `JoinRequest` | Each of `waiting` in `join_requests` | `from`, `at`, optional `token`. |
+| `JoinRequest` | Each of `waiting` in `join_requests` | `from`, `at`, `token`. |
 | `RoomCommit` | Each of `commits` in `state` | `epoch`, `commit` (bytes), optional `accept`. |
 | `StoredMessage` | Each of `messages` in `history` | `seq`, `at`, `data` (bytes). |
 | `TurnInfo` | Each of `turns` in `missed`, and `turn` in `turn_stored` | `seq`, `at`, `millis`, `size`, `epoch`, `note` (bytes). `millis` is how long the voice message is and `size` how many bytes. |
@@ -457,7 +457,7 @@ The bodies and answers of the requests in
 | `ChannelAnswer` | `name`: the name as the channel spells it, left out when there is no such channel. `invite_only`: the name is a listed invite-only channel's. |
 | `ChannelListQuery` | No fields. |
 | `ChannelListAnswer` | `channels`: each a `ListedChannel`. `more`. |
-| `AskQuery` | `from`: the asker's address. `name`: the channel's name, without the domain. Optional `token`. |
+| `AskQuery` | `from`: the asker's address. `name`: the channel's name, without the domain. `token`: the asker's token for the request. |
 | `AskAnswer` | `result`: an `AskResult`. |
 | `Note` | `to`: the account's name, without the domain. `from`: the sender's address. `data` (bytes): the sealed note. |
 | `ForwardedReport` | `id`, `about`, optional `from`, optional `room`, optional `channel`, `category`, optional `note`, `items`, `at`. |

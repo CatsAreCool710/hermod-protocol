@@ -369,7 +369,6 @@ pub struct ChannelListQuery {}
 /// are more.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChannelListAnswer {
-    #[serde(default)]
     pub channels: Vec<crate::ListedChannel>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub more: bool,
@@ -386,8 +385,7 @@ pub struct AskQuery {
     pub name: String,
     /// The asker's token for the request
     /// ([`crate::RoomRequest::AskToJoin`]).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub token: Option<crate::RequestToken>,
+    pub token: crate::RequestToken,
 }
 
 /// The answer to an [`AskQuery`].
@@ -646,7 +644,6 @@ pub enum DeliveryItem {
     /// the hub does not keep it: the follower then passes it to the
     /// devices that are connected, and does not keep it either.
     Message {
-        #[serde(default)]
         seq: u64,
         #[serde(with = "serde_with::As::<crate::B64>")]
         data: Vec<u8>,

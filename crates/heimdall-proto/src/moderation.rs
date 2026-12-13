@@ -52,13 +52,10 @@ pub struct Policy {
     /// The number of the roster these rules were signed under: the
     /// channel's newest. Rules signed under an older roster no longer
     /// count, so an admin who was taken off cannot sign new ones.
-    #[serde(default)]
     pub roster: u64,
     /// The talk time limit, in seconds; 0 for the server's.
-    #[serde(default)]
     pub talk_limit: u32,
     /// Banned addresses.
-    #[serde(default)]
     pub banned: Vec<String>,
     /// The only servers whose people may be in the channel, as domains;
     /// empty for any server. A list that is not empty names the server
@@ -713,9 +710,7 @@ impl SignedPolicy {
 
 /// What one of a channel's staff may do, from least to most. Nobody acts
 /// on someone above them.
-#[derive(
-    Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
-)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Level {
     /// Puts a connection out of the room, deletes a message or turn, and
@@ -725,9 +720,7 @@ pub enum Level {
     /// voice quality, welcome), and choosing its moderators.
     Admin,
     /// Everything: choosing its admins and owners, moving it (to make it
-    /// invite-only or public), and closing it. Those on a roster without
-    /// a level, from before levels, are owners.
-    #[default]
+    /// invite-only or public), and closing it.
     Owner,
 }
 
@@ -760,7 +753,6 @@ pub struct Admin {
     /// Their account's identity key: what they sign as staff with.
     #[serde(with = "serde_with::As::<crate::B64>")]
     pub key: Vec<u8>,
-    #[serde(default)]
     pub level: Level,
 }
 
@@ -1304,7 +1296,7 @@ mod tests {
         k.verifying_key().to_bytes().to_vec()
     }
 
-    /// An owner, as every admin was before levels.
+    /// An Owner.
     fn admin(name: &str, k: &SigningKey) -> Admin {
         staff(name, k, Level::Owner)
     }
@@ -1334,10 +1326,9 @@ mod tests {
     }
 
     #[test]
-    fn staff_from_before_levels_are_owners() {
-        let read: Admin =
-            serde_json::from_str(r#"{"address":"kim@a.example","key":"AAAA"}"#).unwrap();
-        assert_eq!(read.level, Level::Owner);
+    fn staff_without_a_level_are_refused() {
+        let read = serde_json::from_str::<Admin>(r#"{"address":"kim@a.example","key":"AAAA"}"#);
+        assert!(read.is_err());
     }
 
     #[test]

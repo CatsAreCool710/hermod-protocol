@@ -63,10 +63,8 @@ pub struct SecurityStatus {
     /// Whether an authenticator app is on.
     pub totp: bool,
     /// Its passkeys.
-    #[serde(default)]
     pub passkeys: Vec<PasskeyInfo>,
     /// Backup codes not used yet.
-    #[serde(default)]
     pub backup_codes_left: u32,
 }
 
