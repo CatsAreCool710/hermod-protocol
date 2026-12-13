@@ -209,7 +209,10 @@ Before applying any commit, a device checks it: the credential of the
 member who made it must carry a device certificate signed by the identity
 key it shows, a member's commit may only take members out or do nothing
 but renew its maker's own keys, and a joining device's commit may only add
-that device itself. Nobody adds anyone else. A commit that fails is not
+that device itself. A member's commit leaves the credential and the
+signing key of its maker's place as they were: a commit that puts
+another device there is refused. Nobody adds anyone else. A commit that
+fails is not
 applied; the device joins the group afresh and then takes out whoever
 does not belong. So a member cannot quietly put in a device under someone
 else's name, and the server cannot put in one of its own: it does not

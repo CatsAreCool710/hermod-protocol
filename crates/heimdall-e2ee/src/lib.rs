@@ -1192,6 +1192,18 @@ fn check_commit(
             let member = mls
                 .member_at(*leaf)
                 .ok_or_else(|| anyhow!("a commit from an empty place in the group"))?;
+            // A member's commit renews the keys of its maker's place.
+            // It never changes whose place that is: MLS lets a commit
+            // put another credential and signing key there, which
+            // would bring a device into the group that never joined,
+            // under any account, with no join for the members' devices
+            // to judge.
+            if let Some(after) = staged.update_path_leaf_node()
+                && (*after.credential() != member.credential
+                    || after.signature_key().as_slice() != member.signature_key.as_slice())
+            {
+                bail!("a commit that hands its maker's place in the group to another device");
+            }
             Some(Member::check(room, &member).ok_or_else(|| {
                 anyhow!("a commit from a member whose certificate does not check out")
             })?)

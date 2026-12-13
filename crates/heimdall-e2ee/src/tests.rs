@@ -1208,6 +1208,88 @@ async fn wrapped_frames_show_only_their_epoch() {
     );
 }
 
+/// A member's commit may put another credential and signing key in its
+/// maker's place: MLS allows it. That would be a device of any account
+/// in the group that never joined, so nobody's device looked at how it
+/// came in. No device takes such a commit.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_commit_that_hands_its_makers_place_to_another_is_refused() {
+    let (mut accounts, mut server) = (Accounts::default(), Server::default());
+    let mut kim = started(&mut accounts, &mut server, "kim@example.org").await;
+    let mut bo = accounts.device("bo@example.org").await;
+    let c = join(&mut server, &mut bo);
+    kim.apply(&lobby(), c.epoch, &c.commit).unwrap();
+    assert_eq!(kim.take_joins().len(), 1, "Bo's own");
+
+    // Eve's device makes what a device shows to be in this room's
+    // group, and gives it to Bo's, with the key that signs for it.
+    // Bo's device also makes one of its own, anew.
+    let mut eve = accounts.device("eve@example.org").await;
+    let of_eve = eve.new_signer(&room()).unwrap();
+    let of_bo = bo.new_signer(&room()).unwrap();
+    for (new_signer, new_credential) in [of_eve, of_bo] {
+        let handing_over = {
+            let Device {
+                groups,
+                conn,
+                crypto,
+                ..
+            } = &mut bo;
+            let g = Device::load(groups, conn, crypto, &room()).unwrap();
+            let signer = Device::signer(conn, &g.mls).unwrap();
+            let provider = Provider::new(conn, crypto);
+            let bundle = g
+                .mls
+                .commit_builder()
+                .leaf_node_parameters(
+                    LeafNodeParameters::builder()
+                        .with_credential_with_key(new_credential.clone())
+                        .build(),
+                )
+                .load_psks(provider.storage())
+                .unwrap()
+                .build_with_new_signer(
+                    provider.rand(),
+                    provider.crypto(),
+                    &signer,
+                    NewSignerBundle {
+                        signer: &new_signer,
+                        credential_with_key: new_credential,
+                    },
+                    |_| true,
+                )
+                .unwrap()
+                .stage_commit(&provider)
+                .unwrap();
+            let (commit, _, _) = bundle.into_messages();
+            g.mls.clear_pending_commit(provider.storage()).unwrap();
+            Commit {
+                epoch: g.mls.epoch().as_u64(),
+                commit: lobby().wrap(&commit.tls_serialize_detached().unwrap()),
+                group_info: Vec::new(),
+            }
+        };
+        let err = kim
+            .apply(&lobby(), handing_over.epoch, &handing_over.commit)
+            .unwrap_err();
+        assert!(err.to_string().contains("to another device"), "{err}");
+        assert_eq!(kim.epoch(&room()), Some(1), "not applied");
+        assert!(kim.take_joins().is_empty());
+        let members = kim.members(&room());
+        assert_eq!(members.len(), 2);
+        assert!(members.iter().all(|m| m.address != "eve@example.org"));
+    }
+    // Bo's device still renews its own keys, as before.
+    let update = bo.update(&lobby()).unwrap().expect("a commit");
+    let epoch = server.commit(&update).expect("accepted");
+    bo.accepted(&room(), epoch).unwrap();
+    assert_eq!(
+        kim.apply(&lobby(), update.epoch, &update.commit).unwrap(),
+        Applied::Merged
+    );
+    hears(&mut bo, &mut kim);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn devices_renew_their_own_keys() {
     let (mut accounts, mut server) = (Accounts::default(), Server::default());
