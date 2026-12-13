@@ -115,21 +115,26 @@ pub struct Policy {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub no_join_requests: bool,
     /// The channel's Listeners: members who hear and read here, and do
-    /// not talk, write or react, each with the time from which that
-    /// holds. The server that hosts the channel refuses them the floor
-    /// and their messages ([`crate::RoomEvent::ListenOnly`]). Each
-    /// member's device drops what comes live from one all the same,
-    /// and anything kept whose own time, as its sender sealed it, is
-    /// not before [`Listed::since`]: so a server cannot hand on as
-    /// kept what a Listener sent after being made one. Someone on the
-    /// channel's staff is no Listener, whatever this says. At most
-    /// [`MAX_LISTENERS`].
+    /// not talk, write or react. Each is listed by its mark
+    /// ([`listener_mark`]), not its address: 1,000 marks are 25
+    /// kilobytes, however long the addresses are. The server that
+    /// hosts the channel refuses them the floor and their messages
+    /// ([`crate::RoomEvent::ListenOnly`]). Each member's device takes
+    /// nothing from one all the same, live or kept by a server: what
+    /// the device already has stays, and nothing more comes. A device
+    /// cannot tell when something a server kept was sent, so it does
+    /// not try to. Someone on the channel's staff is no Listener,
+    /// whatever this says. At most [`MAX_LISTENERS`].
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub listeners: Vec<Listed>,
+    pub listeners: Vec<String>,
     /// Guests the channel's admins made members whose time does not
     /// end ([`crate::RoomRequest::KeepGuest`]), each with the time it
     /// was done: a guest pass the account signed for before then
-    /// ([`crate::GuestAccept`]) is over, and puts it out of nothing. An
+    /// ([`crate::JoinAccept`]) is over, and puts it out of nothing.
+    /// The same goes for an account that joined with a listen-only
+    /// ticket and that an admin made a full member
+    /// ([`crate::RoomRequest::ClearListener`]): what it signed for
+    /// before then holds it to nothing. An
     /// entry is of no use once [`KEPT_FOR_SECONDS`] have passed, and
     /// whoever signs the rules next leaves it out. At most
     /// [`MAX_KEPT`].
@@ -137,8 +142,7 @@ pub struct Policy {
     pub kept: Vec<Listed>,
 }
 
-/// An account the rules list, and since when
-/// ([`Policy::listeners`], [`Policy::kept`]).
+/// An account the rules list, and since when ([`Policy::kept`]).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Listed {
     /// The whole address, `name@domain`.
@@ -280,25 +284,15 @@ impl Policy {
     }
 
     /// Whether the rules make the account at `address` a Listener.
-    /// Its place on the channel's staff, if it has one, counts first:
-    /// see [`Admins::listens_only`].
+    /// Its place on the channel's staff, if it has one, counts first.
     pub fn lists_listener(&self, address: &str) -> bool {
-        self.listener_since(address).is_some()
+        let mark = listener_mark(address);
+        self.listeners.contains(&mark)
     }
 
-    /// Since when the rules make the account at `address` a Listener,
-    /// if they do: the earliest time, should it be listed twice.
-    pub fn listener_since(&self, address: &str) -> Option<u64> {
-        self.listeners
-            .iter()
-            .filter(|l| crate::same_address(&l.address, address))
-            .map(|l| l.since)
-            .min()
-    }
-
-    /// Whether the rules make the account at `address` a member whose
-    /// time does not end, for a guest pass it signed for at `at`: an
-    /// admin kept the guest after that. The two times are by two
+    /// Whether the rules make the account at `address` a full member
+    /// whose time does not end, for a guest pass or a listen-only
+    /// ticket it signed for at `at`: an admin kept it after that. The two times are by two
     /// devices' clocks, the guest's and the admin's, so the admin's may
     /// read up to [`crate::GUEST_ACCEPT_SKEW`] behind.
     pub fn keeps(&self, address: &str, at: u64) -> bool {
@@ -309,17 +303,20 @@ impl Policy {
     }
 
     /// Whether the lists of Listeners and of kept guests are ones a
-    /// channel can have: whole addresses, no more than
-    /// [`MAX_LISTENERS`] and [`MAX_KEPT`] of them.
+    /// channel can have: marks as [`listener_mark`] makes them and
+    /// whole addresses, no more than [`MAX_LISTENERS`] and
+    /// [`MAX_KEPT`] of them.
     pub fn listeners_are_whole(&self) -> bool {
-        let whole = |list: &[Listed]| {
-            list.iter()
-                .all(|l| !l.address.trim().starts_with('@') && valid_ban(&l.address))
-        };
         self.listeners.len() <= MAX_LISTENERS
             && self.kept.len() <= MAX_KEPT
-            && whole(&self.listeners)
-            && whole(&self.kept)
+            && self.listeners.iter().all(|mark| {
+                mark.len() == LISTENER_MARK_CHARS
+                    && crate::from_b64(mark).is_some_and(|m| m.len() == LISTENER_MARK_BYTES)
+            })
+            && self
+                .kept
+                .iter()
+                .all(|l| !l.address.trim().starts_with('@') && valid_ban(&l.address))
     }
 
     /// Whether every ban is one a ban can be ([`valid_ban`]).
@@ -338,11 +335,32 @@ impl Policy {
     }
 }
 
+/// Most bytes a channel's rules take as they are signed
+/// ([`SignedPolicy::policy`]). The server that hosts the channel
+/// refuses longer ones.
+pub const MAX_POLICY_BYTES: usize = 64 * 1024;
+
 /// Most servers a channel's rules may list.
 pub const MAX_SERVERS: usize = 64;
 
 /// Most Listeners a channel's rules may list.
 pub const MAX_LISTENERS: usize = 1000;
+
+/// Bytes in a Listener's mark ([`listener_mark`]).
+pub const LISTENER_MARK_BYTES: usize = 16;
+/// Characters in a Listener's mark as it is written.
+const LISTENER_MARK_CHARS: usize = 22;
+
+/// How a channel's rules list the account at `address` as a Listener
+/// ([`Policy::listeners`]): the first 16 bytes of a SHA-256 of the
+/// address as addresses are compared ([`crate::account_key`]), in
+/// base64url. A list of marks has one size whatever the addresses are,
+/// so 1,000 Listeners fit a channel's rules. To make another account
+/// with the mark of a given one takes 2^128 tries.
+pub fn listener_mark(address: &str) -> String {
+    let hash = hashed("listener", &[crate::account_key(address).as_bytes()]);
+    crate::to_b64(&hash[..LISTENER_MARK_BYTES])
+}
 
 /// Most kept guests a channel's rules may list ([`Policy::kept`]).
 pub const MAX_KEPT: usize = 200;
@@ -1284,7 +1302,7 @@ mod tests {
     }
 
     #[test]
-    fn listeners_are_whole_addresses_compared_as_addresses_are() {
+    fn listeners_are_marks_of_addresses_as_addresses_are_compared() {
         let listed = |address: &str, since| Listed {
             address: address.into(),
             since,
@@ -1293,35 +1311,37 @@ mod tests {
         let json = serde_json::to_string(&p).unwrap();
         assert!(!json.contains("listeners") && !json.contains("kept"));
         assert!(p.listeners_are_whole());
-        p.listeners = vec![listed("Sam@B.example", 1_700_000_000)];
+        let mark = listener_mark("Sam@B.example");
+        assert_eq!(mark.len(), 22);
+        assert_eq!(mark, listener_mark("sam@b.EXAMPLE"));
+        assert_ne!(mark, listener_mark("sam@c.example"));
+        p.listeners = vec![mark.clone()];
         assert!(
             serde_json::to_string(&p)
                 .unwrap()
-                .contains(r#""listeners":[{"address":"Sam@B.example","since":1700000000}]"#)
+                .contains(&format!(r#""listeners":["{mark}"]"#))
         );
         assert!(p.lists_listener("sam@b.example"));
         assert!(p.lists_listener("SAM@b.EXAMPLE"));
         assert!(!p.lists_listener("sam@c.example"));
         assert!(!p.lists_listener("kim@b.example"));
-        assert_eq!(p.listener_since("sam@b.example"), Some(1_700_000_000));
-        assert_eq!(p.listener_since("kim@b.example"), None);
-        // Listed twice, the earlier time holds.
-        p.listeners.push(listed("sam@b.example", 1_600_000_000));
-        assert_eq!(p.listener_since("SAM@b.example"), Some(1_600_000_000));
         assert!(p.listeners_are_whole());
         // A Listener is still allowed in: it is no ban.
         assert!(p.allows("sam@b.example"));
+        // An address is not a mark, nor is anything of another length.
+        for bad in ["sam@b.example", "", "AAAA", &format!("{mark}A"), &mark[1..]] {
+            p.listeners = vec![bad.to_string()];
+            assert!(!p.listeners_are_whole(), "{bad}");
+        }
+        p.listeners.clear();
         // Not a whole server, and not a bare name.
         for bad in ["@b.example", "sam", "sam@", ""] {
-            p.listeners = vec![listed(bad, 1)];
-            assert!(!p.listeners_are_whole(), "{bad}");
-            p.listeners.clear();
             p.kept = vec![listed(bad, 1)];
             assert!(!p.listeners_are_whole(), "{bad}");
             p.kept.clear();
         }
         p.listeners = (0..=MAX_LISTENERS)
-            .map(|n| listed(&format!("p{n}@b.example"), 1))
+            .map(|n| listener_mark(&format!("p{n}@b.example")))
             .collect();
         assert!(!p.listeners_are_whole());
         p.listeners.pop();
@@ -1332,6 +1352,26 @@ mod tests {
         assert!(!p.listeners_are_whole());
         p.kept.pop();
         assert!(p.listeners_are_whole());
+    }
+
+    #[test]
+    fn a_thousand_listeners_fit_a_channels_rules() {
+        // The longest addresses there are: the list is of marks, so
+        // their length does not count.
+        let long = |n: usize| format!("{}{n:04}@{}.example", "a".repeat(60), "b".repeat(240));
+        let p = Policy {
+            room: "r".repeat(43),
+            version: u64::MAX,
+            roster: u64::MAX,
+            listeners: (0..MAX_LISTENERS)
+                .map(|n| listener_mark(&long(n)))
+                .collect(),
+            ..Policy::default()
+        };
+        assert!(p.listeners_are_whole());
+        assert!(p.lists_listener(&long(999)));
+        let bytes = serde_json::to_vec(&p).unwrap().len();
+        assert!(bytes < MAX_POLICY_BYTES / 2, "{bytes}");
     }
 
     #[test]

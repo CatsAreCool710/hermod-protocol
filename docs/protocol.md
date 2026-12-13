@@ -695,16 +695,25 @@ afterwards, whatever a server says. An entry under `kept` is of use for
 #### Listeners
 
 A Listener hears and reads in a channel, and does not talk, write or
-react. The channel's signed rules list them under `listeners`, each
-with `address` and `since`, a Unix time by the clock of the Admin's
-device that signed. The server that hosts the channel refuses a
-Listener's `talk_start`, `message` and `nudge` with `listen_only`
-(`room`). Each member's device drops what comes live from a Listener
-the rules list, and drops anything kept (a stored message, a stored
-turn) from one whose own time, as the sender's device sealed it, is at
-or after `since`. So a server cannot hand on as kept what a Listener
-sent after being made one. Someone on the channel's staff is never a
-Listener.
+react. The channel's signed rules list them under `listeners`, at most
+1,000. Each entry is a mark of the address, not the address: the first
+16 bytes of the SHA-256 of the label `listener` and the address as
+servers compare addresses (`listener_mark`), base64url, 22 characters.
+A device and a server find out whether an address is listed by making
+its mark. A thousand marks take about 25 KiB of the 64 KiB a channel's
+rules may have (`MAX_POLICY_BYTES`). The server that hosts the channel
+refuses a Listener's `talk_start`, `message` and `nudge` with
+`listen_only` (`room`).
+
+Each member's device takes nothing new from a Listener: no audio, no
+message and no reaction, whether it comes live or a server kept it.
+What the device already has stays. No clock and no time in the content
+decides this, so a Listener's device that lies about the time, with a
+server that helps, gets nothing through: there is no kept content from
+a Listener that a device still takes. The cost is that a device that
+did not yet have what a Listener said before being listed does not get
+it while the Listener is listed. Someone on the channel's staff is
+never a Listener.
 
 A ticket made with `listener` is listen-only, and its link says so
 with `?listen=1`. The server keeps that with the membership, names the

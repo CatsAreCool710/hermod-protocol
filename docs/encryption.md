@@ -692,24 +692,28 @@ not talk, write or react. A Listener is in the encrypted group as any
 member is, and counts among those who can hear.
 
 The channel's Admins and Owners make a member a Listener, or a full
-member again, in the signed rules (`listeners`: whole
-addresses, each with the time it was listed, at most 1000). The server
-that hosts the channel refuses a Listener the floor, messages and
-nudges (`listen_only`). Each member's device drops audio, messages and
-reactions that come live from a Listener all the same, so a server
-that ignored the rules could not let one talk. Rules are signed by an
-Admin or Owner under the newest roster, so nobody else, the server
-included, can take a Listener off the list or put a member on it.
-Someone on the channel's staff is no Listener, whatever the list says.
+member again, in the signed rules (`listeners`, at most 1,000). The
+rules hold a short mark of each address, 16 bytes of a hash, so that a
+thousand Listeners fit in a channel's rules with room to spare; a
+device finds out whether an address is listed by making its mark. The
+server that hosts the channel refuses a Listener the floor, messages
+and nudges (`listen_only`). Rules are signed by an Admin or Owner
+under the newest roster, so nobody else, the server included, can take
+a Listener off the list or put a member on it. Someone on the
+channel's staff is no Listener, whatever the list says.
 
-What a Listener said before being made one stays. The time in the
-rules draws the line: a device drops a kept message or a kept turn
-from a Listener if the time the sender's device sealed inside it is at
-or after the time the rules give. A server cannot change that time,
-which is inside the encryption, so it cannot hand on as kept what a
-Listener sent after being listed. A Listener whose own device lies
-about the time, with a server that helps, is not caught by this: the
-time is the sender's word.
+Each member's device takes nothing new from a listed Listener: no
+audio, no message, no reaction, whether it comes live or a server kept
+it. So a server that ignored the rules could not let one talk, and a
+Listener's device cannot get anything through by lying about when it
+was sent, with or without a server's help: no time in the content
+decides anything. What a device already has from the account stays.
+What it does not have yet, it does not take while the account is
+listed, also if the account said it before being listed. That is the
+price of not trusting any clock but the order in which a device itself
+got things. When an Admin makes the account a full member again,
+devices take what it sends from then on, and what a server kept from
+it.
 
 A join ticket can be **listen-only**: whoever joins with it is a
 Listener from the first moment, and the link says so (`?listen=1`). No
@@ -800,8 +804,9 @@ share.
   channel if its staff list any, how long history is kept,
   the welcome message's hash, the least and most voice quality members
   send at (kept to by their apps, as the server cannot see the audio),
-  whether the channel is invite-only, its Listeners with the time
-  each was listed, and the guests an Admin made members. The
+  whether the channel is invite-only, its Listeners (a mark of each
+  address), and the guests and ticket Listeners an Admin made full
+  members, each with the time. The
   rules are a signed document with the channel's room id, a version that
   only goes up, and the number of the roster they were signed under. Only
   rules signed by an Admin of the newest roster, under that roster, count,
