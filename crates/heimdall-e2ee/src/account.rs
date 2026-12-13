@@ -198,6 +198,28 @@ impl AccountSecret {
         heimdall_proto::keys::remote_admin_field(at, &signature)
     }
 
+    /// Signs for a guest pass to `room` ([`heimdall_proto::GuestAccept`]):
+    /// this account, at `address`, joins as a guest for `seconds` from
+    /// `at` with the ticket whose hash is `ticket`.
+    pub fn sign_guest_accept(
+        &self,
+        room: &str,
+        address: &str,
+        ticket: &[u8],
+        seconds: u32,
+        at: u64,
+    ) -> heimdall_proto::GuestAccept {
+        let message =
+            heimdall_proto::GuestAccept::signed_message(room, address, ticket, seconds, at);
+        heimdall_proto::GuestAccept {
+            address: address.to_string(),
+            ticket: ticket.to_vec(),
+            seconds,
+            at,
+            signature: self.identity().sign(&message).to_bytes().to_vec(),
+        }
+    }
+
     /// As a channel admin, signs moving the channel from room `from` to
     /// room `to`, with `version` the version of its rules there, for
     /// members to check against the admins they know.

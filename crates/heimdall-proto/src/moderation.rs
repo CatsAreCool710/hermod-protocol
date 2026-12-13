@@ -114,15 +114,37 @@ pub struct Policy {
     /// public list. Its server holds askers to it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub no_join_requests: bool,
-    /// The channel's Listeners, as whole addresses: members who hear
-    /// and read here, and do not talk, write or react. The server that
-    /// hosts the channel refuses them the floor and their messages
-    /// ([`crate::RoomEvent::ListenOnly`]), and each member's device
-    /// drops what comes from one all the same. Someone on the
+    /// The channel's Listeners: members who hear and read here, and do
+    /// not talk, write or react, each with the time from which that
+    /// holds. The server that hosts the channel refuses them the floor
+    /// and their messages ([`crate::RoomEvent::ListenOnly`]). Each
+    /// member's device drops what comes live from one all the same,
+    /// and anything kept whose own time, as its sender sealed it, is
+    /// not before [`Listed::since`]: so a server cannot hand on as
+    /// kept what a Listener sent after being made one. Someone on the
     /// channel's staff is no Listener, whatever this says. At most
     /// [`MAX_LISTENERS`].
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub listeners: Vec<String>,
+    pub listeners: Vec<Listed>,
+    /// Guests the channel's admins made members whose time does not
+    /// end ([`crate::RoomRequest::KeepGuest`]), each with the time it
+    /// was done: a guest pass the account signed for before then
+    /// ([`crate::GuestAccept`]) is over, and puts it out of nothing. An
+    /// entry is of no use once [`KEPT_FOR_SECONDS`] have passed, and
+    /// whoever signs the rules next leaves it out. At most
+    /// [`MAX_KEPT`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub kept: Vec<Listed>,
+}
+
+/// An account the rules list, and since when
+/// ([`Policy::listeners`], [`Policy::kept`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Listed {
+    /// The whole address, `name@domain`.
+    pub address: String,
+    /// Unix time, by the clock of the admin's device that signed.
+    pub since: u64,
 }
 
 /// How clearly voice is sent, from least data to most. Every quality is
@@ -261,19 +283,40 @@ impl Policy {
     /// Its place on the channel's staff, if it has one, counts first:
     /// see [`Admins::listens_only`].
     pub fn lists_listener(&self, address: &str) -> bool {
-        self.listeners
-            .iter()
-            .any(|l| crate::same_address(l, address))
+        self.listener_since(address).is_some()
     }
 
-    /// Whether the list of Listeners is one a channel can have: whole
-    /// addresses, no more than [`MAX_LISTENERS`] of them.
+    /// Since when the rules make the account at `address` a Listener,
+    /// if they do: the earliest time, should it be listed twice.
+    pub fn listener_since(&self, address: &str) -> Option<u64> {
+        self.listeners
+            .iter()
+            .filter(|l| crate::same_address(&l.address, address))
+            .map(|l| l.since)
+            .min()
+    }
+
+    /// Whether the rules make the account at `address` a member whose
+    /// time does not end, for a guest pass it signed for at `at`: an
+    /// admin kept the guest after that.
+    pub fn keeps(&self, address: &str, at: u64) -> bool {
+        self.kept
+            .iter()
+            .any(|k| crate::same_address(&k.address, address) && at <= k.since)
+    }
+
+    /// Whether the lists of Listeners and of kept guests are ones a
+    /// channel can have: whole addresses, no more than
+    /// [`MAX_LISTENERS`] and [`MAX_KEPT`] of them.
     pub fn listeners_are_whole(&self) -> bool {
+        let whole = |list: &[Listed]| {
+            list.iter()
+                .all(|l| !l.address.trim().starts_with('@') && valid_ban(&l.address))
+        };
         self.listeners.len() <= MAX_LISTENERS
-            && self
-                .listeners
-                .iter()
-                .all(|l| !l.trim().starts_with('@') && valid_ban(l))
+            && self.kept.len() <= MAX_KEPT
+            && whole(&self.listeners)
+            && whole(&self.kept)
     }
 
     /// Whether every ban is one a ban can be ([`valid_ban`]).
@@ -297,6 +340,15 @@ pub const MAX_SERVERS: usize = 64;
 
 /// Most Listeners a channel's rules may list.
 pub const MAX_LISTENERS: usize = 1000;
+
+/// Most kept guests a channel's rules may list ([`Policy::kept`]).
+pub const MAX_KEPT: usize = 200;
+
+/// Seconds an entry of [`Policy::kept`] is of use: the longest a guest
+/// pass lasts, and the time after its end in which a device still acts
+/// on it ([`crate::GUEST_ENDED_SECONDS`]).
+pub const KEPT_FOR_SECONDS: u64 =
+    crate::MOST_GUEST_SECONDS as u64 + crate::GUEST_ENDED_SECONDS + crate::GUEST_ACCEPT_SKEW;
 
 /// Whether the ban `entry` covers `address`: the address itself, or, for
 /// an entry that is an at sign and a domain (`@example.net`), every
@@ -1230,28 +1282,78 @@ mod tests {
 
     #[test]
     fn listeners_are_whole_addresses_compared_as_addresses_are() {
+        let listed = |address: &str, since| Listed {
+            address: address.into(),
+            since,
+        };
         let mut p = Policy::default();
-        assert!(!serde_json::to_string(&p).unwrap().contains("listeners"));
+        let json = serde_json::to_string(&p).unwrap();
+        assert!(!json.contains("listeners") && !json.contains("kept"));
         assert!(p.listeners_are_whole());
-        p.listeners = vec!["Sam@B.example".into()];
+        p.listeners = vec![listed("Sam@B.example", 1_700_000_000)];
+        assert!(
+            serde_json::to_string(&p)
+                .unwrap()
+                .contains(r#""listeners":[{"address":"Sam@B.example","since":1700000000}]"#)
+        );
         assert!(p.lists_listener("sam@b.example"));
         assert!(p.lists_listener("SAM@b.EXAMPLE"));
         assert!(!p.lists_listener("sam@c.example"));
         assert!(!p.lists_listener("kim@b.example"));
+        assert_eq!(p.listener_since("sam@b.example"), Some(1_700_000_000));
+        assert_eq!(p.listener_since("kim@b.example"), None);
+        // Listed twice, the earlier time holds.
+        p.listeners.push(listed("sam@b.example", 1_600_000_000));
+        assert_eq!(p.listener_since("SAM@b.example"), Some(1_600_000_000));
         assert!(p.listeners_are_whole());
         // A Listener is still allowed in: it is no ban.
         assert!(p.allows("sam@b.example"));
         // Not a whole server, and not a bare name.
         for bad in ["@b.example", "sam", "sam@", ""] {
-            p.listeners = vec![bad.into()];
+            p.listeners = vec![listed(bad, 1)];
             assert!(!p.listeners_are_whole(), "{bad}");
+            p.listeners.clear();
+            p.kept = vec![listed(bad, 1)];
+            assert!(!p.listeners_are_whole(), "{bad}");
+            p.kept.clear();
         }
         p.listeners = (0..=MAX_LISTENERS)
-            .map(|n| format!("p{n}@b.example"))
+            .map(|n| listed(&format!("p{n}@b.example"), 1))
             .collect();
         assert!(!p.listeners_are_whole());
         p.listeners.pop();
         assert!(p.listeners_are_whole());
+        p.kept = (0..=MAX_KEPT)
+            .map(|n| listed(&format!("p{n}@b.example"), 1))
+            .collect();
+        assert!(!p.listeners_are_whole());
+        p.kept.pop();
+        assert!(p.listeners_are_whole());
+    }
+
+    #[test]
+    fn a_kept_guest_is_a_member_for_passes_signed_before() {
+        let mut p = Policy::default();
+        assert!(!p.keeps("sam@b.example", 100));
+        p.kept = vec![Listed {
+            address: "Sam@B.example".into(),
+            since: 200,
+        }];
+        // A pass signed for before the guest was kept is over.
+        assert!(p.keeps("sam@b.example", 100));
+        assert!(p.keeps("sam@b.example", 200));
+        // One signed for afterwards is a new pass.
+        assert!(!p.keeps("sam@b.example", 201));
+        assert!(!p.keeps("kim@b.example", 100));
+        assert!(
+            serde_json::to_string(&p)
+                .unwrap()
+                .contains(r#""kept":[{"address":"Sam@B.example","since":200}]"#)
+        );
+        // An entry outlives every pass it could be about.
+        assert!(
+            KEPT_FOR_SECONDS > u64::from(crate::MOST_GUEST_SECONDS) + crate::GUEST_ENDED_SECONDS
+        );
     }
 
     #[test]

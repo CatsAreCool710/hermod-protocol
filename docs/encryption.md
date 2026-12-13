@@ -616,7 +616,13 @@ record of staff actions.
 Any member may make a ticket unless the channel's rules say that only
 its staff do (`Policy.no_member_invites`), which only the channel's
 admins and owners set: the server then takes a ticket only with a
-staff member's signature. The channel's admins and owners list the open
+staff member's signature. That signature names the ticket's hash and
+every one of its terms (how long it lasts, how many it lets in,
+whether it is a guest pass and for how long, whether it is listen-only,
+and its label), and a ticket from an account on the channel's staff
+counts only with it. A server that passes a staff member's request on
+therefore cannot change the terms, or make a ticket in that member's
+name. The channel's admins and owners list the open
 tickets and revoke one or all of them. Revoking changes no key, bans
 nobody, and leaves the members where they are. A channel that moves to
 a new key starts with no tickets: those of its old room do not open the
@@ -635,20 +641,48 @@ ticket. An admin or owner of the channel can make a guest a member
 whose time does not end, with a signature the server checks
 (`KeepGuest`).
 
+A link to a guest pass says that it is one, and for how long
+(`?guest=SECONDS`), and the app shows it before joining. The guest's
+device then signs for the pass with the account's identity key
+(`GuestAccept`): this account joins this room as a guest for this many
+seconds from now, with the ticket of this hash. The server takes a
+guest only with that signature, checks it against the key the account
+publishes, keeps it with the membership, and hands it to the channel's
+members, with `Passes` and again with `GuestsEnded`.
+
 Each member's device takes an ended guest out of the encrypted group,
 as it does someone the rules ban, so the guest's devices get no key
-for what is said afterwards. Who is a guest, and when a pass ends, is
-the server's word: it is not signed by the channel's staff. That gives
-the server nothing it does not have. It can refuse any account a room
-already, and a device takes nobody on the channel's staff out of the
-group because the server says a pass ended.
+for what is said afterwards. It does so on the guest's own signature,
+not on the server's word:
+
+- The signature checks out against the guest's identity key as the
+  device knows it, from the directory or from the contact's pinned
+  keys.
+- By the device's own clock, the time signed for is over, and has not
+  been over for more than a day. After a day an old signature does
+  nothing: the account may have joined again with another ticket.
+- The channel's signed rules do not say that an admin made the guest a
+  member since (`Policy.kept`). An admin's device adds the account
+  there, with the time, when it keeps a guest. An entry is of use for
+  31 days: the longest pass, and the day after its end.
+- The account is not on the channel's staff.
+
+So a server that hosts a channel cannot put a member out of the group
+by saying a pass ended: it would need that member's signature for a
+pass. What stays the server's word is when it puts a guest's
+connections out of the room, which it can do to any account.
+
+The signature says that the account joined a room as a guest. It is
+kept by the server that hosts the channel, which knows that already,
+and it proves nothing of what anyone said. A guest whose device does
+not sign is not let in.
 
 A guest who left still holds the room's key. So the channel moves to a
 new key, as after a ban, but not once for each guest: the server tells
 the connections of the channel's admins and owners that a move is due
-(`KeyMoveDue`) at most once an hour for one channel, and one of their
-devices moves it. Guests whose passes end within the hour are covered
-by one move. Until an admin's or owner's device is connected, no move
+(`KeyMoveDue`) no sooner than an hour after the channel's key last
+moved, and one of their devices moves it. Guests whose passes end
+within the hour are covered by one move. Until an admin's or owner's device is connected, no move
 happens: the ended guests are out of the room and out of the group,
 and hold a key the server takes from nobody without a ticket.
 
@@ -659,27 +693,36 @@ not talk, write or react. A Listener is in the encrypted group as any
 member is, and counts among those who can hear.
 
 The channel's admins and owners make a member a Listener, or a full
-member again, in the signed rules (`Policy.listeners`, whole
-addresses, at most 1000). The server that hosts the channel refuses a
-Listener the floor, messages and nudges (`ListenOnly`). Each member's
-device drops audio, messages and reactions from a Listener all the
-same, so a server that ignored the rules could not let one talk. Rules
-are signed by an admin or owner under the newest roster, so nobody
-else, the server included, can take a Listener off the list or put a
-member on it. Someone on the channel's staff is no Listener, whatever
-the list says.
+member again, in the signed rules (`Policy.listeners`: whole
+addresses, each with the time it was listed, at most 1000). The server
+that hosts the channel refuses a Listener the floor, messages and
+nudges (`ListenOnly`). Each member's device drops audio, messages and
+reactions that come live from a Listener all the same, so a server
+that ignored the rules could not let one talk. Rules are signed by an
+admin or owner under the newest roster, so nobody else, the server
+included, can take a Listener off the list or put a member on it.
+Someone on the channel's staff is no Listener, whatever the list says.
+
+What a Listener said before being made one stays. The time in the
+rules draws the line: a device drops a kept message or a kept turn
+from a Listener if the time the sender's device sealed inside it is at
+or after the time the rules give. A server cannot change that time,
+which is inside the encryption, so it cannot hand on as kept what a
+Listener sent after being listed. A Listener whose own device lies
+about the time, with a server that helps, is not caught by this: the
+time is the sender's word.
 
 A join ticket can be **listen-only**: whoever joins with it is a
-Listener from the first moment. No admin's device may be connected
-then to sign rules, so the server keeps that with the membership,
-holds the account to it, and tells the room (`Passes`). Devices treat
-the accounts the server names as Listeners too. That is the server's
-word, not the staff's, and it can only take the floor from someone,
-which a server can do to anyone by refusing them. A server that left a
-ticket's Listener off its list would let that account talk: it joined
-with a ticket a member made, and only the rules bind the server's
-honesty about it. To settle it, an admin or owner makes the account a
-Listener in the rules, or a full member (`ClearListener`, signed).
+Listener from the first moment, and the link says so (`?listen=1`). No
+admin's device may be connected then to sign rules, so the server
+keeps that with the membership, holds the account to it, and tells the
+room (`Passes`). That list is the server's word, not the staff's.
+Devices show it, and the account's own device knows from it why it is
+refused. No device drops anything on it: a server could otherwise
+silence a member by naming them. To have the members' devices hold a
+ticket's Listener to it, an admin or owner lists the account in the
+rules. `ClearListener`, signed, has the server forget that the account
+joined with a listen-only ticket.
 
 ### Moving a channel to a new key
 
@@ -758,7 +801,8 @@ share.
   channel if its staff list any, how long history is kept,
   the welcome message's hash, the least and most voice quality members
   send at (kept to by their apps, as the server cannot see the audio),
-  whether the channel is invite-only, and its Listeners. The
+  whether the channel is invite-only, its Listeners with the time
+  each was listed, and the guests an admin made members. The
   rules are a signed document with the channel's room id, a version that
   only goes up, and the number of the roster they were signed under. Only
   rules signed by an admin of the newest roster, under that roster, count,

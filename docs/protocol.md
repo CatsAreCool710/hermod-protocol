@@ -462,13 +462,30 @@ server passes `channel_suspended` on to the device.
 
 An invite-only channel takes a new member only with a join ticket.
 `create_ticket` makes one for a `room` the connection has open: `hash`
-is the hash of a ticket the device made, with `expires_in` (seconds),
-`uses` and `label`, each optional. Any member may send it, unless the
-channel's rules have `no_member_invites`: then it carries the
-`signature` of one of the channel's staff over `ticket create HASH`. It
-is answered with `ticket_created` (`room`, `id`, `hash`). `list_tickets`
+is the hash of a ticket the device made, with its terms, each optional:
+`expires_in` (seconds, at most 366 days), `uses` (1 to 100,000),
+`label` (at most 64 characters on one line), `guest` (seconds, at most
+30 days) and `listener`. Every server and app checks the terms with the
+same code, `TicketTerms::checked`. Any member may send it, unless the
+channel's rules have `no_member_invites`.
+
+A member of the channel's staff signs the ticket: `signature` is theirs
+over `ticket create HASH expires=N uses=N guest=N listener=yes
+label=LABEL`, with `no` for a term that is not set and the label
+base64url. The signature names every term. The server that hosts the
+channel takes a ticket from an account on the staff only with it, and
+refuses a signature that does not fit the terms sent. So a server that
+passes the request on cannot take the guest pass, the listen-only, the
+number of uses or the end off a staff member's ticket, and cannot make
+a ticket in a staff member's name. A ticket from a member who is not on
+the staff carries no signature: for those, the member's own server is
+trusted as it is for the member's other requests.
+
+`create_ticket` is answered with `ticket_created` (`room`, `id`,
+`hash`). `list_tickets`
 is answered with `tickets`: every open ticket's `id`, `by`, `label`,
-`created_at`, `expires_at`, `uses_left` and `used` for a channel admin
+`created_at`, `expires_at`, `uses_left`, `used`, `guest` and `listener`
+for a channel admin
 or owner, who signs `ticket list`, otherwise those the account made.
 `revoke_ticket` (`room`, `id`) revokes one's own ticket, or any with an
 admin's signature over `ticket revoke ID`; `revoke_tickets` revokes all
@@ -528,11 +545,98 @@ made and still waits on, and forgets the request.
 `open` carries the `ticket` (base64url) for an account that is not a
 member yet. The server counts one use and answers `opened`. Without a
 good ticket it answers `ticket_refused` with the `room` and `why`:
-`needed`, `unknown`, `expired` or `used_up`. An account that opened the
+`needed`, `unknown`, `expired`, `used_up` or `terms`. An account that
+opened the
 channel in the last 365 days, or is on its staff, needs no ticket, and
 one it sends is not counted. Between servers the server that hosts the
 channel checks the ticket: the other server passes `open` on with the
 ticket and keeps no copy of it.
+
+#### Guest passes
+
+A ticket made with `guest` is a guest pass: whoever joins with it is a
+member for that many seconds from joining. A link to the channel says
+so, with `?guest=SECONDS` before the fragment, and the app shows it
+before joining.
+
+The guest's device signs for the pass. `open` carries `accept`:
+
+```json
+{"address":"sam@example.net","ticket":"HASH","seconds":3600,
+ "at":1700000000,"signature":"..."}
+```
+
+The signature is by the account's identity key, over the label `guest
+pass`, the room, the address as servers compare addresses, the ticket's
+hash, the seconds and the time, in the form every signed structure has
+(`keys::signed`). The server that hosts the channel takes a guest only
+if `accept` is for this room, this account, this ticket and the
+ticket's own length, was signed within 300 seconds of the server's
+clock, and checks out against the identity key the account publishes.
+Otherwise it answers `ticket_refused` with `terms` and counts no use.
+For an account of another server it asks that server for the key, as
+for any lookup.
+
+The server keeps `accept` with the membership. `passes` (`room`,
+`guests`, `listeners`) goes to a connection after `opened` when the
+channel has guests or ticket Listeners, and to the room when that
+changes. Each guest has `address`, `until` (the end by the server's
+clock) and `accept`.
+
+When a pass ends the server puts the guest's connections out with
+`guest_ended` (`room`), forgets the membership, and sends the room
+`guests_ended` with `who`, the addresses, and `accepted`, what each of
+them signed. A member's device takes a guest out of the encrypted group
+only if all of this holds:
+
+- `accepted` has the guest's signature, and it checks out against the
+  guest's identity key as the device knows it.
+- By the device's own clock the pass is over, and has not been over for
+  more than a day.
+- The channel's signed rules do not list the account under `kept` with
+  a time at or after the signature's.
+- The account is not on the channel's staff, and is not the device's
+  own.
+
+The server's word alone takes nobody out of the group. A guest who
+left still holds the room's key, so the server sends `key_move_due`
+(`room`) to the channel's admins and owners in the room, no sooner than
+an hour after the key last moved, and one of their devices moves the
+channel to a new key with `move_channel`.
+
+`keep_guest` (`room`, `who`) makes a guest a member whose time does not
+end. It carries the `signature` of an admin or owner over `guest keep
+ADDRESS`, and is answered with `passes` to the room. The admin's device
+also signs new rules that list the account under `kept` with the time,
+so the old signature for the pass takes the account out of nothing
+afterwards, whatever a server says. An entry under `kept` is of use for
+31 days, and whoever signs the rules next after that leaves it out.
+
+#### Listeners
+
+A Listener hears and reads in a channel, and does not talk, write or
+react. The channel's signed rules list them under `listeners`, each
+with `address` and `since`, a Unix time by the clock of the admin's
+device that signed. The server that hosts the channel refuses a
+Listener's `talk_start`, `message` and `nudge` with `listen_only`
+(`room`). Each member's device drops what comes live from a Listener
+the rules list, and drops anything kept (a stored message, a stored
+turn) from one whose own time, as the sender's device sealed it, is at
+or after `since`. So a server cannot hand on as kept what a Listener
+sent after being made one. Someone on the channel's staff is never a
+Listener.
+
+A ticket made with `listener` is listen-only, and its link says so
+with `?listen=1`. The server keeps that with the membership, names the
+account in `passes` under `listeners`, and refuses it the floor and
+its messages as above. That list is the server's word: devices show
+it, and the account's own device knows why it is refused, but no
+device drops anything on it. An admin who wants the members' devices
+to hold a ticket Listener to it lists the account in the rules.
+`clear_listener` (`room`, `who`), signed by an admin or owner over
+`listener clear ADDRESS`, has the server forget that the account
+joined with a listen-only ticket, and is answered with `passes` to the
+room.
 
 A channel has only so many members: the accounts that opened it in the
 last 30 days. The most is the hosting server's number for its kind, 100
