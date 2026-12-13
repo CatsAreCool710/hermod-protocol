@@ -149,10 +149,7 @@ pub fn key_id(public_key: &[u8]) -> String {
 /// SHA-256 of the public key, in lowercase hex.
 pub fn key_fingerprint(public_key: &[u8]) -> String {
     use sha2::Digest;
-    sha2::Sha256::digest(public_key)
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
+    base16ct::lower::encode_string(&sha2::Sha256::digest(public_key))
 }
 
 /// Whether servers may federate with `domain`: a valid domain
