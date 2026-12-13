@@ -229,14 +229,15 @@ that achieves, without letting groups split:
 - After applying a removal made by another account's device, each member
   looks into it with the same shared data as above, fetched fresh from
   the directory: it was called for if the one taken out no longer belongs,
-  or if the device that made it belongs to one of the channel's Admins
-  (an Admin's kick or ban; the Admin's identity key is on the channel's
+  or if the device that made it belongs to one of the channel's staff
+  (a kick or a ban; that account's identity key is on the channel's
   signed roster). A device taking out another device of its own account
   is always fine.
 - A removal that was not called for is reported to the user, naming who
   made it, once per person and conversation. The device that was taken
   out joins again by itself (an external commit, as any join), up to 30
-  times a session. A channel's Admins can ban someone who keeps doing it;
+  times a session. A channel's Admins and Owners can ban someone who
+  keeps doing it;
   in a room for two contacts, the other person is the only one who could.
 
 So an ordinary member cannot keep anyone out: all they can do is make them
@@ -454,12 +455,13 @@ in what it stores says so either: a message's sender is encrypted by MLS,
 and a turn's note and frames are wrapped. The sending device gives the
 server the SHA-256 of a deletion token instead: an HMAC of the room and
 the message's or turn's id, under a key only that device holds. Handing
-over the token deletes the server's copy; a channel's Admins can delete
-any with a signature from an Admin's identity key. Devices delete their
+over the token deletes the server's copy; a channel's staff can delete
+any with a signature from their own identity key. Devices delete their
 own copies only on a message in the conversation saying so: from the
-item's sender, or from a device of one of the channel's Admins (MLS says
-which member sent it, and the roster says whether that account is an
-Admin). The server saying an item is gone deletes nothing a device kept.
+item's sender, or from a device of one of the channel's staff (MLS says
+which member sent it, and the roster says whether that account is on
+the staff). The server saying an item is gone deletes nothing a device
+kept.
 
 Each device also keeps its own history of what it heard, sent or caught
 up on, in an SQLite file next to its key store. Who sent each item and
@@ -572,7 +574,7 @@ time they connect.
 
 An **invite-only channel** has a random room key instead, so only those
 given it can join. Its creator's device makes the key, and tells the
-server only the room id and the channel's first roster of Admins: the
+server only the room id and the channel's first roster of staff: the
 server keeps it as a channel (its rosters, rules and bans) without its
 name, and lists it nowhere. An invitation never adds a channel by
 itself: it waits for the user to join or decline it, unless they chose
@@ -585,7 +587,7 @@ with its name and a short description. That tells the server, and
 everyone who reads the list, those two things and nothing else: the key
 stays random and unknown to the server, and nobody joins by the name.
 Someone who finds the channel there asks to join. The channel's server
-shows the request to the channel's Admins, and one of them lets the
+shows the request to the channel's Admins and Owners, and one of them lets the
 asker in with an ordinary sealed invitation, or declines with a sealed
 note that names nobody.
 
@@ -773,7 +775,7 @@ signature over the old room, the new room and the rules' version.
 The server moves the channel's rosters, rules and bans to the new room.
 It keeps the old room for 90 days only to hand out the note and the
 commits leading to it, and refuses anything else there. Members check the
-move's signature against the identity keys of the Admins they trust for
+move's signature against the identity keys of the staff they trust for
 the channel (kept in their saved lists), follow it, and carry their own
 history over. Anyone else who opens the old room, with an old invitation,
 an old link or the banned person's key on a new account, gets a note they
@@ -810,35 +812,41 @@ join and read it like anyone else; in an invite-only one it cannot.
 
 ## Channel moderation
 
-A channel's Admins are accounts, and each signs what they do as an Admin
-with their own account's **identity key**. There is no key that Admins
-share.
+A channel's staff are accounts: its Owners, Admins and Moderators. Each
+signs what they do as staff with their own account's **identity key**.
+There is no key that the staff share.
 
-- **Rosters** say who the Admins are: each Admin's address and identity
-  key. The channel's creator signs the first roster, naming themselves,
-  when the channel is made. Every later roster is signed by an Admin of
+- **Rosters** say who the staff are: each one's address, identity key
+  and level. A Moderator puts a connection out of the room, deletes a
+  stored item and talks over someone. An Admin does that, bans, changes
+  the channel's rules and chooses its Moderators. An Owner does
+  everything: chooses its Admins and Owners, makes it public or
+  invite-only, and closes it. Nobody acts on someone above them. The
+  channel's creator signs the first roster, naming themselves, when the
+  channel is made. Every later roster is signed by an Admin or Owner of
   the one before, and carries its number in the chain and the hash of the
   roster before it (the first carries a value made from the id of the
   room the channel was made in). So the rosters form one chain from the
   creator on: a roster cannot be moved to another place or another
-  channel, and nobody who is not an Admin can add to it. Making someone
-  an Admin, or taking an Admin off, is one more roster. An Admin who was
-  taken off holds nothing that still works, and nothing has to be handed
-  to the Admins who stay. A channel has at most 64 Admins; the server
-  keeps the newest 128 rosters.
+  channel, and nobody who may not change the staff can add to it. Putting
+  someone on the staff, or taking someone off, is one more roster.
+  Someone who was taken off holds nothing that still works, and nothing
+  has to be handed to the staff who stay. A channel has at most 64 staff;
+  the server keeps the newest 128 rosters.
 - **Rules**: the talk time limit, banned addresses and servers (a server is
   written `@example.net`), the only servers whose people may be in the
   channel if its staff list any, how long history is kept,
   the welcome message's hash, the least and most voice quality members
   send at (kept to by their apps, as the server cannot see the audio),
   whether the channel is invite-only, its Listeners (a mark of each
-  address), and the guests and ticket Listeners an Admin made full
-  members, each with the time. The
+  address), and the guests and ticket Listeners an Admin or Owner made
+  full members, each with the time. The
   rules are a signed document with the channel's room id, a version that
   only goes up, and the number of the roster they were signed under. Only
-  rules signed by an Admin of the newest roster, under that roster, count,
-  so they cannot be moved to another channel or rolled back, and an Admin
-  who was taken off cannot sign new ones. A new roster always comes with
+  rules signed by an Admin or Owner of the newest roster, under that
+  roster, count, so they cannot be moved to another channel or rolled
+  back, and someone who was taken off the staff cannot sign new ones. A
+  new roster always comes with
   the rules signed again under it. Each device keeps the highest version
   it has seen for a channel in its vault and takes no rules with a lower
   one, so a server cannot give a device back rules it has moved on from.
@@ -852,23 +860,24 @@ share.
   out** of the room, nudging the channel, setting the welcome message,
   deleting a stored item and moving the channel: signed together with the
   connection's challenge, so they cannot be replayed on another
-  connection. For a channel that another server hosts, the Admin's own
+  connection. For a channel that another server hosts, the signer's own
   server passes the request on, so the signature also covers the hosting
-  server's domain, the Admin's address and the time. The hosting server
+  server's domain, the signer's address and the time. The hosting server
   takes it only from that account, within 2 minutes of its own clock,
-  and once: the Admin's own server cannot use it for anyone or anything
+  and once: the signer's own server cannot use it for anyone or anything
   else (see [federation.md](federation.md), "A channel's staff on other
   servers").
 
-Every signature names its signer's key, or is checked against each
-Admin's key in turn, so what an Admin did can be traced to that Admin.
+Every signature names its signer's key, or is checked against the key
+of each of the staff in turn, so what one of the staff did can be traced
+to that account.
 
-Members pin the roster, so a server cannot slip in Admins of its own:
+Members pin the roster, so a server cannot slip in staff of its own:
 the first roster chain a member sees for a channel is trusted (as a
 contact's key is the first time), and after that only rosters that follow
-from the pinned one in an unbroken chain. The pin and the Admins' keys
+from the pinned one in an unbroken chain. The pin and the staff's keys
 are kept in the account's saved lists, so all its devices follow the same
-chain and know the Admins before the server says anything. A chain that
+chain and know the staff before the server says anything. A chain that
 does not follow is ignored, with its rules, and the user is told. The
 creator pins the first roster at the moment of making the channel.
 
@@ -1008,10 +1017,10 @@ them.
   version seen is remembered only while the app runs. After a restart
   the server could hand out an older list of theirs once, with a device
   they had removed, until a newer one is seen.
-- A member who was away while a channel's Admins changed, and comes back
+- A member who was away while a channel's staff changed, and comes back
   after the channel also moved to a new key, cannot check the move: the
-  old room no longer has the rosters that lead from the Admins they knew
-  to the Admin who signed it. The app says so and does not follow; they
+  old room no longer has the rosters that lead from the staff they knew
+  to the one who signed it. The app says so and does not follow; they
   need a new invitation.
 - A removal nobody called for cannot be refused (see Who may take whom
   out): it is reported, and the device joins again. Someone who keeps at

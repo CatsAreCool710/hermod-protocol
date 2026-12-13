@@ -293,7 +293,7 @@ turn.
   items, and each conversation's history setting.
 - **Channels.** The directory of public channels, creating channels
   (public or invite-only, with their first signed rules so they start
-  with them), signed rules and admin lists, kicks, bans,
+  with them), signed rules and staff lists, kicks, bans,
   moving a channel to a new key, and channels' sealed welcome messages.
 - **Contacts.** Looking up an account's keys and devices, on the device's
   own server or through it on another ([Federation](federation.md)), and
