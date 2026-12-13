@@ -21,6 +21,8 @@ What changed in each release of the Heimdall protocol, the wire protocol and end
 - A hub starts no room for an account of another server, and answers `open` for a room it has nothing of with "You do not have access to that conversation.", as for a wrong key and for a channel that lives on the hub only. An account of another server can therefore not tell a name a local channel has from a name no channel has. It can no longer open a room at another server before one of that server's accounts started it.
 - A hub refuses a `move_channel` that gives a channel a public name from an account of another server, before it looks at the name. An Owner on the hub makes the channel public.
 - `/report` and `/report/withdraw` between servers are answered before the receiver keeps or withdraws anything, so the time an answer takes says nothing of what the receiver has. They wait in one line of at most 256, worked in the order they came. A receiver whose line is full answers status 503.
+- `validate_domain` refuses names it took before: a label of more than 63 bytes, a name of more than 253, a label that starts or ends with a hyphen, and a number that reads as an IPv4 address written another way, such as `0x7f000001`. It reads the host as the `url` crate does and holds it to the `idna` crate's strict rules.
+- `text::plain` and `text::printable` take out every Unicode control and format character, the zero-width joiner and non-joiner among them. An emoji made of several joined together comes out as those several, and some words in Persian and in Indic scripts join differently.
 
 ### Added
 
