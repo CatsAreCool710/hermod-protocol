@@ -84,7 +84,7 @@ the server invitation link and the one-time login link.
   `staff`, `system`, `root`, `hermod`, `heimdall` and `server`
   (`RESERVED_NAMES`), in any letter case, compared as names of their
   kind are compared, and also by their skeleton (see below), so
-  `Adm1n` is reserved too. So is `Echo` for an account. A server
+  `R00T` is reserved too. So is `Echo` for an account. A server
   refuses such a name: "The name Admin is reserved."
 - The rule for `@`, `#` and `&` holds for a name as typed, as stored
   and as compared, for account names too. Normalization turns a wide or

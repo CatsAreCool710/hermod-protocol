@@ -118,7 +118,7 @@ pub const RESERVED_NAMES: [&str; 12] = [
 /// Whether `name` is one of the [`RESERVED_NAMES`], for an account
 /// (`channel` false) or a channel: in any letter case, compared as
 /// names of that kind are compared (PRECIS), and also by what it looks
-/// like, so that `Adm1n` or `admin` with a Cyrillic `a` is reserved
+/// like, so that `R00T` or `admin` with a Cyrillic `a` is reserved
 /// too. A server takes no new account or channel with such a name.
 pub fn reserved_name(name: &str, channel: bool) -> bool {
     let (key, skeleton) = if channel {
