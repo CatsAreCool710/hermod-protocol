@@ -25,7 +25,8 @@ as it is to apps.
 
 - A domain is ASCII, in lower case. An internationalized domain is
   written in its A-label (`xn--`) form.
-- An IP address is not a domain.
+- An IP address is not a domain, in any way a URL can write one:
+  `192.0.2.7`, `0xc0000207` and `192.0.2.0x7` are all refused.
 - A domain with a `:port` is for test servers only, under `.test` or
   `.localhost` (`federation_domain`).
 

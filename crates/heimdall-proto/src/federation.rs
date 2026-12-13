@@ -165,10 +165,11 @@ pub fn federation_domain(raw: &str) -> Result<String, String> {
         Some((host, _)) => (host, true),
         None => (domain.as_str(), false),
     };
-    // A domain's last label is never all digits (RFC 3696), so this is an
-    // IPv4 address or nothing at all.
-    let last = host.rsplit('.').next().unwrap_or("");
-    if last.bytes().all(|b| b.is_ascii_digit()) {
+    // What a server connects to is what `url` makes of the host, and it
+    // reads more than dotted numbers as an IPv4 address: `0x7f000001` and
+    // `10.0.0.0x5` are addresses too. So `url` decides here as well, and
+    // only what it takes for a domain name is one.
+    if !matches!(url::Host::parse(host), Ok(url::Host::Domain(_))) {
         return Err(format!("{host} is not a domain name"));
     }
     if port && !is_test_domain(&domain) {
@@ -880,6 +881,25 @@ mod tests {
         // Addresses are not domains.
         assert!(federation_domain("192.0.2.7").is_err());
         assert!(federation_domain("127.0.0.1:7373").is_err());
+        // An address in the other ways a URL can write one: a server
+        // would connect to it, past the check that keeps it to public
+        // addresses.
+        for address in [
+            "0x7f000001",
+            "0x7f.1",
+            "10.0.0.0x5",
+            "017700000001",
+            "2130706433",
+            "127.1",
+            "example.123",
+            "0x7f000001:7373",
+        ] {
+            assert!(federation_domain(address).is_err(), "{address}");
+        }
+        // Names with digits and an x in them are still names.
+        for name in ["0x.example.org", "1e100.example.net", "x7f.test:7373"] {
+            assert!(federation_domain(name).is_ok(), "{name}");
+        }
         assert!(federation_domain("").is_err());
         assert!(federation_domain("not a domain").is_err());
         assert!(is_test_domain("a.test"));
