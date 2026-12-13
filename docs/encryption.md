@@ -826,7 +826,7 @@ share.
   taken off holds nothing that still works, and nothing has to be handed
   to the Admins who stay. A channel has at most 64 Admins; the server
   keeps the newest 128 rosters.
-- **Rules**: the longest turn, banned addresses and servers (a server is
+- **Rules**: the talk time limit, banned addresses and servers (a server is
   written `@example.net`), the only servers whose people may be in the
   channel if its staff list any, how long history is kept,
   the welcome message's hash, the least and most voice quality members
@@ -839,7 +839,15 @@ share.
   rules signed by an Admin of the newest roster, under that roster, count,
   so they cannot be moved to another channel or rolled back, and an Admin
   who was taken off cannot sign new ones. A new roster always comes with
-  the rules signed again under it.
+  the rules signed again under it. Each device keeps the highest version
+  it has seen for a channel in its vault and takes no rules with a lower
+  one, so a server cannot give a device back rules it has moved on from.
+  The rules are not chained to the ones before, as rosters are: a chain
+  would not stop a server from holding new rules back from a device that
+  has not seen them, which is the one thing the version does not stop
+  either. Until such a device gets the new rules, it acts on the old
+  ones. A device reads the rules without what their lists cannot hold,
+  and takes none that are longer than 64 KiB, whoever signed them.
 - **Taking the floor** from whoever is talking, **putting a connection
   out** of the room, nudging the channel, setting the welcome message,
   deleting a stored item and moving the channel: signed together with the
@@ -864,7 +872,7 @@ chain and know the Admins before the server says anything. A chain that
 does not follow is ignored, with its rules, and the user is told. The
 creator pins the first roster at the moment of making the channel.
 
-The server enforces the longest turn, taking the floor and putting
+The server enforces the talk time limit, taking the floor and putting
 connections out by checking signatures against the keys of the newest
 roster it kept, each roster of which it checked as it came in. It knows
 whose each connection is (see `privacy.md`), so it also enforces bans and

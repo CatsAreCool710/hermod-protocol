@@ -22,7 +22,8 @@ use crate::MAX_NAME_CHARS;
 
 /// Why `name` cannot be a name, if it holds a sign that addresses keep
 /// for themselves: `@` anywhere (`name@domain`), or `#` or `&` in front
-/// (`#Name@domain`, `&Name`).
+/// (`#Name@domain`, `&Name`). Nor is a name `.` or `..`, which mean
+/// something else in a link.
 fn reserved_sign(name: &str) -> Result<(), String> {
     let name = name.trim();
     if name.contains('@') {
@@ -33,6 +34,12 @@ fn reserved_sign(name: &str) -> Result<(), String> {
     }
     if name.starts_with(crate::LOCAL_CHANNEL_SIGN) {
         return Err("name cannot start with &".into());
+    }
+    // A link holds the name as a path segment, and `.` and `..` there
+    // mean the path itself and the one above: a link to such a name
+    // would be read as a link to something else.
+    if name == "." || name == ".." {
+        return Err("name cannot be . or ..".into());
     }
     Ok(())
 }
@@ -157,6 +164,16 @@ mod tests {
             assert!(validate_channel_name(&name).is_err(), "{name:?}");
             let name = format!("  {sign}General");
             assert!(validate_channel_name(&name).is_err(), "{name:?}");
+        }
+        // A name that is a path's `.` or `..` is refused, alone or
+        // with spaces around it; a name that only holds dots is not.
+        for name in [".", "..", " . ", " .. "] {
+            assert!(validate_username(name).is_err(), "{name:?}");
+            assert!(validate_channel_name(name).is_err(), "{name:?}");
+        }
+        for name in ["...", ".kim", "kim.", "a.b"] {
+            assert!(validate_username(name).is_ok(), "{name:?}");
+            assert!(validate_channel_name(name).is_ok(), "{name:?}");
         }
         // Whatever is taken comes back unchanged when it is checked
         // again, as servers and apps do with names they are sent.

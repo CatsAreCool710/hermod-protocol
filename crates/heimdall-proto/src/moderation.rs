@@ -242,11 +242,16 @@ impl Policy {
 
     /// Whether `address` may be in the channel: it is not banned, and
     /// its server is one the channel takes people from.
+    ///
+    /// An address with no domain names no server, so it is allowed only
+    /// where the rules keep no list of servers and the channel is not
+    /// on one server only.
     pub fn allows(&self, address: &str) -> bool {
         !self.banned.iter().any(|b| ban_covers(b, address))
-            && crate::split_address(address)
-                .1
-                .is_none_or(|domain| self.lists_server(domain))
+            && match crate::split_address(address).1 {
+                Some(domain) => self.lists_server(domain),
+                None => self.servers.is_empty() && self.local_to.is_none(),
+            }
     }
 
     /// Whether the channel takes people from the server of domain
@@ -317,6 +322,23 @@ impl Policy {
                 .kept
                 .iter()
                 .all(|l| !l.address.trim().starts_with('@') && valid_ban(&l.address))
+    }
+
+    /// The rules without what their lists cannot hold: a Listener's
+    /// mark that is none, a kept guest that is no whole address, and
+    /// whatever is past the most a list takes. A ban or a server that
+    /// is written wrong covers nobody, and stays as it is.
+    #[must_use]
+    pub fn whole(mut self) -> Policy {
+        self.listeners.retain(|mark| {
+            mark.len() == LISTENER_MARK_CHARS
+                && crate::from_b64(mark).is_some_and(|m| m.len() == LISTENER_MARK_BYTES)
+        });
+        self.listeners.truncate(MAX_LISTENERS);
+        self.kept
+            .retain(|l| !l.address.trim().starts_with('@') && valid_ban(&l.address));
+        self.kept.truncate(MAX_KEPT);
+        self
     }
 
     /// Whether every ban is one a ban can be ([`valid_ban`]).
@@ -419,7 +441,16 @@ impl SignedPolicy {
     /// The rules, if one of `admins` at the level of admin or owner signed
     /// them, as rules under roster number `roster`, keeping nobody out
     /// who is above their signer, by a ban or by the list of servers.
+    ///
+    /// Rules longer than [`MAX_POLICY_BYTES`] are no rules, whoever
+    /// signed them. What a list holds that it cannot hold is left out
+    /// ([`Policy::whole`]): the server that hosts the channel refuses
+    /// such rules, and a device does not count on it. The rest of the
+    /// rules stands, so a ban is never lost to an entry beside it.
     pub fn open(&self, admins: &[Admin], roster: u64) -> Option<Policy> {
+        if self.policy.len() > MAX_POLICY_BYTES {
+            return None;
+        }
         let signer = admins
             .iter()
             .find(|a| a.key == self.by)
@@ -434,6 +465,7 @@ impl SignedPolicy {
         serde_json::from_slice::<Policy>(&self.policy)
             .ok()
             .filter(|p| p.roster == roster)
+            .map(Policy::whole)
             .filter(|p| {
                 !admins
                     .iter()
@@ -1052,6 +1084,89 @@ mod tests {
         // An owner may ban an admin.
         state.policy = Some(sign_rules(&kim, &rules(&["bo"])));
         assert!(state.rules_for("r", None).is_some());
+    }
+
+    /// A device reads signed rules without counting on the server to
+    /// have refused what no rules can hold: an entry that is no
+    /// Listener's mark or no kept guest's address is left out, and the
+    /// rest stands, so the bans beside it hold. Rules past the size a
+    /// channel's rules may take are no rules.
+    #[test]
+    fn a_device_reads_rules_without_what_their_lists_cannot_hold() {
+        let kim = key(1);
+        let mut state = channel(&kim);
+        let mark = listener_mark("sam@a.example");
+        let rules = Policy {
+            room: "r".into(),
+            version: 1,
+            roster: 1,
+            banned: vec!["eve@a.example".into()],
+            listeners: vec!["sam@a.example".into(), mark.clone(), "AAAA".into()],
+            kept: vec![
+                Listed {
+                    address: "@a.example".into(),
+                    since: 1,
+                },
+                Listed {
+                    address: "ana@a.example".into(),
+                    since: 2,
+                },
+            ],
+            ..Policy::default()
+        };
+        assert!(!rules.listeners_are_whole());
+        state.policy = Some(sign_rules(&kim, &rules));
+        let read = state.rules_for("r", None).expect("the rules stand");
+        assert_eq!(read.listeners, [mark]);
+        assert_eq!(read.kept.len(), 1);
+        assert!(read.keeps("ana@a.example", 1));
+        assert!(!read.allows("eve@a.example"));
+        assert!(read.listeners_are_whole());
+        // More Listeners than a channel can have: the first thousand.
+        let many = Policy {
+            listeners: (0..=MAX_LISTENERS)
+                .map(|n| listener_mark(&format!("p{n}@a.example")))
+                .collect(),
+            ..rules.clone()
+        };
+        state.policy = Some(sign_rules(&kim, &many));
+        assert_eq!(
+            state.rules_for("r", None).map(|p| p.listeners.len()),
+            Some(MAX_LISTENERS)
+        );
+        // Rules too long to be a channel's are none, whoever signed.
+        let long = Policy {
+            banned: (0..3000)
+                .map(|n| format!("{}{n}@a.example", "p".repeat(20)))
+                .collect(),
+            ..rules
+        };
+        let signed = sign_rules(&kim, &long);
+        assert!(signed.policy.len() > MAX_POLICY_BYTES);
+        state.policy = Some(signed);
+        assert_eq!(state.rules_for("r", None), None);
+    }
+
+    /// An address with no domain names no server: it passes only where
+    /// the rules keep no list of servers.
+    #[test]
+    fn an_address_with_no_domain_is_on_no_list_of_servers() {
+        let open = Policy::default();
+        assert!(open.allows("kim"));
+        assert!(open.allows("kim@a.example"));
+        let listed = Policy {
+            servers: vec!["a.example".into()],
+            ..Policy::default()
+        };
+        assert!(listed.allows("kim@a.example"));
+        assert!(!listed.allows("kim@b.example"));
+        assert!(!listed.allows("kim"));
+        let local = Policy {
+            local_to: Some("a.example".into()),
+            ..Policy::default()
+        };
+        assert!(local.allows("kim@a.example"));
+        assert!(!local.allows("kim"));
     }
 
     fn sign_roster(k: &SigningKey, roster: &Roster) -> SignedRoster {

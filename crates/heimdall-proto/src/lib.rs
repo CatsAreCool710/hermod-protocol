@@ -904,11 +904,12 @@ impl TicketTerms {
 ///   over;
 /// - it takes out a newcomer whose ticket no member made
 ///   ([`JoinNote`]).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(derive_more::Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct JoinAccept {
     /// The account's address, `name@domain`.
     pub address: String,
     /// The [`JoinTicket::hash`] of the ticket.
+    #[debug("<redacted>")]
     #[serde(with = "serde_with::As::<crate::B64>")]
     pub ticket: Vec<u8>,
     /// Seconds a guest pass lasts from `at`; 0 for a ticket that is no
@@ -1005,9 +1006,10 @@ pub const TICKET_MADE_SKEW: u64 = 300;
 /// group ([`JoinNote`]). Every member's device checks it there against
 /// the group's own list of members, which no server can write: so no
 /// server makes a ticket in a member's name, and none changes a term.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(derive_more::Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TicketRecord {
     /// The [`JoinTicket::hash`].
+    #[debug("<redacted>")]
     #[serde(with = "serde_with::As::<crate::B64>")]
     pub hash: Vec<u8>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1273,7 +1275,7 @@ impl std::str::FromStr for ContactLink {
 /// holds it send the account a contact request that the account's
 /// devices show whatever requests they take otherwise. The server keeps
 /// its hash, never the ticket, as for a join ticket.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(derive_more::Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "do", rename_all = "snake_case")]
 pub enum ContactTicketRequest {
     /// Keep a ticket whose [`JoinTicket::hash`] is `hash`. It lasts
@@ -1284,6 +1286,7 @@ pub enum ContactTicketRequest {
     /// [`ContactTicketAnswer::Created`], or an `Error`: an account has
     /// at most [`MOST_CONTACT_TICKETS`] open.
     Create {
+        #[debug("<redacted>")]
         #[serde(with = "serde_with::As::<crate::B64>")]
         hash: Vec<u8>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1310,12 +1313,13 @@ pub enum ContactTicketRequest {
 
 /// The server's answer about an account's contact tickets
 /// ([`ServerMessage::ContactTickets`]).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(derive_more::Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "did", rename_all = "snake_case")]
 pub enum ContactTicketAnswer {
     /// The ticket whose hash is `hash` is kept, and listed as `id`.
     Created {
         id: u64,
+        #[debug("<redacted>")]
         #[serde(with = "serde_with::As::<crate::B64>")]
         hash: Vec<u8>,
     },
@@ -1730,8 +1734,9 @@ impl std::str::FromStr for ChannelLink {
 /// channel's keys for members ([`RoomRequest::SetWelcome`]), and pinned by
 /// the SHA-256 of its JSON in the channel's signed rules. The nonce keeps
 /// a short message from being guessed from its hash.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(derive_more::Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WelcomeNote {
+    #[debug("<redacted>")]
     pub text: String,
     #[serde(with = "serde_with::As::<B64>")]
     pub nonce: Vec<u8>,
@@ -2564,14 +2569,10 @@ impl std::fmt::Debug for ClientMessage {
             ClientMessage::Invite { request } => {
                 f.debug_struct("Invite").field("request", request).finish()
             }
-            ClientMessage::PushSubscribe {
-                endpoint,
-                p256dh,
-                auth: _,
-            } => f
+            ClientMessage::PushSubscribe { .. } => f
                 .debug_struct("PushSubscribe")
-                .field("endpoint", endpoint)
-                .field("p256dh", p256dh)
+                .field("endpoint", &Redacted)
+                .field("p256dh", &Redacted)
                 .field("auth", &Redacted)
                 .finish(),
             ClientMessage::PushUnsubscribe => f.write_str("PushUnsubscribe"),
@@ -2936,7 +2937,7 @@ impl std::fmt::Debug for ServerMessage {
 }
 
 /// Requests about rooms, sent in [`ClientMessage::Room`].
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(derive_more::Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum RoomRequest {
     /// Look up an account's published keys and devices.
@@ -3154,6 +3155,7 @@ pub enum RoomRequest {
     /// owners clears it ([`RoomRequest::ClearListener`]).
     CreateTicket {
         room: String,
+        #[debug("<redacted>")]
         #[serde(with = "serde_with::As::<crate::B64>")]
         hash: Vec<u8>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -3455,6 +3457,7 @@ pub enum RoomRequest {
             with = "serde_with::As::<Option<crate::B64>>"
         )]
         admin: Option<Vec<u8>>,
+        #[debug("<redacted>")]
         #[serde(
             default,
             skip_serializing_if = "Option::is_none",
@@ -3472,8 +3475,11 @@ pub enum RoomRequest {
     Watch {
         room: String,
         watch: String,
+        #[debug("<redacted>")]
         endpoint: String,
+        #[debug("<redacted>")]
         p256dh: String,
+        #[debug("<redacted>")]
         auth: String,
     },
     /// Stop push notifications for a room.
@@ -3516,7 +3522,7 @@ pub enum LookupProblem {
 }
 
 /// Events about rooms, sent in [`ServerMessage::Room`].
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(derive_more::Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum RoomEvent {
     /// Sent once, right after login. Sign `challenge` to open rooms.
@@ -3707,6 +3713,7 @@ pub enum RoomEvent {
     TicketCreated {
         room: String,
         id: u64,
+        #[debug("<redacted>")]
         #[serde(with = "serde_with::As::<crate::B64>")]
         hash: Vec<u8>,
     },
@@ -4064,7 +4071,7 @@ impl SignupMode {
 /// handle reports and channels, admins accounts and announcements, owners
 /// the server itself and its staff. Server staff never act as a channel's
 /// staff: what a channel says, and its rules, stay its own.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(derive_more::Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case")]
 pub enum AdminRequest {
     /// Just send the current state.
@@ -4195,6 +4202,7 @@ pub enum AdminRequest {
     /// server. `report` names the report it answers, if one.
     Warn {
         name: String,
+        #[debug("<redacted>")]
         text: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         report: Option<String>,
@@ -4209,6 +4217,7 @@ pub enum AdminRequest {
     Suspend {
         name: String,
         seconds: u64,
+        #[debug("<redacted>")]
         #[serde(default, skip_serializing_if = "String::is_empty")]
         reason: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -4255,6 +4264,7 @@ pub enum AdminRequest {
     /// [`ServerMessage::PairTicketCreated`], or an `Error` when
     /// federation is off.
     PairTicket {
+        #[debug("<redacted>")]
         #[serde(with = "serde_with::As::<B64>")]
         hash: Vec<u8>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -6636,6 +6646,27 @@ mod tests {
         assert!(json.contains(r#""type":"suspended""#), "{json}");
         assert_eq!(ServerMessage::from_json(&json).unwrap(), suspended);
         assert!(!format!("{suspended:?}").contains("Threats"));
+        // Nor does what the staff send to do it, on its way.
+        let warn = ClientMessage::Admin(AdminRequest::Warn {
+            name: "sam".into(),
+            text: "Stop sending the same message to every channel.".into(),
+            report: None,
+        });
+        let suspend = ClientMessage::Admin(AdminRequest::Suspend {
+            name: "sam".into(),
+            seconds: 3600,
+            reason: "Threats in Lobby.".into(),
+            report: None,
+        });
+        let shown = format!("{warn:?} {suspend:?}");
+        assert!(
+            shown.contains("sam") && shown.contains("<redacted>"),
+            "{shown}"
+        );
+        assert!(
+            !shown.contains("every channel") && !shown.contains("Threats"),
+            "{shown}"
+        );
         // Without a reason the field is left out, and read as none.
         let bare = ServerMessage::from_json(r#"{"type":"suspended","until":5}"#).unwrap();
         assert_eq!(
@@ -7598,5 +7629,110 @@ mod tests {
     #[test]
     fn frame_size() {
         assert_eq!(FRAME_SAMPLES, 960);
+    }
+
+    /// What is shown of a message in a log holds no push endpoint or
+    /// key, no ticket's hash, no deletion token, and nothing a channel's
+    /// members wrote.
+    #[test]
+    fn debug_output_leaves_out_secrets_and_what_people_wrote() {
+        let secret = "https://push.example.org/wake/SECRET";
+        let hash = vec![0xab; 32];
+        let hashed = to_b64(&hash);
+        let shown = [
+            format!(
+                "{:?}",
+                ClientMessage::Room {
+                    request: RoomRequest::Watch {
+                        room: "room".into(),
+                        watch: "watch".into(),
+                        endpoint: secret.into(),
+                        p256dh: "P256DH-SECRET".into(),
+                        auth: "AUTH-SECRET".into(),
+                    },
+                }
+            ),
+            format!(
+                "{:?}",
+                ClientMessage::PushSubscribe {
+                    endpoint: secret.into(),
+                    p256dh: "P256DH-SECRET".into(),
+                    auth: "AUTH-SECRET".into(),
+                }
+            ),
+            format!(
+                "{:?}",
+                RoomRequest::Remove {
+                    room: "room".into(),
+                    seq: 4,
+                    admin: None,
+                    token: Some(hash.clone()),
+                }
+            ),
+            format!(
+                "{:?}",
+                RoomRequest::CreateTicket {
+                    room: "room".into(),
+                    hash: hash.clone(),
+                    label: None,
+                    expires_in: None,
+                    uses: None,
+                    guest: None,
+                    listener: false,
+                    made: 1,
+                    signature: None,
+                }
+            ),
+            format!(
+                "{:?}",
+                RoomEvent::TicketCreated {
+                    room: "room".into(),
+                    id: 1,
+                    hash: hash.clone(),
+                }
+            ),
+            format!(
+                "{:?}",
+                JoinAccept {
+                    address: "sam@example.org".into(),
+                    ticket: hash.clone(),
+                    seconds: 0,
+                    listener: false,
+                    at: 1,
+                    signature: vec![1; 64],
+                }
+            ),
+            format!(
+                "{:?}",
+                ContactTicketRequest::Create {
+                    hash: hash.clone(),
+                    label: None,
+                    expires_in: None,
+                    uses: None,
+                }
+            ),
+            format!(
+                "{:?}",
+                WelcomeNote {
+                    text: "WELCOME-TEXT".into(),
+                    nonce: vec![1; 16],
+                }
+            ),
+        ]
+        .join(" ");
+        for kept_out in [
+            "SECRET",
+            "WELCOME-TEXT",
+            hashed.as_str(),
+            // The bytes as a list of numbers, as a derived form writes
+            // them.
+            "171, 171",
+        ] {
+            assert!(!shown.contains(kept_out), "{kept_out} in {shown}");
+        }
+        // What tells requests apart in a log is still there.
+        for kept in ["Watch", "room", "seq: 4", "sam@example.org", "<redacted>"] {
+            assert!(shown.contains(kept), "{kept} not in {shown}");
+        }
     }
 }

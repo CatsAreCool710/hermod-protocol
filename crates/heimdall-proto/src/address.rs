@@ -102,9 +102,19 @@ pub fn typed_channel(typed: &str) -> Result<TypedChannel<'_>, String> {
     let typed = typed.trim();
     if let Some(rest) = typed.strip_prefix(CHANNEL_SIGN) {
         let (name, domain) = match rest.rsplit_once('@') {
-            Some((name, domain)) if !domain.trim().is_empty() => (name.trim(), Some(domain.trim())),
-            _ => (rest.trim(), None),
+            Some((_, domain)) if domain.trim().is_empty() => {
+                return Err(format!(
+                    "{typed} names no server after the @. A channel's address looks like #General@example.org."
+                ));
+            }
+            Some((name, domain)) => (name.trim(), Some(domain.trim())),
+            None => (rest.trim(), None),
         };
+        if name.is_empty() {
+            return Err(format!(
+                "{typed} has no channel name. A channel's address looks like #General@example.org."
+            ));
+        }
         return Ok(TypedChannel {
             name,
             domain,
@@ -118,6 +128,9 @@ pub fn typed_channel(typed: &str) -> Result<TypedChannel<'_>, String> {
                 "A channel written with & is on one server only, and has no server in its address. Type &{name}, or #{} for a channel that other servers can reach.",
                 rest.trim()
             ));
+        }
+        if rest.trim().is_empty() {
+            return Err("& alone names no channel. Type the name after it, as in &General.".into());
         }
         return Ok(TypedChannel {
             name: rest.trim(),
@@ -261,6 +274,19 @@ mod tests {
             "@kim@example.net is not a channel. A channel's address looks like #General@example.org."
         );
         assert!(typed_channel("@example.net").is_err());
+        // A sign with no name after it, or an @ with no server after
+        // it, names no channel.
+        for nothing in [
+            "#",
+            "# ",
+            "#@example.org",
+            "#General@",
+            "#General@ ",
+            "&",
+            "& ",
+        ] {
+            assert!(typed_channel(nothing).is_err(), "{nothing:?}");
+        }
     }
 
     #[test]

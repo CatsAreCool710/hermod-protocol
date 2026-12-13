@@ -511,8 +511,9 @@ impl ReportOutcome {
     }
 }
 
-/// A report as the server's staff see it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// A report as the server's staff see it. Its `Debug` form leaves out
+/// what the reporter wrote: that is for the staff, not for a log.
+#[derive(derive_more::Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Report {
     /// The id its reporter's app made. For one another server passed
     /// on, the id that server gave it.
@@ -522,6 +523,7 @@ pub struct Report {
     pub from: String,
     pub about: ReportAbout,
     pub category: ReportCategory,
+    #[debug("<redacted>")]
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub note: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

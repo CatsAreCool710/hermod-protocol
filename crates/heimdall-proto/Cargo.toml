@@ -19,6 +19,7 @@ sha2 = "0.10.9"
 subtle = "2.6.1"
 zeroize = "1.9.2"
 base16ct = { version = "0.2.0", features = ["alloc"] }
+derive_more = { version = "2.1.1", default-features = false, features = ["debug"] }
 hkdf = "0.12.4"
 url = "2.5.9"
 idna = "1.1.0"
