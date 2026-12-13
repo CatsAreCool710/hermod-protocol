@@ -21,6 +21,7 @@ What changed in each release of the Heimdall protocol, the wire protocol and end
 
 ### Added
 
+- `account_key`, `same_domain`, `is_own_domain`, `account_of_server` and `MAX_ADDRESS`: one place says how addresses and domains compare, and when an address is an account of a given server. Servers and apps compared addresses in their own ways in more than a dozen places.
 - `leave_channel` (`room`): an account leaves a channel for good, and the channel's server forgets that it was a member, so its place is free. `leave` still only closes the room.
 - `channel_full` has `from_server`: the channel has room, but the asker's server already holds half of its places, the most one other server may hold. `members` is then how many accounts of that server the channel has.
 
@@ -80,6 +81,7 @@ What changed in each release of the Heimdall protocol, the wire protocol and end
 
 ### Changed
 
+- `validate_domain` reads the host as `url` does and holds it to what DNS takes with `idna`, in place of rules of its own. It now refuses a label of more than 63 bytes, a name of more than 253, a label that starts or ends with a hyphen, and a number that `url` reads as an IPv4 address written another way, such as `0x7f000001` or `127.1`.
 - A channel's staff sign a join ticket's full terms: `ticket_create_action` names the hash, how long the ticket lasts, how many it lets in, the guest time, listen-only and the label, where it named the hash alone. A server that passes `create_ticket` on can no longer change a staff member's ticket. The hosting server takes a ticket from an account on the channel's staff only with that signature.
 - `Policy::listeners` holds each Listener with the time it was listed (`address`, `since`), where it held addresses. Devices drop a kept message or turn from a Listener whose own sealed time is at or after `since`, so a server cannot hand on as kept what a Listener sent after being listed. Devices no longer drop anything on the server's list of ticket Listeners in `passes`: they show it.
 - A move to a new key that leaves a channel as it is (`move_channel`) is an Admin's or an Owner's. Making a channel public or invite-only, and opening it, stay an Owner's.

@@ -1281,6 +1281,7 @@ dependencies = [
  "base64 0.23.1",
  "ed25519-dalek",
  "hkdf 0.12.4",
+ "idna",
  "percent-encoding",
  "precis-core",
  "precis-profiles",

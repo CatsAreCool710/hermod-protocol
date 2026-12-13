@@ -3777,15 +3777,19 @@ pub fn address_key(name: &str, domain: &str) -> String {
     format!("{}@{}", user_key(name), domain.trim().to_ascii_lowercase())
 }
 
+/// The form a whole address, `name@domain`, is kept and compared in:
+/// [`address_key`] of its two parts. One without a domain has an empty
+/// one.
+pub fn account_key(address: &str) -> String {
+    let (name, domain) = split_address(address);
+    address_key(name, domain.unwrap_or(""))
+}
+
 /// Whether two addresses are the same account: names compare as
 /// [`user_key`] does (any letter case, not just ASCII), domains ignoring
 /// ASCII case.
 pub fn same_address(a: &str, b: &str) -> bool {
-    let key = |address: &str| {
-        let (name, domain) = split_address(address);
-        address_key(name, domain.unwrap_or(""))
-    };
-    key(a) == key(b)
+    account_key(a) == account_key(b)
 }
 
 /// Whether a device id is acceptable: 8 to 64 letters, digits, `-` or `_`.
@@ -4897,8 +4901,48 @@ pub fn split_address(address: &str) -> (&str, Option<&str>) {
     }
 }
 
+/// The longest address taken from another server, in bytes: more than
+/// any name and domain that pass their own checks add up to.
+pub const MAX_ADDRESS: usize = 320;
+
+/// Whether two domains name the same server. Domains are compared
+/// without regard to ASCII case, and nothing else is folded: this is
+/// the one place that says so.
+pub fn same_domain(a: &str, b: &str) -> bool {
+    a.eq_ignore_ascii_case(b)
+}
+
+/// Whether an address whose domain is `domain` ([`split_address`]) is
+/// on the server `own`. A bare name has no domain, and is a name on the
+/// server it is typed at.
+pub fn is_own_domain(domain: Option<&str>, own: &str) -> bool {
+    domain.is_none_or(|domain| same_domain(domain, own))
+}
+
+/// The address, as addresses are compared ([`address_key`]), of the
+/// account that `address` names, if it is the whole address of an
+/// account of the server `domain`. A server speaks only for its own
+/// accounts: what another server says of an account is taken only when
+/// this gives the account's address. None for a bare name, for an
+/// account of another server, and for an address too long to be one.
+pub fn account_of_server(address: &str, domain: &str) -> Option<String> {
+    let (name, at) = split_address(address);
+    let own = at.is_some_and(|at| same_domain(at, domain));
+    (own && !name.is_empty() && !name.contains('@') && address.len() <= MAX_ADDRESS)
+        .then(|| address_key(name, domain))
+}
+
 /// Checks a server domain name: letters, digits, dots and hyphens, with an
 /// optional `:port`. Returned in lower case.
+///
+/// The host is read as a connection reads it, by `url`, and held to
+/// what DNS takes by `idna` (letters, digits and hyphens, no label
+/// over 63 bytes or starting or ending with a hyphen, 253 bytes in
+/// all), so that a name is a name here exactly when it is one where a
+/// server connects. It is taken only as it is written: no other way
+/// to write an address (`0x7f.1`), no percent-encoding and no name
+/// that is not ASCII already. A test server's dotted address
+/// (`127.0.0.1:7373`) is taken as before.
 pub fn validate_domain(raw: &str) -> Result<String, String> {
     let domain = raw.trim().to_ascii_lowercase();
     let (host, port) = match domain.rsplit_once(':') {
@@ -4908,14 +4952,14 @@ pub fn validate_domain(raw: &str) -> Result<String, String> {
     if host.is_empty() || host.len() > 253 {
         return Err("domain is empty or too long".into());
     }
-    let label_ok = |l: &str| {
-        !l.is_empty()
-            && l.len() <= 63
-            && !l.starts_with('-')
-            && !l.ends_with('-')
-            && l.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+    let as_written = match url::Host::parse(host) {
+        Ok(url::Host::Domain(name)) => {
+            name == host && idna::domain_to_ascii_strict(host).is_ok_and(|ascii| ascii == host)
+        }
+        Ok(url::Host::Ipv4(address)) => address.to_string() == host,
+        Ok(url::Host::Ipv6(_)) | Err(_) => false,
     };
-    if !host.split('.').all(label_ok) {
+    if !as_written {
         return Err(format!("{raw} is not a valid domain name"));
     }
     if let Some(port) = port
@@ -7050,6 +7094,53 @@ mod tests {
         assert!(validate_domain("-x.example").is_err());
         assert!(validate_domain("x.example:99999").is_err());
         assert!(validate_domain("").is_err());
+        // What DNS takes, and only as it is written.
+        assert_eq!(validate_domain("127.0.0.1:7373").unwrap(), "127.0.0.1:7373");
+        assert_eq!(
+            validate_domain("xn--bcher-kva.example").unwrap(),
+            "xn--bcher-kva.example"
+        );
+        assert!(validate_domain(&format!("{}.example", "a".repeat(63))).is_ok());
+        let long = format!("{}.example", ["a".repeat(63).as_str(); 4].join("."));
+        for bad in [
+            format!("{}.example", "a".repeat(64)),
+            long,
+            "x-.example".into(),
+            "a..example".into(),
+            "example.org.".into(),
+            "a_b.example".into(),
+            "exa%6dple.org".into(),
+            "b\u{fc}cher.example".into(),
+            "0x7f000001".into(),
+            "0x7f.1".into(),
+            "127.1".into(),
+            "2130706433".into(),
+            "[::1]".into(),
+            "user@example.org".into(),
+            "example.org/path".into(),
+        ] {
+            assert!(validate_domain(&bad).is_err(), "{bad}");
+        }
+        assert_eq!(account_key(" Kim@Example.ORG "), "kim@example.org");
+        assert_eq!(account_key("Kim"), "kim@");
+        assert!(same_domain("Example.ORG", "example.org"));
+        assert!(!same_domain("example.org", "example.net"));
+        assert!(is_own_domain(None, "example.org"));
+        assert!(is_own_domain(Some("EXAMPLE.org"), "example.org"));
+        assert!(!is_own_domain(Some("example.net"), "example.org"));
+        assert_eq!(
+            account_of_server("Kim@Example.ORG", "example.org").as_deref(),
+            Some("kim@example.org")
+        );
+        for not_theirs in ["Kim", "kim@example.net", "@example.org", "a@b@example.org"] {
+            assert_eq!(
+                account_of_server(not_theirs, "example.org"),
+                None,
+                "{not_theirs}"
+            );
+        }
+        let long = format!("{}@example.org", "k".repeat(MAX_ADDRESS));
+        assert_eq!(account_of_server(&long, "example.org"), None);
     }
 
     #[test]
