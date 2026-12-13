@@ -23,11 +23,15 @@ use crate::MAX_NAME_CHARS;
 /// Why `name` cannot be a name, if it holds a sign that addresses keep
 /// for themselves: `@` anywhere (`name@domain`), or `#` or `&` in front
 /// (`#Name@domain`, `&Name`). Nor is a name `.` or `..`, which mean
-/// something else in a link.
+/// something else in a link, and no name starts with `-`, which reads
+/// as an option on a command line.
 fn reserved_sign(name: &str) -> Result<(), String> {
     let name = name.trim();
     if name.contains('@') {
         return Err("name cannot contain @".into());
+    }
+    if name.starts_with('-') {
+        return Err("name cannot start with -".into());
     }
     if name.starts_with(crate::CHANNEL_SIGN) {
         return Err("name cannot start with #".into());
@@ -93,10 +97,51 @@ pub fn validate_channel_name(raw: &str) -> Result<String, String> {
     Ok(name.into_owned())
 }
 
+/// Names no new account or channel is given: they read as the server,
+/// its staff or the app itself speaking. [`reserved_name`] compares
+/// with them.
+pub const RESERVED_NAMES: [&str; 12] = [
+    "admin",
+    "administrator",
+    "owner",
+    "moderator",
+    "mod",
+    "support",
+    "staff",
+    "system",
+    "root",
+    "hermod",
+    "heimdall",
+    "server",
+];
+
+/// Whether `name` is one of the [`RESERVED_NAMES`], for an account
+/// (`channel` false) or a channel: in any letter case, compared as
+/// names of that kind are compared (PRECIS), and also by what it looks
+/// like, so that `Adm1n` or `admin` with a Cyrillic `a` is reserved
+/// too. A server takes no new account or channel with such a name.
+pub fn reserved_name(name: &str, channel: bool) -> bool {
+    let (key, skeleton) = if channel {
+        (channel_key(name), channel_skeleton(name))
+    } else {
+        (user_key(name), account_skeleton(name))
+    };
+    RESERVED_NAMES.iter().any(|reserved| {
+        let reserved_skeleton = if channel {
+            channel_skeleton(reserved)
+        } else {
+            account_skeleton(reserved)
+        };
+        key == *reserved || skeleton == reserved_skeleton
+    })
+}
+
 /// The key account names are compared by: two names are the same account
 /// when their keys are equal. For text that is no valid account name the
-/// key is its lower case, which no valid name's key equals unless the two
-/// are spelled the same anyway.
+/// key is its lower case. Such text is never stored as a name, and a
+/// valid name's key may equal it (the Kelvin sign's lower case is a
+/// `k`), so it is for comparing only: two spellings taken as one
+/// account at worst.
 pub fn user_key(name: &str) -> String {
     let name = name.trim();
     match UsernameCaseMapped::new().enforce(name) {
@@ -269,6 +314,43 @@ mod tests {
         // Text that is no valid name still has one, and nothing panics.
         assert!(!account_skeleton("@@\u{0}").is_empty());
         assert_eq!(account_skeleton(""), "");
+    }
+
+    #[test]
+    fn a_name_that_starts_with_a_dash_is_refused() {
+        for name in ["-kim", " -kim", "\u{ff0d}kim", "--"] {
+            assert!(validate_username(name).is_err(), "{name:?}");
+            assert!(validate_channel_name(name).is_err(), "{name:?}");
+        }
+        assert_eq!(
+            validate_channel_name("-General").unwrap_err(),
+            "name cannot start with -"
+        );
+        for name in ["kim-lee", "a-"] {
+            assert!(validate_username(name).is_ok(), "{name:?}");
+            assert!(validate_channel_name(name).is_ok(), "{name:?}");
+        }
+    }
+
+    #[test]
+    fn reserved_names_are_found_in_any_case_and_spelling() {
+        for reserved in RESERVED_NAMES {
+            assert!(reserved_name(reserved, false), "{reserved}");
+            assert!(reserved_name(reserved, true), "{reserved}");
+            let upper = reserved.to_uppercase();
+            assert!(reserved_name(&upper, false), "{upper}");
+            assert!(reserved_name(&upper, true), "{upper}");
+        }
+        // Wide letters, a Cyrillic a, a one for an l and a zero for
+        // an o.
+        for name in ["\u{ff21}dmin", "\u{430}dmin", "Heimda1l", "R00T", " Staff "] {
+            assert!(reserved_name(name, false), "{name:?}");
+            assert!(reserved_name(name, true), "{name:?}");
+        }
+        for name in ["Admins", "Kim", "Moderators", "Server room", "rootbeer"] {
+            assert!(!reserved_name(name, false), "{name:?}");
+            assert!(!reserved_name(name, true), "{name:?}");
+        }
     }
 
     #[test]

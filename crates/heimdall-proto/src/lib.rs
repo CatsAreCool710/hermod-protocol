@@ -87,8 +87,8 @@ pub use keys::{
     channel_room_key, room_id, valid_room, verify_remote_room_proof, verify_room_proof,
 };
 pub use names::{
-    account_skeleton, channel_key, channel_skeleton, user_key, validate_channel_name,
-    validate_username,
+    RESERVED_NAMES, account_skeleton, channel_key, channel_skeleton, reserved_name, user_key,
+    validate_channel_name, validate_username,
 };
 use serde::{Deserialize, Serialize};
 
@@ -5383,8 +5383,12 @@ pub fn validate_domain(raw: &str) -> Result<String, String> {
     if !as_written {
         return Err(format!("{raw} is not a valid domain name"));
     }
+    // One way to write each port: no sign, no leading zero, and not 0,
+    // so that one server is one domain to compare.
     if let Some(port) = port
-        && port.parse::<u16>().is_err()
+        && !port
+            .parse::<u16>()
+            .is_ok_and(|p| p != 0 && p.to_string() == port)
     {
         return Err(format!("{port} is not a valid port"));
     }
@@ -7920,6 +7924,12 @@ mod tests {
         assert!(validate_domain("bad domain").is_err());
         assert!(validate_domain("-x.example").is_err());
         assert!(validate_domain("x.example:99999").is_err());
+        // A port is written one way only.
+        for port in ["+80", "080", "0080", "0", ""] {
+            let domain = format!("example.org:{port}");
+            assert!(validate_domain(&domain).is_err(), "{domain}");
+        }
+        assert!(validate_domain("example.org:80").is_ok());
         assert!(validate_domain("").is_err());
         // What DNS takes, and only as it is written.
         assert_eq!(validate_domain("127.0.0.1:7373").unwrap(), "127.0.0.1:7373");

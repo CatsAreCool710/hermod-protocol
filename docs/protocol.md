@@ -72,12 +72,20 @@ the server invitation link and the one-time login link.
 
 - Account names are 1 to 32 characters, compared with the PRECIS username
   profiles (RFC 8265): letters and digits of any script and the usual
-  ASCII punctuation, no spaces, no `@`, no `#` or `&` at the start, kept as
-  typed and compared without case.
+  ASCII punctuation, no spaces, no `@`, no `#`, `&` or `-` at the start,
+  kept as typed and compared without case.
 - Channel names are up to 32 characters, with the PRECIS nickname profile
   (RFC 8266): nearly any text, spaces included, compared without case
   after normalization. A name has no `@` in it and does not start with
-  `#` or `&`.
+  `#`, `&` or `-`. A name that starts with `-` would read as an option
+  on a command line.
+- Some names are reserved: no new account or channel has them. They are
+  `admin`, `administrator`, `owner`, `moderator`, `mod`, `support`,
+  `staff`, `system`, `root`, `hermod`, `heimdall` and `server`
+  (`RESERVED_NAMES`), in any letter case, compared as names of their
+  kind are compared, and also by their skeleton (see below), so
+  `Adm1n` is reserved too. So is `Echo` for an account. A server
+  refuses such a name: "The name Admin is reserved."
 - The rule for `@`, `#` and `&` holds for a name as typed, as stored
   and as compared, for account names too. Normalization turns a wide or
   small form of a sign, such as U+FF20, into the sign itself, so those
