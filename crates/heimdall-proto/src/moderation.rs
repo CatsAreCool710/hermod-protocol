@@ -445,9 +445,17 @@ impl SignedPolicy {
     /// Rules longer than [`MAX_POLICY_BYTES`] are no rules, whoever
     /// signed them. What a list holds that it cannot hold is left out
     /// ([`Policy::whole`]): the server that hosts the channel refuses
-    /// such rules, and a device does not count on it. The rest of the
-    /// rules stands, so a ban is never lost to an entry beside it.
+    /// such rules ([`SignedPolicy::as_signed`]), and a device does not
+    /// count on it. The rest of the rules stands, so a ban is never
+    /// lost to an entry beside it.
     pub fn open(&self, admins: &[Admin], roster: u64) -> Option<Policy> {
+        self.as_signed(admins, roster).map(Policy::whole)
+    }
+
+    /// As [`SignedPolicy::open`], with every list as it was signed:
+    /// for the server that hosts the channel, which refuses rules whose
+    /// lists are not whole where a device leaves the entries out.
+    pub fn as_signed(&self, admins: &[Admin], roster: u64) -> Option<Policy> {
         if self.policy.len() > MAX_POLICY_BYTES {
             return None;
         }
@@ -465,7 +473,6 @@ impl SignedPolicy {
         serde_json::from_slice::<Policy>(&self.policy)
             .ok()
             .filter(|p| p.roster == roster)
-            .map(Policy::whole)
             .filter(|p| {
                 !admins
                     .iter()
@@ -1122,6 +1129,14 @@ mod tests {
         assert!(read.keeps("ana@a.example", 1));
         assert!(!read.allows("eve@a.example"));
         assert!(read.listeners_are_whole());
+        // The server that hosts the channel reads them as they were
+        // signed, and so can refuse them.
+        let staff = state.admins(None).expect("the channel has staff");
+        let signed = state.policy.as_ref().expect("rules");
+        let as_signed = signed
+            .as_signed(&staff.roster.admins, staff.roster.index)
+            .expect("signed by an owner");
+        assert_eq!(as_signed, rules);
         // More Listeners than a channel can have: the first thousand.
         let many = Policy {
             listeners: (0..=MAX_LISTENERS)
