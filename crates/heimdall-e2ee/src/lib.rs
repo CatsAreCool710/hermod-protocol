@@ -1597,6 +1597,15 @@ impl Device {
                     options = options.pragma("key", cipher_pragma(key).to_string());
                 }
                 let opened = options
+                    // The key is a statement too, and sqlx logs
+                    // statements: each one at debug level, and one
+                    // that takes over a second as a warning. Opening a
+                    // store that another app holds takes two. The key
+                    // never goes into a log, so none of this
+                    // connection's statements do. (sqlx keeps the key
+                    // as text for as long as the options live: it
+                    // takes a pragma no other way.)
+                    .disable_statement_logging()
                     // One app at a time: the lock is taken at the first
                     // write below and held until the store is closed.
                     .locking_mode(SqliteLockingMode::Exclusive)
