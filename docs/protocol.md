@@ -522,8 +522,11 @@ answered with `asked` and a `result`: `sent`, `waiting` (asked before,
 no answer yet), `not_listed`, `closed` (the channel's rules have
 `no_join_requests`), `member`, or `too_many`. The channel's server
 keeps the asker's address and the time, for 30 days at most and 100 for
-one channel, and counts asking like leaving notes for the limits on how
-often. It sends `join_requests` (`room`, `waiting`: each `from` and
+one channel, of which at most 25 are from accounts of any one other
+server, and counts asking like leaving notes for the limits on how
+often. An account the channel bans is answered as anyone is, `sent`
+and then `waiting`, and its request is never shown to the channel's
+admins. It sends `join_requests` (`room`, `waiting`: each `from` and
 `at`) to the channel's admins and owners in the room after `opened`
 and whenever the list changes. An admin's device lets the asker in
 with an invitation, which carries a join ticket for one account, or
@@ -651,6 +654,24 @@ servers count like any other, and between servers the server that hosts
 the channel answers another server's `open` the same way, which that
 server passes on to the device. The staff's list of channels gives a
 channel's own number as `members_most`.
+
+A member's place is given up in three ways. `leave_channel` (`room`)
+says the account leaves the channel for good: the server forgets the
+membership and stops following the room for the connection, as `leave`
+does, and there is no answer. An invite-only channel then takes the
+account back only with a new join ticket. An app sends it when its
+user leaves the channel, and plain `leave` when it only closes the
+room or disconnects the channel. An account the channel's rules ban
+is no member from the moment the server takes the rules. And an
+account that this server's staff block from the channel does not
+count while it is blocked.
+
+The accounts of one other server hold at most half of a channel's
+places, rounded up, so that no one server can fill a channel. When a
+server has that many in a channel and another of its accounts opens
+it, `open` is answered with `channel_full` with `from_server` set,
+and `members` is then how many accounts of that server the channel
+has. A channel with no limit has no such share.
 
 A restricted account gets `restricted` in place of `opened` for a
 public channel, and for each public channel it has open when it is

@@ -1208,6 +1208,19 @@ pub const MAX_CHANNEL_DESCRIPTION: usize = 200;
 pub const MOST_LISTED_CHANNELS: usize = 500;
 /// The most requests to join that wait for one channel.
 pub const MOST_JOIN_REQUESTS: u32 = 100;
+
+/// Most requests to join one channel that wait at a time from the
+/// accounts of any one other server: a quarter of
+/// [`MOST_JOIN_REQUESTS`], so that no one server fills a channel's
+/// list.
+pub const MOST_JOIN_REQUESTS_OF_SERVER: u32 = MOST_JOIN_REQUESTS / 4;
+
+/// How many of a channel's `most` places the accounts of one other
+/// server hold at most: half, rounded up, so that no one server fills a
+/// channel ([`RoomEvent::ChannelFull`]).
+pub const fn server_share(most: u32) -> u32 {
+    most.div_ceil(2)
+}
 /// How many days a request to join waits for an answer.
 pub const JOIN_REQUEST_DAYS: u64 = 30;
 /// How long after a request to join was dealt with, in seconds, before
@@ -3068,6 +3081,16 @@ pub enum RoomRequest {
     },
     /// Stop following a room.
     Leave { room: String },
+    /// Leave the channel in `room` for good: its server forgets that
+    /// this account is a member, so the account no longer counts
+    /// among the channel's members ([`RoomEvent::ChannelFull`]), and
+    /// stops following the room for this connection as
+    /// [`RoomRequest::Leave`] does. An invite-only channel takes the
+    /// account back only with a new join ticket. There is no answer.
+    ///
+    /// An app sends it when its user leaves the channel. One that only
+    /// closes the room, or disconnects the channel, sends `leave`.
+    LeaveChannel { room: String },
     /// Show this connection to the others in its rooms, or hide it: for
     /// an account that is invisible. While hidden, opening or leaving a
     /// room sends no `Joined` or `Left` to the room's other connections,
@@ -3452,7 +3475,18 @@ pub enum RoomEvent {
     /// from [`AdminRequest::SetChannelMembers`]), and this account is
     /// not one of them. Sent instead of `Opened`. `members` is how many
     /// it has.
-    ChannelFull { room: String, members: u32 },
+    ///
+    /// With `from_server`, the channel has room, but not for another
+    /// account of the asker's server: the accounts of one other server
+    /// hold at most half of a channel's places, so that no one server
+    /// can fill a channel. `members` is then how many accounts of that
+    /// server the channel has.
+    ChannelFull {
+        room: String,
+        members: u32,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        from_server: bool,
+    },
     /// The channel is invite-only and this account is not one of its
     /// members: the join ticket it sent with `open`, or the lack of
     /// one, did not let it in. Sent instead of `Opened`.
@@ -4978,10 +5012,24 @@ mod settings_tests {
         let full = RoomEvent::ChannelFull {
             room: "r".into(),
             members: 100,
+            from_server: false,
         };
         let json = serde_json::to_string(&full).unwrap();
         assert!(json.contains(r#""channel_full""#), "{json}");
+        assert!(!json.contains("from_server"), "{json}");
         assert_eq!(serde_json::from_str::<RoomEvent>(&json).unwrap(), full);
+        // One other server holds half of a channel's places, rounded
+        // up, and a quarter of its requests to join.
+        assert_eq!([1, 2, 3, 100, 1000].map(server_share), [1, 1, 2, 50, 500]);
+        assert_eq!(MOST_JOIN_REQUESTS_OF_SERVER, 25);
+        let share = RoomEvent::ChannelFull {
+            room: "r".into(),
+            members: 50,
+            from_server: true,
+        };
+        let json = serde_json::to_string(&share).unwrap();
+        assert!(json.contains(r#""from_server":true"#), "{json}");
+        assert_eq!(serde_json::from_str::<RoomEvent>(&json).unwrap(), share);
         let own = AdminRequest::SetChannelMembers {
             room: "r".into(),
             most: None,
@@ -6338,6 +6386,13 @@ mod tests {
         assert_eq!(
             leave.to_json(),
             r#"{"type":"room","request":{"type":"leave","room":"r"}}"#
+        );
+        assert_eq!(
+            ClientMessage::Room {
+                request: RoomRequest::LeaveChannel { room: "r".into() },
+            }
+            .to_json(),
+            r#"{"type":"room","request":{"type":"leave_channel","room":"r"}}"#
         );
         assert_eq!(ClientMessage::from_json(&leave.to_json()).unwrap(), leave);
         let ready = ServerMessage::Room {

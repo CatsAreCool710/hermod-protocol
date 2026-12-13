@@ -357,6 +357,8 @@ the account's devices, since the inbox is the account's own.
   channel's rules name the account and the time it was listed.
   When a channel moves to a new key, the server knows which room it came
   from and went to, so it can tell the two are the same channel.
+  It learns when an account leaves a channel for good, and then forgets
+  that the account was a member.
 - For an invite-only channel that its owner put on the public list: the
   name and the description the owner gave, which it shows to every
   account that asks for the list, on this server and on servers it

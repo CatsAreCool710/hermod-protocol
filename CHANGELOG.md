@@ -21,6 +21,9 @@ What changed in each release of the Heimdall protocol, the wire protocol and end
 
 ### Added
 
+- `leave_channel` (`room`): an account leaves a channel for good, and the channel's server forgets that it was a member, so its place is free. `leave` still only closes the room.
+- `channel_full` has `from_server`: the channel has room, but the asker's server already holds half of its places, the most one other server may hold. `members` is then how many accounts of that server the channel has.
+
 - A guest signs for its own pass. A link to a guest pass says so (`?guest=SECONDS`, and `?listen=1` for a listen-only ticket), and the guest's device sends `accept` with `open`: a `GuestAccept`, signed with the account's identity key, for the room, the account, the ticket and its length. The hosting server takes a guest only with it (`ticket_refused` with `terms` otherwise) and hands it to members in `passes` and `guests_ended`. A member's device takes an ended guest out of the encrypted group only on that signature, once its time is over by the device's own clock. The server's word alone puts nobody out of the group. `Policy::kept` lists the guests an admin made members, so an old signature does nothing afterwards.
 - `TicketTerms` and `TicketTerms::checked`: one check of a ticket's label, length, uses and guest time for every server and app.
 
