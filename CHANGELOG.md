@@ -36,6 +36,7 @@ What changed in each release of the Heimdall protocol, the wire protocol and end
 
 ### Added
 
+- A server's highest voice quality. `ServerSettings::voice_quality` and `SettingsChange::voice_quality` hold the highest quality anyone talks at in the rooms a server hosts, `high` as a server starts. `opened` carries it as `quality`, and the new room event `limits` gives the talk time limit and the quality to every connection in a room when an Owner changes either. `VoiceQuality::bitrate`, `packet_ms` and `most_bytes_a_second` say what each quality sends and what a server holds a talk to.
 - `account_key`, `same_domain`, `is_own_domain`, `account_of_server` and `MAX_ADDRESS`: one place says how addresses and domains compare, and when an address is an account of a given server. Servers and apps compared addresses in their own ways in more than a dozen places.
 - `text::plain` and `text::printable`: what other people and other servers wrote, without control and format characters, for a terminal, a page or a screen reader. They take out the bidirectional marks U+061C, U+200E and U+200F and the characters that take no room (U+200B to U+200D, U+2060, U+FEFF), which the servers' and apps' own code let through. The categories are those of the `unicode-properties` crate. Without the zero-width joiner, an emoji made of several is shown as those several.
 - `leave_channel` (`room`): an account leaves a channel for good, and the channel's server forgets that it was a member, so its place is free. `leave` still only closes the room.

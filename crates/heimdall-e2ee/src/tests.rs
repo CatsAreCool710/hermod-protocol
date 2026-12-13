@@ -1510,6 +1510,8 @@ async fn sealing_adds_at_most_audio_seal_bytes() {
         Some(&crate::AUDIO_SEAL_BYTES),
         "long turns reach it"
     );
+    // What a server counts on when it holds a talk to a quality.
+    assert!(crate::AUDIO_SEAL_BYTES <= heimdall_proto::moderation::AUDIO_SEAL_ROOM as usize);
 }
 
 #[tokio::test(flavor = "multi_thread")]

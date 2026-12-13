@@ -151,6 +151,11 @@ pub struct Listed {
     pub since: u64,
 }
 
+/// Bytes that sealing adds to one packet of sound, at most
+/// (`heimdall_e2ee::AUDIO_SEAL_BYTES`, which a test there holds to
+/// this).
+pub const AUDIO_SEAL_ROOM: u32 = 44;
+
 /// How clearly voice is sent, from least data to most. Every quality is
 /// a constant bitrate, so the size of what is sent does not follow the
 /// words.
@@ -203,6 +208,39 @@ impl VoiceQuality {
         Self::ALL
             .into_iter()
             .find(|q| q.name().eq_ignore_ascii_case(&word))
+    }
+
+    /// Bits of sound a second.
+    pub const fn bitrate(self) -> u32 {
+        match self {
+            VoiceQuality::UltraLow => 1_600,
+            VoiceQuality::VeryLow => 8_000,
+            VoiceQuality::Low => 12_000,
+            VoiceQuality::Medium => 16_000,
+            VoiceQuality::Standard => 24_000,
+            VoiceQuality::High => 48_000,
+        }
+    }
+
+    /// How much sound one packet carries, in ms.
+    pub const fn packet_ms(self) -> u32 {
+        match self {
+            VoiceQuality::UltraLow => 120,
+            VoiceQuality::VeryLow | VoiceQuality::Low => 60,
+            VoiceQuality::Medium => 40,
+            VoiceQuality::Standard | VoiceQuality::High => 20,
+        }
+    }
+
+    /// The most sealed sound a talk at this quality may send in a
+    /// second, in bytes of payload: what it sends, and half as much
+    /// again. A server holds a talk to this for the highest quality it
+    /// allows ([`crate::ServerSettings::voice_quality`]). It cannot see
+    /// the quality itself, as sound is sealed, only how much is sent.
+    pub const fn most_bytes_a_second(self) -> u32 {
+        let sound = self.bitrate() / 8;
+        let sealing = AUDIO_SEAL_ROOM * 1000 / self.packet_ms();
+        (sound + sealing) * 3 / 2
     }
 
     /// One step less data, if there is one.
@@ -907,6 +945,25 @@ mod tests {
             let json = serde_json::to_string(&q).unwrap();
             assert_eq!(serde_json::from_str::<VoiceQuality>(&json).unwrap(), q);
         }
+    }
+
+    #[test]
+    fn a_higher_quality_sends_more_than_the_one_below_may() {
+        // What each quality sends in a second: its sound, and what
+        // sealing adds to each packet.
+        let sends = |q: VoiceQuality| q.bitrate() / 8 + AUDIO_SEAL_ROOM * 1000 / q.packet_ms();
+        for q in VoiceQuality::ALL {
+            assert!(sends(q) < q.most_bytes_a_second(), "{q:?}");
+        }
+        // A server that allows Standard sees a talk at High, and one
+        // that allows Medium a talk at Standard.
+        let most = |q: VoiceQuality| q.most_bytes_a_second();
+        assert!(sends(VoiceQuality::High) > most(VoiceQuality::Standard));
+        assert!(sends(VoiceQuality::Standard) > most(VoiceQuality::Medium));
+        assert!(sends(VoiceQuality::Medium) > most(VoiceQuality::VeryLow));
+        assert!(sends(VoiceQuality::VeryLow) > most(VoiceQuality::UltraLow));
+        assert_eq!(most(VoiceQuality::High), 12_300);
+        assert_eq!(most(VoiceQuality::UltraLow), 849);
     }
 
     #[test]

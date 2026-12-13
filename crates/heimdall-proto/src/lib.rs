@@ -3670,6 +3670,10 @@ pub enum RoomEvent {
         /// The talk time limit here, in seconds.
         #[serde(default)]
         talk_limit: u32,
+        /// The highest voice quality the server that hosts the room
+        /// allows ([`ServerSettings::voice_quality`]).
+        #[serde(default = "highest_quality")]
+        quality: moderation::VoiceQuality,
         /// For a channel: its admins and rules.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         channel: Option<moderation::ChannelState>,
@@ -3693,6 +3697,15 @@ pub enum RoomEvent {
         /// Boxed, so that every other event stays small.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         accept: Option<Box<JoinAccept>>,
+    },
+    /// The server that hosts the room changed what it allows there: the
+    /// talk time limit, in seconds, as `opened` gives it, and the
+    /// highest voice quality. Sent to every connection in the room. A
+    /// talk already on goes on as it started.
+    Limits {
+        room: String,
+        talk_limit: u32,
+        quality: moderation::VoiceQuality,
     },
     /// A channel's admins or rules changed.
     ChannelChanged {
@@ -4608,6 +4621,14 @@ pub struct ServerSettings {
     /// The talk time limit for the whole server, in seconds, from 1 to
     /// [`MOST_TALK_SECONDS`]. Channels may set shorter ones.
     pub talk_seconds: u32,
+    /// The highest voice quality anyone talks at in a conversation this
+    /// server hosts. A channel's staff choose within it
+    /// ([`moderation::Policy::quality`]), and each person within what
+    /// the channel allows. The server tells a device with `opened` and
+    /// `limits`, and holds every talk to what the quality sends
+    /// ([`moderation::VoiceQuality::most_bytes_a_second`]).
+    #[serde(default = "highest_quality")]
+    pub voice_quality: moderation::VoiceQuality,
     /// The most history kept for those who were away. Lowering it
     /// deletes what is past the new limit at the next sweep.
     pub history: Retention,
@@ -4618,6 +4639,11 @@ pub struct ServerSettings {
     /// Who makes channels, how many, how big, and which everyone joins.
     #[serde(default)]
     pub channels: ChannelRules,
+}
+
+/// The quality a server allows that does not say: any.
+fn highest_quality() -> moderation::VoiceQuality {
+    moderation::VoiceQuality::High
 }
 
 /// Server invitations: codes that let someone sign up from the apps even
@@ -4714,6 +4740,9 @@ impl ServerSettings {
         if let Some(v) = change.talk_seconds {
             next.talk_seconds = v;
         }
+        if let Some(v) = change.voice_quality {
+            next.voice_quality = v;
+        }
         let h = &mut next.history;
         for (to, v) in [
             (&mut h.text_days, change.text_days),
@@ -4774,6 +4803,8 @@ pub struct SettingsChange {
     pub signups: Option<SignupMode>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub talk_seconds: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub voice_quality: Option<moderation::VoiceQuality>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text_days: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -5403,6 +5434,7 @@ mod settings_tests {
             name: None,
             signups: SignupMode::Closed,
             talk_seconds: 60,
+            voice_quality: moderation::VoiceQuality::High,
             history: Retention::NONE,
             invites: InviteRules {
                 members: false,
@@ -5421,11 +5453,19 @@ mod settings_tests {
             .changed(&SettingsChange {
                 name: Some("  The  Hilltop ".into()),
                 talk_seconds: Some(600),
+                voice_quality: Some(moderation::VoiceQuality::Medium),
                 ..Default::default()
             })
             .unwrap();
         assert_eq!(named.name.as_deref(), Some("The Hilltop"));
         assert_eq!(named.talk_seconds, 600);
+        assert_eq!(named.voice_quality, moderation::VoiceQuality::Medium);
+        // Settings kept from before the quality was one of them allow
+        // any.
+        let mut old = serde_json::to_value(&now).unwrap();
+        old.as_object_mut().unwrap().remove("voice_quality");
+        let old: ServerSettings = serde_json::from_value(old).unwrap();
+        assert_eq!(old.voice_quality, moderation::VoiceQuality::High);
         assert_eq!(named.invites, now.invites);
         let unnamed = named
             .changed(&SettingsChange {
@@ -6904,12 +6944,16 @@ mod tests {
         )
         .unwrap();
         let RoomEvent::Opened {
-            retention, last, ..
+            retention,
+            last,
+            quality,
+            ..
         } = opened
         else {
             panic!()
         };
         assert_eq!((retention, last), (Retention::ANY, 0));
+        assert_eq!(quality, moderation::VoiceQuality::High);
     }
 
     #[test]
@@ -7012,12 +7056,18 @@ mod tests {
                 stream: 7,
                 reason: None,
             },
+            RoomEvent::Limits {
+                room: "r".into(),
+                talk_limit: 30,
+                quality: moderation::VoiceQuality::Low,
+            },
             RoomEvent::Opened {
                 room: "r".into(),
                 sub: 1,
                 exists: false,
                 others: vec![2],
                 talk_limit: 60,
+                quality: moderation::VoiceQuality::Medium,
                 channel: Some(moderation::ChannelState {
                     rosters: vec![moderation::SignedRoster {
                         roster: vec![1; 8],
