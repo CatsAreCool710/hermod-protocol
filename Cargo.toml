@@ -16,3 +16,13 @@ license = "MIT OR Apache-2.0"
 opt-level = 3
 [profile.dev.package.blake2]
 opt-level = 3
+# So is the group's key schedule and tree math for a group of a channel's
+# size, which tests build too.
+[profile.dev.package.curve25519-dalek]
+opt-level = 3
+[profile.dev.package.ed25519-dalek]
+opt-level = 3
+[profile.dev.package.sha2]
+opt-level = 3
+[profile.dev.package.openmls]
+opt-level = 3

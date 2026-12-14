@@ -2534,3 +2534,161 @@ async fn a_device_that_renews_its_keys_is_not_idle() {
     join(&mut server, &mut lee);
     assert!(lee.quiet_members(&room(), 30).is_empty());
 }
+
+/// Kim's device carries `dues`, with `check` for what only the app can
+/// tell, and the server takes the commit if there is one.
+fn carried(server: &mut Server, kim: &mut Device, dues: &[(u64, Due)], check: bool) -> Carried {
+    let carried = kim.carry(&lobby(), dues, &|_, _| check).unwrap();
+    if let Some(commit) = &carried.commit {
+        let epoch = server.commit(commit).expect("accepted");
+        kim.accepted(&room(), epoch).unwrap();
+    }
+    carried
+}
+
+/// A device carries out what is called for in one commit, and refuses
+/// the rest with a reason.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_device_carries_dues_or_says_why_not() {
+    use hermod_proto::due::{ActionKind, Due, DueRefusal};
+    let (mut accounts, mut server) = (Accounts::default(), Server::default());
+    let mut kim = started(&mut accounts, &mut server, "kim@example.org").await;
+    let mut bo = accounts.device("bo@example.org").await;
+    join(&mut server, &mut bo);
+    server.catch_up(&mut kim);
+    let mut sam = newcomer(
+        &mut accounts,
+        &mut server,
+        (&mut kim, &mut bo),
+        "sam@example.org",
+    )
+    .await;
+    let now = now_secs() as u64;
+    let staff = accounts.secret("kim@example.org");
+    let (group, epoch) = group_of(&mut kim);
+    let kick = |group: &[u8]| Due::Kicked {
+        action: Box::new(staff.sign_channel_action(
+            &room(),
+            (group, epoch),
+            "sam@example.org",
+            ActionKind::Kick,
+            now,
+        )),
+    };
+    let guest = accounts.secret("sam@example.org");
+    let ticket = hermod_proto::JoinTicket::random();
+    let pass = Due::GuestEnded {
+        account: "sam@example.org".into(),
+        accept: Box::new(guest.sign_join_accept(
+            &room(),
+            "sam@example.org",
+            &ticket,
+            3600,
+            false,
+            now,
+        )),
+    };
+    let gone = Due::Left {
+        leave: SignedLeave {
+            leaf: 40,
+            ..sam.sign_leave(&room()).unwrap()
+        },
+    };
+
+    // A device not in the group carries nothing.
+    let mut eve = accounts.device("eve@example.org").await;
+    let none = eve
+        .carry(&lobby(), &[(1, Due::Refresh)], &|_, _| true)
+        .unwrap();
+    assert!(none.commit.is_none());
+    assert_eq!(none.refused, [(1, DueRefusal::NotInGroup)]);
+
+    // Nothing here is called for: each says why.
+    let c = carried(
+        &mut server,
+        &mut kim,
+        &[
+            (1, kick(&[9; 48])),
+            (2, pass),
+            (3, gone),
+            (4, Due::Idle { days: 29 }),
+            (5, Due::Idle { days: 30 }),
+            (6, Due::Rules),
+            (7, kick(&group)),
+        ],
+        false,
+    );
+    assert!(c.commit.is_none());
+    assert!(c.dues.is_empty() && c.later.is_empty());
+    assert_eq!(
+        c.refused,
+        [
+            (1, DueRefusal::BadBacking),
+            (2, DueRefusal::NotYet),
+            (3, DueRefusal::TooOld),
+            (4, DueRefusal::BadBacking),
+            (5, DueRefusal::NotYet),
+            (7, DueRefusal::BadBacking),
+        ]
+    );
+
+    // The kick, as the app finds it holds, with a refresh: one commit.
+    let c = carried(
+        &mut server,
+        &mut kim,
+        &[(7, kick(&group)), (8, Due::Refresh)],
+        true,
+    );
+    assert_eq!(c.dues, [7, 8]);
+    assert!(c.refused.is_empty());
+    let commit = c.commit.unwrap();
+    assert_eq!(
+        bo.apply(&lobby(), commit.epoch, &commit.commit).unwrap(),
+        Applied::Merged
+    );
+    let r = bo.take_removals();
+    assert_eq!(r.len(), 1);
+    assert_eq!(
+        (r[0].target.address.as_str(), r[0].verdict),
+        ("sam@example.org", Verdict::Check)
+    );
+    assert_eq!(
+        sam.apply(&lobby(), commit.epoch, &commit.commit).unwrap(),
+        Applied::Removed
+    );
+
+    // Refreshes asked for again within four hours make no more commits.
+    for n in 9..12 {
+        let c = carried(&mut server, &mut kim, &[(n, Due::Refresh)], true);
+        assert!(c.commit.is_none());
+        assert_eq!(c.refused, [(n, DueRefusal::NotYet)]);
+    }
+    kim.skew = hermod_proto::due::REFRESH_FLOOR_SECONDS as i64;
+    let c = carried(&mut server, &mut kim, &[(12, Due::Refresh)], true);
+    assert!(c.commit.is_some());
+    assert_eq!(c.dues, [12]);
+}
+
+/// A commit takes out at most 64 places; the rest wait for the next.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_commit_takes_out_at_most_64_places() {
+    use hermod_proto::due::{Due, MOST_REMOVALS};
+    let (mut accounts, mut server) = (Accounts::default(), Server::default());
+    let mut kim = started(&mut accounts, &mut server, "kim@example.org").await;
+    for n in 0..=MOST_REMOVALS {
+        let mut device = accounts.device(&format!("p{n}@example.org")).await;
+        join(&mut server, &mut device);
+    }
+    server.catch_up(&mut kim);
+    assert_eq!(kim.members(&room()).len(), MOST_REMOVALS + 2);
+    kim.skew = 31 * 86_400;
+    let idle = [(1, Due::Idle { days: 30 })];
+    let c = carried(&mut server, &mut kim, &idle, true);
+    assert!(c.commit.is_some());
+    assert!(c.dues.is_empty());
+    assert_eq!(c.later, [1]);
+    assert_eq!(kim.members(&room()).len(), 2);
+    let c = carried(&mut server, &mut kim, &idle, true);
+    assert_eq!(c.dues, [1]);
+    assert_eq!(kim.members(&room()).len(), 1);
+}

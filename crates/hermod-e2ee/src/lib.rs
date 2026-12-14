@@ -65,7 +65,7 @@ use aes_siv::siv::Aes128Siv;
 use anyhow::{Context, anyhow, bail};
 use ed25519_dalek::{Signer, SigningKey};
 use hermod_proto::DeviceCert;
-use hermod_proto::due::{Backing, CommitBacking, SignedLeave};
+use hermod_proto::due::{Backing, CommitBacking, Due, DueRefusal, SignedLeave};
 use openmls::prelude::tls_codec::{Deserialize as _, Serialize as _};
 use openmls::prelude::*;
 use openmls_basic_credential::SignatureKeyPair;
@@ -300,6 +300,29 @@ pub enum Uncalled {
     /// A claim of idleness for a place whose keys this device saw change
     /// more recently than that.
     NotIdle,
+}
+
+/// Most bytes of backing one commit carries: the rest of the commit, and
+/// the GroupInfo beside it, stay well within [`hermod_proto::MAX_GROUP_MESSAGE`].
+const MOST_BACKING: usize = hermod_proto::MAX_GROUP_MESSAGE / 4;
+
+/// Which members a due names ([`Device::carry`]).
+type Whom = Box<dyn Fn(&Member) -> bool>;
+
+/// What [`Device::carry`] made of the dues it was given.
+#[derive(Debug, Default)]
+pub struct Carried {
+    /// The commit to send, if there is anything to do now.
+    pub commit: Option<Commit>,
+    /// The ids of the dues the commit carries out, for the server
+    /// ([`hermod_proto::RoomRequest::Commit`]).
+    pub dues: Vec<u64>,
+    /// Dues this device will not carry out, and why
+    /// ([`hermod_proto::RoomRequest::DueRefused`]).
+    pub refused: Vec<(u64, DueRefusal)>,
+    /// Dues that did not fit in this commit, or not wholly: carry them
+    /// again once the server takes it.
+    pub later: Vec<u64>,
 }
 
 /// A device that came into a group by a commit of its own, for the app
@@ -2716,6 +2739,215 @@ impl Device {
             commit: room.wrap(&commit.tls_serialize_detached()?),
             group_info: room.wrap_info(epoch + 1, &info.tls_serialize_detached()?),
         }))
+    }
+
+    /// Carries out the dues the server asked this device to carry
+    /// ([`hermod_proto::RoomEvent::Due`]), in one commit: the places they
+    /// call for go, each with its backing, and a due for a refresh renews
+    /// this device's keys, no more than once in
+    /// [`hermod_proto::due::REFRESH_FLOOR_SECONDS`]. A place is taken out
+    /// only on backing this device judges calls for it ([`Verdict`]); for
+    /// what only the app can tell, `check` says whether it does. Dues
+    /// with nothing to take out, or whose backing does not hold, are
+    /// refused with the reason. A commit takes out at most
+    /// [`hermod_proto::due::MOST_REMOVALS`] places, with backing of a size
+    /// a commit holds; what does not fit is left for later.
+    pub fn carry(
+        &mut self,
+        room: &RoomKey,
+        dues: &[(u64, Due)],
+        check: &dyn Fn(&Member, &Backing) -> bool,
+    ) -> anyhow::Result<Carried> {
+        use hermod_proto::due::{
+            LEAST_IDLE_DAYS, MOST_REMOVALS, REFRESH_FLOOR_SECONDS, Removal as Out,
+        };
+        let id = room.id();
+        let now = self.now();
+        let now_secs = u64::try_from(now).unwrap_or(0);
+        let mut carried = Carried::default();
+        let Device {
+            groups,
+            conn,
+            crypto,
+            ..
+        } = self;
+        let Some(g) = Self::load(groups, conn, crypto, &id).filter(|g| g.mls.is_active()) else {
+            carried.refused = dues
+                .iter()
+                .map(|(n, _)| (*n, DueRefusal::NotInGroup))
+                .collect();
+            return Ok(carried);
+        };
+        if g.pending.is_some() {
+            carried.later = dues.iter().map(|(n, _)| *n).collect();
+            return Ok(carried);
+        }
+        let group = g.mls.group_id().as_slice().to_vec();
+        let grp = base16ct::lower::encode_string(&group);
+        let own = g.mls.own_leaf_index();
+        let noted = places(conn, &g.mls);
+        let members: Vec<(Member, Option<Place>)> = g
+            .mls
+            .members()
+            .filter(|m| m.index != own)
+            .filter_map(|m| Member::check(&id, &m).map(|c| (c, noted.get(&place_of(&m)).copied())))
+            .collect();
+        let me = g.mls.own_leaf_node().and_then(|l| {
+            Member::check_credential(&id, l.credential(), l.signature_key().as_slice(), own.u32())
+        });
+        let refreshed_key = format!("refresh {grp}");
+        let refreshed: Option<i64> = block(get(conn, &refreshed_key))
+            .ok()
+            .flatten()
+            .and_then(|t| t.parse().ok());
+        let floor = i64::try_from(REFRESH_FLOOR_SECONDS).unwrap_or(i64::MAX);
+        let mut refresh = Vec::new();
+        let mut out: Vec<Out> = Vec::new();
+        let mut size: usize = 0;
+        for (n, due) in dues {
+            let account_of = |address: &str| {
+                let account = hermod_proto::account_key(address);
+                move |m: &Member| hermod_proto::account_key(&m.address) == account
+            };
+            let (whom, backing): (Whom, Backing) = match due {
+                Due::Rules => continue,
+                Due::Refresh => {
+                    if refreshed.is_some_and(|t| now < t.saturating_add(floor)) {
+                        carried.refused.push((*n, DueRefusal::NotYet));
+                    } else {
+                        refresh.push(*n);
+                    }
+                    continue;
+                }
+                Due::GuestEnded { account, accept } => {
+                    if !accept.ended(now_secs) {
+                        let reason = if accept.until() > now_secs {
+                            DueRefusal::NotYet
+                        } else {
+                            DueRefusal::TooOld
+                        };
+                        carried.refused.push((*n, reason));
+                        continue;
+                    }
+                    (
+                        Box::new(account_of(account)),
+                        Backing::GuestEnded {
+                            accept: accept.clone(),
+                        },
+                    )
+                }
+                Due::Banned { version } => {
+                    let me = me.clone();
+                    (
+                        Box::new(move |m: &Member| {
+                            me.as_ref().is_none_or(|me| !m.same_account(me))
+                        }),
+                        Backing::Rules { version: *version },
+                    )
+                }
+                Due::Kicked { action } => (
+                    Box::new(account_of(&action.action.account)),
+                    Backing::Kick {
+                        action: action.clone(),
+                    },
+                ),
+                Due::Devices { address, list } => (
+                    Box::new(account_of(address)),
+                    Backing::Devices {
+                        address: address.clone(),
+                        list: list.clone(),
+                    },
+                ),
+                Due::Left { leave } => {
+                    let leaf = leave.leaf;
+                    (
+                        Box::new(move |m: &Member| m.leaf == leaf),
+                        Backing::Left {
+                            leave: leave.clone(),
+                        },
+                    )
+                }
+                Due::Closed { closure } => (
+                    Box::new(account_of(&closure.account)),
+                    Backing::Closed {
+                        closure: closure.clone(),
+                    },
+                ),
+                Due::Idle { days } => {
+                    if *days < LEAST_IDLE_DAYS {
+                        carried.refused.push((*n, DueRefusal::BadBacking));
+                        continue;
+                    }
+                    (Box::new(|_: &Member| true), Backing::Idle { days: *days })
+                }
+            };
+            let candidates: Vec<&(Member, Option<Place>)> =
+                members.iter().filter(|(m, _)| whom(m)).collect();
+            if candidates.is_empty() {
+                carried.refused.push((*n, DueRefusal::TooOld));
+                continue;
+            }
+            let called: Vec<u32> = candidates
+                .iter()
+                .filter(|(m, place)| {
+                    match judge((&id, &group), m, place.as_ref(), Some(&backing), now) {
+                        Verdict::Called => true,
+                        Verdict::Check => check(m, &backing),
+                        Verdict::Uncalled(_) => false,
+                    }
+                })
+                .map(|(m, _)| m.leaf)
+                .filter(|leaf| !out.iter().any(|o| o.leaf == *leaf))
+                .collect();
+            if called.is_empty() {
+                let reason = if matches!(due, Due::Idle { .. }) {
+                    DueRefusal::NotYet
+                } else {
+                    DueRefusal::BadBacking
+                };
+                carried.refused.push((*n, reason));
+                continue;
+            }
+            let each = serde_json::to_vec(&backing)
+                .map(|b| b.len())
+                .unwrap_or(usize::MAX);
+            let mut whole = true;
+            for leaf in called {
+                if out.len() >= MOST_REMOVALS || size.saturating_add(each) > MOST_BACKING {
+                    whole = false;
+                    break;
+                }
+                size += each;
+                out.push(Out {
+                    leaf,
+                    backing: backing.clone(),
+                });
+            }
+            if whole {
+                carried.dues.push(*n);
+            } else {
+                carried.later.push(*n);
+            }
+        }
+        if out.is_empty() && refresh.is_empty() {
+            carried.dues.clear();
+            return Ok(carried);
+        }
+        let backing = CommitBacking {
+            dues: out,
+            refresh: !refresh.is_empty(),
+        };
+        if backing.refresh {
+            block(set(conn, &refreshed_key, &now.to_string()))?;
+        }
+        carried.commit = self.remove(room, &backing)?;
+        if carried.commit.is_some() {
+            carried.dues.extend(refresh);
+        } else {
+            carried.later.append(&mut carried.dues);
+            carried.later.extend(refresh);
+        }
+        Ok(carried)
     }
 
     /// What this device signs to leave the room's group, for any member to

@@ -33,8 +33,8 @@
 use serde::{Deserialize, Serialize};
 
 use crate::federation::ServerKey;
-use crate::keys::{self, SignedDeviceList};
-use crate::{JoinAccept, same_domain, split_address};
+use crate::keys::{self, DeviceList, SignedDeviceList};
+use crate::{JoinAccept, JoinNote, account_key, same_domain, split_address};
 
 /// Least seconds between two refreshes of a room's keys that one device
 /// carries out ([`Due::Refresh`]): a server that asks over and over
@@ -320,11 +320,58 @@ pub enum DueRefusal {
     /// This device is not in the group, or was not when it was called
     /// for.
     NotInGroup,
-    /// It is too old to act on.
+    /// It is too old to act on, or what it calls for is done already.
     TooOld,
     /// Not yet: a refresh within [`REFRESH_FLOOR_SECONDS`], or rules this
     /// device has not fetched.
     NotYet,
+}
+
+/// Why a device that came into a group on backing already used is taken
+/// out again ([`used_backing`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UsedBacking {
+    /// It joined with a guest pass whose time is over.
+    GuestEnded,
+    /// It joined on a ticket made before a kick of the account.
+    Kicked,
+    /// It is not on the newest list of its account's devices.
+    OffList,
+}
+
+/// Whether a device of `account`, `device` with signing key
+/// `device_key`, that came into a group with `note` at `now` by this
+/// device's clock, came in on backing already used: a guest acceptance
+/// whose time is over, a ticket made before one of `kicks` (those of the
+/// account this device holds), or while not on `newest`, its account's
+/// newest list of devices this device has seen. `None` for a join that
+/// uses nothing up.
+pub fn used_backing(
+    (account, device, device_key): (&str, &str, &[u8]),
+    note: &JoinNote,
+    now: u64,
+    kicks: &[ChannelAction],
+    newest: Option<&DeviceList>,
+) -> Option<UsedBacking> {
+    let account = account_key(account);
+    if note
+        .accept
+        .as_ref()
+        .is_some_and(|a| a.is_guest() && a.until() <= now)
+    {
+        return Some(UsedBacking::GuestEnded);
+    }
+    if let Some(ticket) = &note.ticket
+        && kicks.iter().any(|k| {
+            k.kind == ActionKind::Kick && account_key(&k.account) == account && ticket.made < k.at
+        })
+    {
+        return Some(UsedBacking::Kicked);
+    }
+    if newest.is_some_and(|l| account_key(&l.address) == account && !l.has(device, device_key)) {
+        return Some(UsedBacking::OffList);
+    }
+    None
 }
 
 /// What backs one removal in a commit.
@@ -634,6 +681,102 @@ mod tests {
             refresh: false,
         };
         assert_eq!(CommitBacking::from_bytes(&many.to_bytes()), None);
+    }
+
+    /// A join on a pass that is over, a ticket from before a kick, or a
+    /// device off its account's list uses backing up; others do not.
+    #[test]
+    fn a_join_on_used_backing_is_refused() {
+        use crate::keys::DeviceEntry;
+        let accept = |seconds, at| JoinAccept {
+            address: "sam@example.org".into(),
+            ticket: vec![1],
+            seconds,
+            listener: false,
+            at,
+            signature: Vec::new(),
+            proof: Vec::new(),
+        };
+        let note = |accept, made: Option<u64>| JoinNote {
+            ticket: made.map(|made| crate::TicketRecord {
+                hash: vec![1],
+                key: vec![2],
+                label: None,
+                expires_in: None,
+                uses: None,
+                guest: None,
+                listener: false,
+                by: "kim@example.org".into(),
+                made,
+                signature: Vec::new(),
+            }),
+            accept,
+        };
+        let sam = ("Sam@example.org", "d1", &[3; 32][..]);
+        let used = |note: &JoinNote, kicks: &[ChannelAction], list| {
+            used_backing(sam, note, 10_000, kicks, list)
+        };
+        // A guest pass: in its time, and after.
+        assert_eq!(
+            used(&note(Some(accept(3600, 9_000)), None), &[], None),
+            None
+        );
+        assert_eq!(
+            used(&note(Some(accept(3600, 5_000)), None), &[], None),
+            Some(UsedBacking::GuestEnded)
+        );
+        // Not a guest pass at all.
+        assert_eq!(used(&note(Some(accept(0, 5_000)), None), &[], None), None);
+        // A ticket made before a kick of the account, and after one.
+        let kick = |at, account: &str| ChannelAction {
+            account: account.into(),
+            at,
+            ..action(ActionKind::Kick)
+        };
+        assert_eq!(
+            used(
+                &note(None, Some(100)),
+                &[kick(200, "sam@example.org")],
+                None
+            ),
+            Some(UsedBacking::Kicked)
+        );
+        assert_eq!(
+            used(
+                &note(None, Some(300)),
+                &[kick(200, "sam@example.org")],
+                None
+            ),
+            None
+        );
+        assert_eq!(
+            used(
+                &note(None, Some(100)),
+                &[kick(200, "kim@example.org")],
+                None
+            ),
+            None
+        );
+        let keep = ChannelAction {
+            kind: ActionKind::KeepGuest,
+            ..kick(200, "sam@example.org")
+        };
+        assert_eq!(used(&note(None, Some(100)), &[keep], None), None);
+        // The account's newest list, with this device and without.
+        let list = |devices: Vec<DeviceEntry>| DeviceList {
+            address: "sam@example.org".into(),
+            version: 2,
+            devices,
+        };
+        let on = list(vec![DeviceEntry {
+            device: "d1".into(),
+            key: vec![3; 32],
+        }]);
+        assert_eq!(used(&JoinNote::default(), &[], Some(&on)), None);
+        assert_eq!(
+            used(&JoinNote::default(), &[], Some(&list(Vec::new()))),
+            Some(UsedBacking::OffList)
+        );
     }
 
     /// Every due is JSON the apps read.
