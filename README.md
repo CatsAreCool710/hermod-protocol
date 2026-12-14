@@ -1,19 +1,19 @@
-# Heimdall protocol
+# Hermod protocol
 
-The parts of Heimdall that the server and every client share, kept in one
+The parts of Hermod that the server and every client share, kept in one
 place so they cannot drift apart. The server and client repositories include
 this one as a git submodule at `protocol/`.
 
-Heimdall is a privacy-first push-to-talk app: channels and contacts, live
+Hermod is a privacy-first push-to-talk app: channels and contacts, live
 voice with talk tones, and a server you can host yourself. All talk is
 end-to-end encrypted, so the server cannot hear or read what is said.
 
 ## Very experimental
 
-Heimdall is very experimental. Its encryption and login code have not
+Hermod is very experimental. Its encryption and login code have not
 had an independent security audit. Do not rely on it yet to keep
 anything private or to reach anyone when it matters. It is written with
-AI help; see [How Heimdall is made](#how-heimdall-is-made).
+AI help; see [How Hermod is made](#how-hermod-is-made).
 
 ## Layout
 
@@ -39,7 +39,7 @@ AI help; see [How Heimdall is made](#how-heimdall-is-made).
 Everyone has an address, `name@domain`, where the domain comes from the
 server's config file. The server does not have to run on that domain: users
 can be `kim@example.net` while the server lives on
-`heimdall.example.net`. Clients find it through
+`hermod.example.net`. Clients find it through
 `https://example.net/.well-known/hermod`, which names the server's QUIC
 port and certificate and its WebSocket fallback, so users only type their
 address. Channel rules are signed by the channel's Owners and Admins with their own
@@ -63,9 +63,9 @@ cargo test --workspace
 The encryption tests run several devices against a stand-in for the
 server's ordering.
 
-## How Heimdall is made
+## How Hermod is made
 
-Much of Heimdall's code and documentation is written with AI coding tools,
+Much of Hermod's code and documentation is written with AI coding tools,
 mainly Claude, directed by its maintainer, a programmer who uses a screen
 reader every day. The maintainer reviews the AI's changes before they go in,
 and changes are formatted, linted and tested on Windows and Linux before
@@ -84,9 +84,9 @@ hard feelings.
 ## License
 
 The protocol crates are under the Apache License, version 2.0
-([LICENSE](LICENSE)), so anyone may build their own Heimdall client or
+([LICENSE](LICENSE)), so anyone may build their own Hermod client or
 server on them, open or closed, keeping the copyright and license
-notices. The Heimdall server and apps are under the GNU Affero General
+notices. The Hermod server and apps are under the GNU Affero General
 Public License, version 3.
 
 ## Contributing

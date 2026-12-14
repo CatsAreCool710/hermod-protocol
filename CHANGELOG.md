@@ -1,10 +1,10 @@
 # Changelog
 
-What changed in each release of the Heimdall protocol, the wire protocol and end-to-end encryption that the server and the apps share. Each version starts with Breaking changes, what stops working with apps or servers of the version before, and Upgrading, what to do when moving to it, when it has any. Its changes are then grouped as Added, Changed, Removed, Fixed and Security, in the style of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), one line each, for the people building a server or an app on it; the [documentation](docs/index.md) has the details. The first release has no version before it, so its entry describes what the protocol does, grouped by subject. Versions follow [Semantic Versioning](https://semver.org); the protocol version on the wire is separate, and is 1.
+What changed in each release of the Hermod protocol, the wire protocol and end-to-end encryption that the server and the apps share. Each version starts with Breaking changes, what stops working with apps or servers of the version before, and Upgrading, what to do when moving to it, when it has any. Its changes are then grouped as Added, Changed, Removed, Fixed and Security, in the style of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), one line each, for the people building a server or an app on it; the [documentation](docs/index.md) has the details. The first release has no version before it, so its entry describes what the protocol does, grouped by subject. Versions follow [Semantic Versioning](https://semver.org); the protocol version on the wire is separate, and is 1.
 
 ## [0.1.0] Unreleased
 
-This is the first release of the Heimdall protocol.
+This is the first release of the Hermod protocol.
 
 Data from development builds is not supported.
 

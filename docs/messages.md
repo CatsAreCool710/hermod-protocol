@@ -1,6 +1,6 @@
 # Message reference
 
-Every message that a Heimdall app and a server send each other, and
+Every message that a Hermod app and a server send each other, and
 that two servers send each other, with every field. The Rust types in
 `crates/hermod-proto` define them, and each section names its type.
 [The wire protocol](protocol.md) and [Federation](federation.md) say

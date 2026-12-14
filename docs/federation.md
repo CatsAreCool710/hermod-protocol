@@ -33,7 +33,7 @@ Null, or missing, where federation is off. Otherwise:
 
 | Field | Meaning |
 |-------|---------|
-| `endpoint` | The base URL of the server-to-server API, such as `https://heimdall.example.org/s2s/1`. |
+| `endpoint` | The base URL of the server-to-server API, such as `https://hermod.example.org/s2s/1`. |
 | `keys` | The server's signing keys, newest first: each `{ id, key, expires }`, with `key` an Ed25519 public key (base64url) and `expires` in seconds since 1970. |
 | `revoked` | Keys that must no longer be accepted: each `{ id, at }`. Listed for at least 30 days. |
 | `quic` | Where the server takes the voice link, QUIC between servers: `port`, `host` and `cert_sha256`, as for apps. Missing when the server takes no QUIC: nobody talks across servers with it then. |

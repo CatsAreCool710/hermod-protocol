@@ -1,12 +1,12 @@
-# Heimdall protocol documentation
+# Hermod protocol documentation
 
-The protocol repository holds what the Heimdall server and every app
+The protocol repository holds what the Hermod server and every app
 share: the wire protocol, password logins and end-to-end encryption. These
 documents describe the design. The server and client repositories each
 include this repository as a git submodule at `protocol/`, and have their
 own documentation for running a server and using the apps.
 
-Heimdall is very experimental. Its encryption and login code have not
+Hermod is very experimental. Its encryption and login code have not
 had an independent security audit.
 See the [README](../README.md#very-experimental).
 
@@ -19,7 +19,7 @@ See the [README](../README.md#very-experimental).
   every kind of link.
 - [Logging in](login.md): passwords with OPAQUE, second factors,
   passkeys, and letting an app or a browser in from another device.
-- [How Heimdall encrypts talk](encryption.md): MLS groups, SFrame audio,
+- [How Hermod encrypts talk](encryption.md): MLS groups, SFrame audio,
   devices and recovery, safety words, profiles (display names and status
   messages), who can hear, channels and their moderation, messages and
   stored history.

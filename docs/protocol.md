@@ -1,6 +1,6 @@
 # The wire protocol
 
-How a Heimdall app talks to its server: how it finds the server, the two
+How a Hermod app talks to its server: how it finds the server, the two
 transports, how messages are framed, and the families of messages it
 sends and receives. The Rust types in `crates/hermod-proto`, which the
 server and the apps both use, define them. The
@@ -125,7 +125,7 @@ saying where the server for that domain is.
 | Field | Meaning |
 |-------|---------|
 | `domain` | The domain the document is for. |
-| `websocket` | The WebSocket URL, such as `wss://heimdall.example.org/ws`. |
+| `websocket` | The WebSocket URL, such as `wss://hermod.example.org/ws`. |
 | `protocol` | The protocol version. An app refuses a server whose version is not its own. |
 | `server` | The server software's name and version. |
 | `name` | What the server's Owners call it, or null when they gave it no name. |
@@ -416,7 +416,7 @@ turn.
 - **Push watches** on a room, under a random name.
 
 How the encryption inside rooms works is in
-[how Heimdall encrypts talk](encryption.md); what the server learns from
+[how Hermod encrypts talk](encryption.md); what the server learns from
 all this is in the [privacy design](privacy.md).
 
 ### Reports

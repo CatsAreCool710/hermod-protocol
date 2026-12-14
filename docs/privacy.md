@@ -1,6 +1,6 @@
 # Privacy design
 
-Heimdall is built so that the people running a server cannot hear what is
+Hermod is built so that the people running a server cannot hear what is
 said or read what is kept for you: audio, invites, your lists and your
 keys are end-to-end encrypted. The server does
 know who has an account, which conversations they are in and when they
@@ -285,7 +285,7 @@ server can do its job with:
 That is about what is **stored**. While a text or voice message is being sent,
 the server knows which connection it comes from, as it must to pass it on
 (see What the server sees). A server that set out to write that down
-could; Heimdall's server does not, and what it stores cannot be used to
+could; Hermod's server does not, and what it stores cannot be used to
 work it out later.
 
 ## Push notifications

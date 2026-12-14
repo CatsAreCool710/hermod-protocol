@@ -1,4 +1,4 @@
-# Working on Heimdall protocol
+# Working on Hermod protocol
 
 ## Setting up
 
@@ -78,7 +78,7 @@ The wire protocol has its own number, `PROTOCOL_VERSION` in
 `crates/hermod-proto`. Raise it for any change an older server or client
 would misread, and say so with a `!` in the commit.
 
-This repository is a submodule of hermod-server and heimdall-client.
+This repository is a submodule of hermod-server and hermod-client.
 Commit and push a change here first; then, in each of those, move the
 submodule to it (`git -C protocol pull`, then commit `protocol` as
 `build(protocol): ...`), and push. Dependabot also proposes these updates.
@@ -91,7 +91,7 @@ GitHub releases, since the server and the apps pin a commit of it as a
 submodule rather than a published version.
 
 CI builds the source release on every push: `scripts/source-archive.sh`
-makes `dist/heimdall-protocol-VERSION-src.tar.gz` and its SHA-256, the
+makes `dist/hermod-protocol-VERSION-src.tar.gz` and its SHA-256, the
 same bytes for the same commit.
 
 ### The changelog
@@ -136,8 +136,8 @@ updates as pull requests into `dev` each week.
 
 ## Using AI tools
 
-Heimdall itself is written with a lot of help from AI coding tools; see the
-[README](README.md#how-heimdall-is-made). Contributions made with them are
+Hermod itself is written with a lot of help from AI coding tools; see the
+[README](README.md#how-hermod-is-made). Contributions made with them are
 welcome too, on the same terms as any other:
 
 - Say in the pull request that you used one, and which.

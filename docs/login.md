@@ -1,6 +1,6 @@
 # Logging in
 
-How people and apps prove who they are to a Heimdall server. Everything
+How people and apps prove who they are to a Hermod server. Everything
 here is optional except the password, and even that can be skipped once a
 passkey or another logged-in device is set up.
 

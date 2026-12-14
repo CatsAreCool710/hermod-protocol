@@ -1,4 +1,4 @@
-# How Heimdall encrypts talk
+# How Hermod encrypts talk
 
 All audio and text is end-to-end encrypted: sealed on the sender's device
 and opened only on the other members' devices. The server passes it on
@@ -216,7 +216,7 @@ have an identity key the members would accept.
 
 ### Who may take whom out
 
-MLS lets any member propose and commit a removal. Heimdall limits what
+MLS lets any member propose and commit a removal. Hermod limits what
 that achieves, without letting groups split:
 
 - Every device applies every commit the server ordered that passes the
@@ -366,7 +366,7 @@ Keys are kept per account in a SQLite database in the app's data folder,
 through `openmls_sqlx_storage`: the account secret, the device key and
 the group secrets. Only one app opens a database at a time (SQLite's
 exclusive locking); a second is told the account is open in another
-Heimdall app. Deleted secrets (the account secret, groups that are left,
+Hermod app. Deleted secrets (the account secret, groups that are left,
 old epochs' secrets) are overwritten with zeros in the database
 (`secure_delete`), and the write-ahead log, which still holds earlier
 copies, is written back and emptied right after, so forward secrecy is
@@ -1060,7 +1060,7 @@ them.
 - Text messages and notes (talk, presence, status, nudges) are not
   deniable: anyone they were sent to can show a
   third party, with the signatures, that your account's device sent them.
-  Voice is deniable: any member holds the keys that made it. Heimdall adds
+  Voice is deniable: any member holds the keys that made it. Hermod adds
   nothing that proves authorship, and abuse reports carry no signatures.
   This is revisited if a deniability extension for MLS becomes a
   standard.

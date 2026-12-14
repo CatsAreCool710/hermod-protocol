@@ -1,7 +1,7 @@
-# Notes for AI coding agents: Heimdall protocol
+# Notes for AI coding agents: Hermod protocol
 
 Read [README.md](README.md) and [CONTRIBUTING.md](CONTRIBUTING.md) first.
-This file adds what an agent needs most often. Heimdall is a privacy-first,
+This file adds what an agent needs most often. Hermod is a privacy-first,
 end-to-end encrypted push-to-talk system, and very experimental.
 
 ## Layout
@@ -16,7 +16,7 @@ end-to-end encrypted push-to-talk system, and very experimental.
   HERMOD_BUILD_INFO etc.; dev builds unless HERMOD_RELEASE=1.
 - `docs/`: the protocol reference, `encryption.md` and `privacy.md`.
 
-hermod-server and heimdall-client include this repository as a submodule
+hermod-server and hermod-client include this repository as a submodule
 at `protocol/`. A change here lands here first, then each of them moves its
 pin; keep the three building together.
 
@@ -52,7 +52,7 @@ what the server sees or what is encrypted, `privacy.md` and
 - **One protocol version.** The protocol version stays 1 and there are no
   compatibility shims: change the format and the code together.
 - **Names in examples and tests.** Only `example.org`, `example.net`,
-  `*.example`, `heimdall.test` and other reserved names, and test people
+  `*.example`, `hermod.test` and other reserved names, and test people
   such as Kim, Sam and Ana. Never real domains, real people, personal
   details or local paths. Do not name or compare with other apps or
   products.
