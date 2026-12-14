@@ -346,6 +346,8 @@ stays as it was. The server checks every value:
 | `history` | `text_days` up to 3,650, `text_count` up to 1,000,000 a conversation, `voice_hours` up to 8,760, `voice_count` up to 100,000 a conversation. Zero keeps none. |
 | `invites` | `members` (whether every account may invite, one person per invitation), `days` (1 to 365) and `per_member` (at most 1,000 waiting at once). |
 | `announcement_days` | 1 to 365. |
+| `refresh_hours` | Hours between refreshes of the keys of a room where something was said ([dues](#dues), `refresh`): 4 to 168 (`LEAST_REFRESH_HOURS`, `MOST_REFRESH_HOURS`). The default is 24. |
+| `idle_days` | Days a device may be idle in a room's group before it is taken out (`idle`): 30 to 365 (`LEAST_IDLE_DAYS`, `MOST_IDLE_DAYS`). The default is 90. |
 | `channels` | Who may make public and invite-only channels (`public` and `private`: `everyone`, `staff`, `admins` or `nobody`). The most public and invite-only channels one account may have (`per_account`, `private_per_account`), and the most members of one public or invite-only channel (`public_members`, `private_members`): 0 for no limit, at most 100,000. `auto_join`: at most 20 public channels. |
 
 What could break the server or expose it, such as its domain, addresses,

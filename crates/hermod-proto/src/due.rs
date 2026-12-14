@@ -46,6 +46,16 @@ pub const REFRESH_FLOOR_SECONDS: u64 = 4 * 3600;
 /// used, so one that is used is never idle by this measure.
 pub const LEAST_IDLE_DAYS: u32 = 30;
 
+/// Most days a server may let a device be idle before it is taken out
+/// ([`crate::ServerSettings::idle_days`]).
+pub const MOST_IDLE_DAYS: u32 = 365;
+
+/// Fewest and most hours between refreshes of a room's keys a server
+/// may ask for ([`crate::ServerSettings::refresh_hours`]): from
+/// [`REFRESH_FLOOR_SECONDS`] to a week.
+pub const LEAST_REFRESH_HOURS: u32 = (REFRESH_FLOOR_SECONDS / 3600) as u32;
+pub const MOST_REFRESH_HOURS: u32 = 7 * 24;
+
 /// Most seconds between the time one of a channel's staff signs an
 /// action ([`ChannelAction::at`]) and the clock of the server that takes
 /// it. Members' devices take an action whenever it reaches them: it is

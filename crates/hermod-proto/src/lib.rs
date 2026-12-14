@@ -4800,6 +4800,14 @@ pub struct ServerSettings {
     pub announcement_days: u32,
     /// Who makes channels, how many, how big, and which everyone joins.
     pub channels: ChannelRules,
+    /// Hours between refreshes of the keys of a room where something was
+    /// said, from [`due::LEAST_REFRESH_HOURS`] to
+    /// [`due::MOST_REFRESH_HOURS`] ([`due::Due::Refresh`]).
+    pub refresh_hours: u32,
+    /// Days a device may be idle in a room's group before it is taken
+    /// out, from [`due::LEAST_IDLE_DAYS`] to [`due::MOST_IDLE_DAYS`]
+    /// ([`due::Due::Idle`]).
+    pub idle_days: u32,
 }
 
 /// Server invitations: codes that let someone sign up from the apps even
@@ -4853,6 +4861,20 @@ impl ServerSettings {
         }
         if !(1..=365).contains(&self.announcement_days) {
             return Err("announcements can be kept from 1 to 365 days".into());
+        }
+        if !(due::LEAST_REFRESH_HOURS..=due::MOST_REFRESH_HOURS).contains(&self.refresh_hours) {
+            return Err(format!(
+                "keys can be refreshed every {} to {} hours",
+                due::LEAST_REFRESH_HOURS,
+                due::MOST_REFRESH_HOURS
+            ));
+        }
+        if !(due::LEAST_IDLE_DAYS..=due::MOST_IDLE_DAYS).contains(&self.idle_days) {
+            return Err(format!(
+                "an idle device can be taken out after {} to {} days",
+                due::LEAST_IDLE_DAYS,
+                due::MOST_IDLE_DAYS
+            ));
         }
         if let Some(name) = &self.name
             && server_name(name)? != Some(name.clone())
@@ -4925,6 +4947,12 @@ impl ServerSettings {
         if let Some(v) = change.announcement_days {
             next.announcement_days = v;
         }
+        if let Some(v) = change.refresh_hours {
+            next.refresh_hours = v;
+        }
+        if let Some(v) = change.idle_days {
+            next.idle_days = v;
+        }
         let c = &mut next.channels;
         if let Some(v) = change.public_channels {
             c.public = v;
@@ -4982,6 +5010,10 @@ pub struct SettingsChange {
     pub invites_per_member: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub announcement_days: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refresh_hours: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub idle_days: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub public_channels: Option<ChannelMakers>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -5596,6 +5628,40 @@ mod settings_tests {
             },
             announcement_days: 7,
             channels: ChannelRules::default(),
+            refresh_hours: 24,
+            idle_days: 90,
+        }
+    }
+
+    #[test]
+    fn key_times_change_within_bounds() {
+        let next = settings()
+            .changed(&SettingsChange {
+                refresh_hours: Some(4),
+                idle_days: Some(365),
+                ..SettingsChange::default()
+            })
+            .unwrap();
+        assert_eq!((next.refresh_hours, next.idle_days), (4, 365));
+        for change in [
+            SettingsChange {
+                refresh_hours: Some(3),
+                ..SettingsChange::default()
+            },
+            SettingsChange {
+                refresh_hours: Some(7 * 24 + 1),
+                ..SettingsChange::default()
+            },
+            SettingsChange {
+                idle_days: Some(29),
+                ..SettingsChange::default()
+            },
+            SettingsChange {
+                idle_days: Some(366),
+                ..SettingsChange::default()
+            },
+        ] {
+            assert!(settings().changed(&change).is_err(), "{change:?}");
         }
     }
 
