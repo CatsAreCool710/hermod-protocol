@@ -1010,9 +1010,15 @@ fn judge(
                 && accept.holds(room, &target.identity_key)
                 && accept.ended(now_secs)
         }
-        Backing::Devices { address, list } => list.open(&target.identity_key).is_some_and(|l| {
-            theirs(address) && theirs(&l.address) && !l.has(&target.device, &target.device_key)
-        }),
+        // A list under the place's own identity key must leave the place
+        // out. One under another key is the account's after a change of
+        // keys: the app checks it against the key it holds for them.
+        Backing::Devices { address, list } => match list.open(&target.identity_key) {
+            Some(l) => {
+                theirs(address) && theirs(&l.address) && !l.has(&target.device, &target.device_key)
+            }
+            None => theirs(address),
+        },
         Backing::Left { leave } => {
             return if leave.leaf == target.leaf && leave.holds(room, group, &target.device_key) {
                 Verdict::Called

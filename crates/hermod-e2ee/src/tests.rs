@@ -2360,6 +2360,47 @@ async fn each_removal_is_judged_by_what_backs_it() {
         Some(devices(without)),
     );
     assert_eq!(r.verdict, Verdict::Check);
+    // A list under another key: the account's after a change of keys,
+    // for the app to check against the key it holds for them. Never for
+    // another account.
+    let new_keys = AccountSecret::generate();
+    let sam = newcomer(
+        &mut accounts,
+        &mut server,
+        (&mut kim, &mut bo),
+        "sam6@example.org",
+    )
+    .await;
+    let leaf = leaf_of(&mut bo, &sam);
+    let r = taken_out(
+        &mut server,
+        (&mut kim, &mut bo),
+        leaf,
+        Some(devices(new_keys.sign_device_list(
+            "sam6@example.org",
+            4,
+            Vec::new(),
+        ))),
+    );
+    assert_eq!(r.verdict, Verdict::Check);
+    let sam = newcomer(
+        &mut accounts,
+        &mut server,
+        (&mut kim, &mut bo),
+        "sam6@example.org",
+    )
+    .await;
+    let leaf = leaf_of(&mut bo, &sam);
+    let r = taken_out(
+        &mut server,
+        (&mut kim, &mut bo),
+        leaf,
+        Some(Backing::Devices {
+            address: "eve@example.org".into(),
+            list: new_keys.sign_device_list("eve@example.org", 4, Vec::new()),
+        }),
+    );
+    assert_eq!(r.verdict, Verdict::Uncalled(Uncalled::BadBacking));
 
     // A guest's own acceptance, once its time is over.
     let sam = newcomer(

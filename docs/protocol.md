@@ -528,7 +528,7 @@ What a `due` says, and what backs a removal it calls for:
 | `banned` (`version`) | The channel's signed rules at that version | The devices of the accounts the rules ban |
 | `rules` | Nothing comes out | A device fetches the newest rules and staff list before it acts on any later due |
 | `kicked` (`action`) | A `SignedChannelAction` of kind `kick` by one of the channel's staff above the account | The account's devices that were in the group at the action's epoch |
-| `devices` (`address`, `list`) | The account's own signed list of its devices | Its devices that are not on the list |
+| `devices` (`address`, `list`) | The account's own signed list of its devices, under the identity key the member holds for it | Its devices that are not on the list, and its places under an older key after a change of keys |
 | `left` (`leave`) | A `SignedLeave`, by the leaving device's own key | That device's place |
 | `closed` (`closure`) | A `ServerAccountClosure`, by the server of the account's own domain | The account's devices |
 | `idle` (`days`) | The committer's own record of how long each place's keys stayed unchanged, at least 30 days | Places idle that long |
