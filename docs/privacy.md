@@ -172,6 +172,11 @@ connection it is.
   the encrypted group meanwhile. Only what everyone can check (the
   directory, device lists and a channel's rules) takes a device out of a
   group.
+- The same holds for everyone in your channels, contact or not: the app
+  remembers their identity keys in your saved lists, which the server
+  cannot read, and says so in each channel where they are when one
+  changes. You can compare safety words with any of them, from **Who can
+  hear**, without adding them as a contact.
 - Removing a contact closes your room with them, and the account moves
   to a new profile key (see [Profiles](#profiles)), so they cannot read
   what your profile says from then on.

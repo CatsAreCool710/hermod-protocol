@@ -220,6 +220,21 @@ device sends nothing to the room and plays nothing of theirs until you
 accept the new key (see
 [Contacts and verification](privacy.md#contacts-and-verification)).
 
+Members' keys are pinned like contacts'. A device pins the identity key
+of every account it sees in a channel's group, in the saved lists, so
+every device of the account shares the pins and a restart forgets none:
+the newest 4,096 accounts, the one used longest ago going first, with
+contacts kept apart. A key is pinned as the first 16 bytes of its
+SHA-256. When the directory gives another key for a pinned account, the
+app says so in every channel where the account is, and warns before its
+user next talks in an invite-only one. A member the user verified by
+safety words, contact or not, is held to the key verified, as a verified
+contact is. The server answers the directory, so without pins it could
+publish a new key for an account it hosts, come into a channel as that
+account, and be taken for it in silence; with them it is said. The first
+key seen for an account is still taken on trust (see [Safety
+words](#safety-words)).
+
 Before applying any commit, a device checks it:
 
 - the credential of the member who made it must carry a device
@@ -565,10 +580,11 @@ one it has.
   device's certificate.
 - Everyone else counts a device as the account's only if it is on the
   newest list they have seen for that account. Their apps remember the
-  highest version seen and refuse an older list. For contacts, and for
-  the account's own list, they remember it in the saved lists, so on
-  every device and after a restart. For other members of a channel,
-  they remember it for as long as the app runs.
+  highest version seen and refuse an older list. For contacts, for the
+  members of channels, whose keys are pinned (see [Who
+  belongs](#who-belongs)), and for the account's own list, they remember
+  it in the saved lists, so on every device and after a restart. A list
+  under a new identity key starts its own count.
 - A device that is not on the list, or an account with no list, has no
   place in any group: members take it out.
 - So the server cannot keep a removed device in a conversation, or bring
@@ -632,8 +648,9 @@ audit record.
 
 ## Safety words
 
-Two contacts can check that nobody sits between them by comparing safety
-words. Each account has a fingerprint: SHA-512 over its identity key and
+Two people can check that nobody sits between them by comparing safety
+words: two contacts, or two members of a channel, who need not be
+contacts. Each account has a fingerprint: SHA-512 over its identity key and
 its address (as a labeled, length-prefixed structure), then 5,200 more
 rounds of SHA-512 over the result and the key. The first 128 bits are
 written as twelve words, the way BIP39 writes a recovery key: 2,048
@@ -1268,10 +1285,6 @@ the app opens them.
   account. The device list stops the server alone from keeping a removed
   device. For a device that may be in the wrong hands, change the
   account's keys.
-- For a channel member who is not a contact, the newest device list
-  version seen is remembered only while the app runs. After a restart,
-  the server could hand out an older list of theirs once, with a device
-  they had removed, until a newer one is seen.
 - A member who was away while a channel's staff changed, and comes back
   after the channel also moved to a new key, cannot check the move. The
   old room no longer has the staff lists that lead from the staff they
