@@ -2205,6 +2205,13 @@ async fn each_removal_is_judged_by_what_backs_it() {
     let leave = sam.sign_leave(&room()).expect("in the group");
     let leaf = leaf_of(&mut bo, &sam);
     assert_eq!(leave.leaf, leaf);
+    // The group and epoch a staff action is bound to are the group's.
+    let (group, epoch) = bo.group_epoch(&room()).unwrap();
+    assert_eq!(
+        (group.as_slice(), epoch),
+        (leave.group.as_slice(), sam.epoch(&room()).unwrap())
+    );
+    assert_eq!(kim.group_epoch("another room"), None);
     let others = bo.sign_leave(&room()).unwrap();
     let wrong = SignedLeave { leaf, ..others };
     let r = taken_out(

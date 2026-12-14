@@ -2239,6 +2239,15 @@ impl Device {
             .map(|g| g.mls.epoch().as_u64())
     }
 
+    /// The group's id and the epoch we are in, if we are in the room's
+    /// group: what a staff member's [`hermod_proto::due::SignedChannelAction`]
+    /// is bound to ([`crate::AccountSecret::sign_channel_action`]).
+    pub fn group_epoch(&mut self, room: &str) -> Option<(Vec<u8>, u64)> {
+        self.group(room)
+            .filter(|g| g.mls.is_active())
+            .map(|g| (g.mls.group_id().as_slice().to_vec(), g.mls.epoch().as_u64()))
+    }
+
     /// Whether we are in the group and the server agrees, so audio can go
     /// out to it.
     pub fn is_ready(&mut self, room: &str) -> bool {
