@@ -316,6 +316,78 @@ async fn devices_that_should_go_are_taken_out() {
     hears(&mut kim, &mut back);
 }
 
+/// The server answers a device's changes in the order they came, and
+/// passes others' changes on as it takes them, so one that beat a change
+/// of this device's can come before the answer to it. Here Kim and Bo
+/// both take Sam out, Kim's change is taken, and Bo hears of it before
+/// the server's answer to its own. Bo renews its keys whenever it can,
+/// as the app does after each change. Before, Bo could renew at once.
+/// The answer that turned its first change away then dropped the
+/// renewal, which the server had taken; the next renewal was made, and
+/// the answer that took the first renewal merged that one, which the
+/// server never took. Bo's group split from Kim's at the same epoch, and
+/// neither read the other again.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_answer_is_never_taken_for_a_later_change() {
+    let (mut accounts, mut server) = (Accounts::default(), Server::default());
+    let mut kim = started(&mut accounts, &mut server, "kim@example.org").await;
+    let mut bo = accounts.device("bo@example.org").await;
+    join(&mut server, &mut bo);
+    let mut sam = accounts.device("sam@example.org").await;
+    join(&mut server, &mut sam);
+    server.catch_up(&mut kim);
+    server.catch_up(&mut bo);
+    let sam_device = sam.id().to_string();
+    let keep = |m: &Member| m.device != sam_device;
+    // The server's answers to Bo, in order: the epoch it took a change
+    // into, or none for one it turned away.
+    let mut answers = std::collections::VecDeque::new();
+    let renew =
+        |bo: &mut Device, server: &mut Server, answers: &mut std::collections::VecDeque<_>| {
+            if let Some(c) = bo.update(&lobby()).unwrap() {
+                answers.push_back(server.commit(&c));
+            }
+        };
+
+    let from_bo = bo.tidy(&lobby(), &keep).unwrap().expect("a commit");
+    let from_kim = kim.tidy(&lobby(), &keep).unwrap().expect("a commit");
+    kim.accepted(&room(), server.commit(&from_kim).unwrap())
+        .unwrap();
+    answers.push_back(server.commit(&from_bo));
+    assert_eq!(
+        bo.apply(&lobby(), from_kim.epoch, &from_kim.commit)
+            .unwrap(),
+        Applied::Merged
+    );
+    renew(&mut bo, &mut server, &mut answers);
+    assert!(
+        bo.is_waiting(&room()),
+        "the answer to its change is to come"
+    );
+    // The answer that turns Bo's first change away.
+    assert_eq!(answers.pop_front(), Some(None));
+    bo.rejected(&room());
+    renew(&mut bo, &mut server, &mut answers);
+    while let Some(answer) = answers.pop_front() {
+        match answer {
+            Some(epoch) => bo.accepted(&room(), epoch).unwrap(),
+            None => bo.rejected(&room()),
+        }
+    }
+
+    // Kim follows what the server took, and the two see one group.
+    server.catch_up(&mut kim);
+    assert_eq!(kim.epoch(&room()), bo.epoch(&room()));
+    let now = 1_000_000;
+    let mark = kim.seal_epoch_mark(&lobby(), now).unwrap();
+    assert_eq!(
+        bo.open_epoch_mark(&lobby(), &mark, now).unwrap().1,
+        GroupView::Same
+    );
+    hears(&mut kim, &mut bo);
+    hears(&mut bo, &mut kim);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_device_that_joins_again_drops_its_old_place() {
     let (mut accounts, mut server) = (Accounts::default(), Server::default());

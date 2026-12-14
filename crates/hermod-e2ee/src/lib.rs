@@ -310,6 +310,15 @@ enum Pending {
     Join,
     /// We committed a change that waits to be applied.
     Commit,
+    /// We committed a change, and another for the same epoch came
+    /// first: this device applied that one and dropped its own. The
+    /// server's answer to ours, which turns it away, is still to come.
+    /// The server answers a connection's requests in the order they
+    /// came, so until that answer is here no other change of ours may
+    /// wait for one: the answer would be taken for the later change's,
+    /// which this device would then drop, or merge though the server
+    /// took another, and its group would split from everyone else's.
+    Superseded,
 }
 
 /// The audio keys of one epoch, and who was where in the group then.
@@ -2468,6 +2477,10 @@ impl Device {
             ..
         } = self;
         let g = Self::load(groups, conn, crypto, room).ok_or_else(|| anyhow!("not in the room"))?;
+        if g.pending == Some(Pending::Superseded) {
+            g.pending = None;
+            bail!("the server took a change of ours after another for the same epoch");
+        }
         // A commit takes the group one epoch on; a join is already there.
         let ours = g.mls.epoch().as_u64() + (g.pending == Some(Pending::Commit)) as u64;
         if ours != epoch {
@@ -2492,7 +2505,7 @@ impl Device {
                 set_current_group(conn, room, &new)?;
                 clear_unconfirmed(conn, room)?;
             }
-            None => {}
+            Some(Pending::Superseded) | None => {}
         }
         g.refresh_keys(room, crypto);
         archive(conn, room, g);
@@ -2521,6 +2534,7 @@ impl Device {
                 g.pending = None;
                 let _ = g.mls.clear_pending_commit(&Storage::new(conn));
             }
+            Some(Pending::Superseded) => g.pending = None,
             Some(Pending::Create | Pending::Join) => self.discard_unconfirmed(room),
             None => {}
         }
@@ -2561,9 +2575,11 @@ impl Device {
             return Ok(Applied::Behind);
         }
         let provider = Provider::new(conn, crypto);
-        if g.pending.take() == Some(Pending::Commit) {
-            // Someone else's change won; ours is turned away.
+        if g.pending == Some(Pending::Commit) {
+            // Someone else's change won; ours is turned away, and the
+            // server says so next.
             g.mls.clear_pending_commit(&provider.storage)?;
+            g.pending = Some(Pending::Superseded);
         }
         let commit = room
             .unwrap(commit)
