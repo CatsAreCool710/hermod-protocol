@@ -148,6 +148,14 @@ welcome too, on the same terms as any other:
 - Coding agents: see [AGENTS.md](AGENTS.md) for the layout, commands and
   rules they most often need.
 
+## Words in the apps and the docs
+
+- A string that an app or the server shows or speaks names a place in the
+  apps with commas between its steps: "Choose File, Settings, Voice." A
+  screen reader reads " > " aloud as "greater than".
+- The docs name the same place with " > ", in bold, exactly as the apps
+  show it: **File > Settings > Voice**.
+
 ## Privacy and accessibility
 
 Two rules hold for every change:
