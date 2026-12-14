@@ -854,6 +854,31 @@ pub(crate) fn now_secs() -> i64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0)
+        .saturating_add(test_clock_ahead())
+}
+
+/// Seconds a debug build adds to the clock of every device in this
+/// program ([`move_test_clock`]).
+#[cfg(debug_assertions)]
+static TEST_CLOCK_AHEAD: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
+
+#[cfg(debug_assertions)]
+fn test_clock_ahead() -> i64 {
+    TEST_CLOCK_AHEAD.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+#[cfg(not(debug_assertions))]
+fn test_clock_ahead() -> i64 {
+    0
+}
+
+/// Moves the clock of every device in this program `seconds` ahead of
+/// the system's, for tests of what takes days, such as idle places.
+/// Only a debug build has it: a release build's clock is the system's.
+#[cfg(debug_assertions)]
+#[doc(hidden)]
+pub fn move_test_clock(seconds: i64) {
+    TEST_CLOCK_AHEAD.store(seconds, std::sync::atomic::Ordering::Relaxed);
 }
 
 /// One place in a group as this device saw it ([`note_places`]).
