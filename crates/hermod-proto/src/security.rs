@@ -11,7 +11,7 @@
 use serde::{Deserialize, Serialize};
 
 /// A request about the account's second factors, in
-/// [`crate::ClientMessage::Security`]. Only the person's own Heimdall apps
+/// [`crate::ClientMessage::Security`]. Only the person's own Hermod apps
 /// may send it, not other apps logged in through OAuth.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case")]

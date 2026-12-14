@@ -1,4 +1,4 @@
-//! End-to-end encryption for Heimdall.
+//! End-to-end encryption for Hermod.
 //!
 //! * [`account`]: the account secret its devices share, and what comes
 //!   from it: the identity key that certifies devices, the inbox key that
@@ -1209,7 +1209,7 @@ fn check_commit(
             (Proposal::Remove(_), Sender::Member(_))
             | (Proposal::ExternalInit(_), Sender::NewMemberCommit) => {}
             (other, _) => bail!(
-                "a commit with a {:?} proposal, which Heimdall devices never make",
+                "a commit with a {:?} proposal, which Hermod devices never make",
                 other.proposal_type()
             ),
         }
@@ -1365,7 +1365,7 @@ pub struct KeyStoreInUse;
 
 impl std::fmt::Display for KeyStoreInUse {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("this account is open in another Heimdall app")
+        f.write_str("this account is open in another Hermod app")
     }
 }
 
@@ -1679,7 +1679,7 @@ impl Device {
                     Err(e) if locked(&e) => return Err(KeyStoreInUse.into()),
                     other => other.with_context(|| {
                         format!(
-                            "the key store {} does not open with this device's key: it was made by an older Heimdall, or its key was lost",
+                            "the key store {} does not open with this device's key: it was made by an older Hermod, or its key was lost",
                             path.display()
                         )
                     })?,
@@ -1706,7 +1706,7 @@ impl Device {
                 set(&mut conn, "format", STORE_FORMAT).await?;
             }
             _ => bail!(
-                "this key store was made by an older Heimdall and cannot be used: delete it and link this device again"
+                "this key store was made by an older Hermod and cannot be used: delete it and link this device again"
             ),
         }
         // The highest frame counter opened with each audio key, by group,
@@ -2529,7 +2529,7 @@ impl Device {
     /// Applies a sealed commit the server passed on, made in `epoch`.
     ///
     /// The commit is checked first, and refused with an error if it does
-    /// more than Heimdall devices ever do: a member's commit may only take
+    /// more than Hermod devices ever do: a member's commit may only take
     /// members out or renew its own keys, and a device joining (an
     /// external commit) may only add itself. Whoever made it must hold a credential that checks out
     /// ([`Member`]). Whether that member *should* be there is for the app to

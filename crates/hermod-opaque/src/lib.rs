@@ -1,4 +1,4 @@
-//! Heimdall's password login: OPAQUE (RFC 9807), through the opaque-ke
+//! Hermod's password login: OPAQUE (RFC 9807), through the opaque-ke
 //! library, with one cipher suite for the server, the apps and the web
 //! pages (which run this crate compiled to WebAssembly).
 //!
@@ -33,7 +33,7 @@ use opaque_ke::{
 };
 use rand_core::OsRng;
 
-/// Heimdall's OPAQUE cipher suite.
+/// Hermod's OPAQUE cipher suite.
 pub struct Suite;
 
 impl CipherSuite for Suite {
@@ -79,12 +79,12 @@ fn internal(e: impl std::fmt::Display) -> Error {
     Error::Internal(e.to_string())
 }
 
-/// The key stretching function with Heimdall's parameters, set here
+/// The key stretching function with Hermod's parameters, set here
 /// rather than left to the library's defaults, so an update cannot change
 /// them and lock everyone out.
 fn ksf() -> Argon2<'static> {
     let params = Params::new(KSF_MEMORY_KIB, KSF_PASSES, KSF_LANES, None)
-        .expect("Heimdall's Argon2 parameters are valid");
+        .expect("Hermod's Argon2 parameters are valid");
     Argon2::new(Algorithm::Argon2id, Version::V0x13, params)
 }
 

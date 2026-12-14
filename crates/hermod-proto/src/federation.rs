@@ -69,7 +69,7 @@ pub const MAX_SERVER_KEYS: usize = 16;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FederationInfo {
     /// The base URL of the server-to-server API, such as
-    /// `https://heimdall.example.org/s2s/1`.
+    /// `https://hermod.example.org/s2s/1`.
     pub endpoint: String,
     /// The keys the server signs with: the newest first.
     pub keys: Vec<ServerKey>,
@@ -867,8 +867,8 @@ mod tests {
     fn federation_domains_have_no_port_outside_tests() {
         assert_eq!(federation_domain("Example.ORG").unwrap(), "example.org");
         assert!(federation_domain("example.org:8443").is_err());
-        assert!(federation_domain("example.org.heimdall.test:8443").is_ok());
-        assert!(federation_domain("heimdall.localhost:7373").is_ok());
+        assert!(federation_domain("example.org.hermod.test:8443").is_ok());
+        assert!(federation_domain("hermod.localhost:7373").is_ok());
         assert!(federation_domain("localhost:7373").is_ok());
         // Addresses are not domains.
         assert!(federation_domain("192.0.2.7").is_err());
@@ -1033,7 +1033,7 @@ mod tests {
             expires,
         };
         let info = FederationInfo {
-            endpoint: "https://heimdall.example.org/s2s/1".into(),
+            endpoint: "https://hermod.example.org/s2s/1".into(),
             keys: vec![key("new", 2000), key("old", 1000), key("gone", 2000)],
             revoked: vec![RevokedKey {
                 id: "gone".into(),

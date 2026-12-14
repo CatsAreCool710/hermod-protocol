@@ -1040,7 +1040,7 @@ async fn a_key_store_opens_in_one_app_at_a_time() {
     let first = Device::open(Some(&path)).await.unwrap();
     let err = Device::open(Some(&path)).await.unwrap_err();
     assert!(err.downcast_ref::<KeyStoreInUse>().is_some(), "{err:#}");
-    assert!(err.to_string().contains("another Heimdall app"));
+    assert!(err.to_string().contains("another Hermod app"));
     drop(first);
     assert!(Device::open(Some(&path)).await.is_ok());
 }
@@ -1568,7 +1568,7 @@ async fn a_key_store_of_another_layout_is_not_opened() {
         .unwrap();
     conn.close().await.unwrap();
     let err = Device::open(Some(&path)).await.unwrap_err();
-    assert!(err.to_string().contains("older Heimdall"), "{err}");
+    assert!(err.to_string().contains("older Hermod"), "{err}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1652,7 +1652,7 @@ async fn a_key_store_is_copied_before_an_update_changes_its_layout() {
     );
     assert!(store_copies(&path).is_empty());
 
-    // As an older Heimdall left it: the newest migration not run yet.
+    // As an older Hermod left it: the newest migration not run yet.
     let mut conn = raw(path.clone()).await;
     let last: i64 = sqlx::query_scalar("SELECT max(version) FROM _openmls_sqlx_migrations")
         .fetch_one(&mut conn)

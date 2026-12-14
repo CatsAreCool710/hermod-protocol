@@ -1,4 +1,4 @@
-//! Heimdall wire protocol, version 1.
+//! Hermod wire protocol, version 1.
 //!
 //! Each device keeps one connection to its server: QUIC first, a WebSocket
 //! when UDP does not get through (see [Transports](#transports)). It logs in
@@ -99,7 +99,7 @@ pub const PROTOCOL_VERSION: u32 = 1;
 /// for QUIC.
 pub const DEFAULT_PORT: u16 = 7373;
 
-/// The ALPN protocol id of Heimdall over QUIC.
+/// The ALPN protocol id of Hermod over QUIC.
 pub const QUIC_ALPN: &[u8] = b"hermod/1";
 /// A QUIC stream frame holding a JSON message.
 pub const FRAME_TEXT: u8 = 0;
@@ -1351,7 +1351,7 @@ impl std::str::FromStr for ContactLink {
     type Err = String;
 
     fn from_str(s: &str) -> Result<ContactLink, String> {
-        let bad = || "That is not a Heimdall contact link.".to_string();
+        let bad = || "That is not a Hermod contact link.".to_string();
         let url = url::Url::parse(s.trim()).map_err(|_| bad())?;
         if url.scheme() != "hermod" || url.host_str() != Some(CONTACT_LINK) {
             return Err(bad());
@@ -1751,7 +1751,7 @@ impl std::str::FromStr for ChannelLink {
     type Err = String;
 
     fn from_str(s: &str) -> Result<ChannelLink, String> {
-        let bad = || "That is not a Heimdall channel link.".to_string();
+        let bad = || "That is not a Hermod channel link.".to_string();
         let url = url::Url::parse(s.trim()).map_err(|_| bad())?;
         let local = match url.host_str() {
             Some(CHANNEL_LINK) => false,
@@ -2016,7 +2016,7 @@ pub enum ClientMessage {
     ListDevices,
     /// Ask for a one-time login for another device of this account, such
     /// as a phone that scans it from this one: answered with
-    /// `LoginToken`. Only from the person's own Heimdall apps.
+    /// `LoginToken`. Only from the person's own Hermod apps.
     LoginLink,
     /// Change the account's password: an OPAQUE login with the current
     /// password (`login`) and the start of setting the new one
@@ -2149,7 +2149,7 @@ pub enum ClientMessage {
     /// every device of the account.
     Block { who: BlockTarget, blocked: bool },
     /// Ask to have the account marked as a bot (`bot` true), for a
-    /// program built on Heimdall such as a bridge or a voice model:
+    /// program built on Hermod such as a bridge or a voice model:
     /// `about` tells the admins what it does and who runs it (at most
     /// [`MAX_BOT_ABOUT`] characters), and the request waits for one to
     /// approve it ([`AdminRequest::ApproveBot`]). `false` takes the mark,
@@ -5103,7 +5103,7 @@ impl std::str::FromStr for InviteLink {
     type Err = String;
 
     fn from_str(s: &str) -> Result<InviteLink, String> {
-        let bad = || "That is not a Heimdall invitation link.".to_string();
+        let bad = || "That is not a Hermod invitation link.".to_string();
         let url = url::Url::parse(s.trim()).map_err(|_| bad())?;
         if url.scheme() != "hermod" || url.host_str() != Some("invite") {
             return Err(bad());
@@ -5768,7 +5768,7 @@ mod tests {
         ] {
             assert_eq!(
                 bad.parse::<ContactLink>().unwrap_err(),
-                "That is not a Heimdall contact link.",
+                "That is not a Hermod contact link.",
                 "{bad}"
             );
         }
@@ -6680,7 +6680,7 @@ mod tests {
         ] {
             assert_eq!(
                 bad.parse::<ChannelLink>().unwrap_err(),
-                "That is not a Heimdall channel link.",
+                "That is not a Hermod channel link.",
                 "{bad}"
             );
         }

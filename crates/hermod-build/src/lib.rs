@@ -1,4 +1,4 @@
-//! Names the build a Heimdall server or app is made from, so a bug report
+//! Names the build a Hermod server or app is made from, so a bug report
 //! says exactly which one it was. Called from a build script:
 //!
 //! ```text

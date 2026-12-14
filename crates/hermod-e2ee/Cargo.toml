@@ -5,7 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 license.workspace = true
-description = "End-to-end encryption for Heimdall: MLS groups and SFrame audio"
+description = "End-to-end encryption for Hermod: MLS groups and SFrame audio"
 
 [dependencies]
 openmls = "0.9.2"
