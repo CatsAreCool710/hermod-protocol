@@ -342,9 +342,14 @@ pub struct Joined {
 }
 
 impl Joined {
-    /// Whether the account had a device in the group already.
+    /// Whether the account had a device in the group already, whatever
+    /// identity key it shows now: an account that changed its keys comes
+    /// back into its own groups. The app says that its key changed, from
+    /// the key it pinned for the account.
     pub fn had_place(&self) -> bool {
-        self.before.iter().any(|m| m.same_account(&self.member))
+        self.before
+            .iter()
+            .any(|m| hermod_proto::same_address(&m.address, &self.member.address))
     }
 }
 

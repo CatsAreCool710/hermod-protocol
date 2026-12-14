@@ -996,7 +996,9 @@ A member's device judges every device that comes into the group of an
 invite-only channel by a change of its own. It keeps the newcomer
 without a ticket in two cases only:
 
-- the account had a device in the group just before the change;
+- the account had a device in the group just before the change, under
+  whatever identity key: an account that changed its keys comes back,
+  and the members' apps say that its keys changed;
 - the account is on the channel's signed staff list, with the identity
   key in the newcomer's credential.
 

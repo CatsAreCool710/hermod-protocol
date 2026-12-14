@@ -2010,6 +2010,13 @@ async fn a_device_that_comes_in_says_what_it_joined_with() {
     assert!(joins[0].note.is_empty());
     assert!(joins[0].had_place());
     assert_eq!(joins[0].before.len(), 2);
+    // So does one under new keys: the account changed its keys.
+    let mut new_keys = joins[0].clone();
+    new_keys.member.identity_key = AccountSecret::generate().identity_key();
+    new_keys.member.address = "Bo@Example.Org".into();
+    assert!(new_keys.had_place());
+    new_keys.member.address = "ana@example.org".into();
+    assert!(!new_keys.had_place());
     assert_eq!(bo.take_joins().len(), 1);
 
     // A member's own commit is no join.

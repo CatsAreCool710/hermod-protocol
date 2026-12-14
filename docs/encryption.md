@@ -743,8 +743,11 @@ what it signed into every change that brings it into the encrypted
 group, under its own signature and sealed with the room's key. A
 member's device that applies such a change keeps the newcomer without a
 ticket only if the account had a device in the group just before, or is
-on the signed staff list with the key in its credential. Anyone else
-stays only if all of these hold:
+on the signed staff list with the key in its credential. An account that
+changed its keys had a device there all the same, and comes back into
+its own channels; every member's app then says that its keys changed,
+from the key it pinned, and holds its audio if it was verified. Anyone
+else stays only if all of these hold:
 
 - the record is for this room;
 - it was signed by an account that had a device in the group just
