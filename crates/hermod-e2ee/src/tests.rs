@@ -2703,6 +2703,45 @@ async fn a_device_carries_dues_or_says_why_not() {
     assert_eq!(c.dues, [12]);
 }
 
+/// A device that came into the group after a quiet member has no word
+/// of when that member last renewed its keys: it takes nobody out as
+/// idle itself, and does not count it against a device whose own record
+/// is long enough. A place it saw come in lately it does count.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_device_that_came_in_later_takes_nobody_out_as_idle_nor_reports_it() {
+    use hermod_proto::due::Due;
+    let (mut accounts, mut server) = (Accounts::default(), Server::default());
+    let mut kim = started(&mut accounts, &mut server, "kim@example.org").await;
+    let mut sam = accounts.device("sam@example.org").await;
+    join(&mut server, &mut sam);
+    server.catch_up(&mut kim);
+    // A month on, by everyone's clock but Sam's: Ana comes in.
+    kim.skew = 31 * 86_400;
+    let mut ana = accounts.device("ana@example.org").await;
+    ana.skew = 31 * 86_400;
+    join(&mut server, &mut ana);
+    server.catch_up(&mut kim);
+    let idle = [(1, Due::Idle { days: 30 })];
+    let c = carried(&mut server, &mut ana, &idle, true);
+    assert!(c.commit.is_none());
+    assert_eq!(c.refused, [(1, hermod_proto::due::DueRefusal::NotYet)]);
+    // Kim saw Sam unchanged for a month, and Ana come in just now.
+    let c = carried(&mut server, &mut kim, &idle, true);
+    assert_eq!(c.dues, [1]);
+    let left: Vec<String> = kim
+        .members(&room())
+        .into_iter()
+        .map(|m| m.address)
+        .collect();
+    assert_eq!(left.len(), 2);
+    assert!(!left.iter().any(|a| a == "sam@example.org"), "{left:?}");
+    server.catch_up(&mut ana);
+    let removals = ana.take_removals();
+    assert_eq!(removals.len(), 1);
+    assert_eq!(removals[0].target.address, "sam@example.org");
+    assert_eq!(removals[0].verdict, Verdict::Called);
+}
+
 /// A commit takes out at most 64 places; the rest wait for the next.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_commit_takes_out_at_most_64_places() {

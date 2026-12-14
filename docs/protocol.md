@@ -542,6 +542,13 @@ device not on its account's newest list. No server is asked. Each
 member counts the removal as called for only if it turned down the
 same join itself, by its own record of the join.
 
+For `idle`, the carrier takes out only places it has itself seen with
+unchanged keys for `days`: a device that came into the group later
+takes out nobody. Another member counts the removal as not called for
+only if it saw that place come in or change its keys within `days`. A
+place that was there when it came in, unchanged since, it has no word
+of, and does not count against the carrier.
+
 A commit carries the backing of each place it takes out in its
 authenticated data, as a `CommitBacking`, which the committer signs
 with the commit. Every member checks each removal by it. A server can

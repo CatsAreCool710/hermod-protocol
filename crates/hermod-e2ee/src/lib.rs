@@ -864,6 +864,10 @@ struct Place {
     epoch: u64,
     /// When this device first saw its current keys, by its own clock.
     seen: i64,
+    /// This device saw the place come in or its keys change. A place
+    /// that was there when this device came in, unchanged since, is
+    /// not: this device has no word of when it last renewed its keys.
+    heard: bool,
 }
 
 fn place_of(m: &openmls::group::Member) -> Vec<u8> {
@@ -884,40 +888,43 @@ fn keys_of(m: &openmls::group::Member) -> Vec<u8> {
 fn places(conn: &mut SqliteConnection, mls: &MlsGroup) -> HashMap<Vec<u8>, Place> {
     let grp = base16ct::lower::encode_string(mls.group_id().as_slice());
     block(
-        sqlx::query_as::<_, (Vec<u8>, i64, i64)>(
-            "SELECT place, epoch, seen FROM hermod_places WHERE grp = ?",
+        sqlx::query_as::<_, (Vec<u8>, i64, i64, bool)>(
+            "SELECT place, epoch, seen, heard FROM hermod_places WHERE grp = ?",
         )
         .bind(&grp)
         .fetch_all(&mut *conn),
     )
     .unwrap_or_default()
     .into_iter()
-    .map(|(place, epoch, seen)| {
+    .map(|(place, epoch, seen, heard)| {
         let epoch = u64::try_from(epoch).unwrap_or(0);
-        (place, Place { epoch, seen })
+        (place, Place { epoch, seen, heard })
     })
     .collect()
 }
 
 /// Notes each place in the group as it is now, at `now` by this device's
 /// clock: a new place with the epoch, a place whose keys changed with the
-/// time. Places that left are forgotten. In a group this device noted
-/// nothing of yet, every place counts as there from before.
+/// time, both as heard of. Places that left are forgotten. In a group
+/// this device noted nothing of yet, every place counts as there from
+/// before, and as not heard of.
 fn note_places(conn: &mut SqliteConnection, mls: &MlsGroup, now: i64) {
     let grp = base16ct::lower::encode_string(mls.group_id().as_slice());
     let held = places(conn, mls);
-    let epoch = if held.is_empty() {
-        0
+    let (epoch, heard) = if held.is_empty() {
+        (0, false)
     } else {
-        mls.epoch().as_u64()
+        (mls.epoch().as_u64(), true)
     };
     let now_keys: Vec<(Vec<u8>, Vec<u8>)> =
         mls.members().map(|m| (place_of(&m), keys_of(&m))).collect();
     for (place, keys) in &now_keys {
         let noted = block(
             sqlx::query(
-                "INSERT INTO hermod_places (grp, place, keys, epoch, seen) VALUES (?, ?, ?, ?, ?) \
-                 ON CONFLICT (grp, place) DO UPDATE SET keys = excluded.keys, seen = excluded.seen \
+                "INSERT INTO hermod_places (grp, place, keys, epoch, seen, heard) \
+                 VALUES (?, ?, ?, ?, ?, ?) \
+                 ON CONFLICT (grp, place) DO UPDATE SET keys = excluded.keys, \
+                 seen = excluded.seen, heard = 1 \
                  WHERE hermod_places.keys != excluded.keys",
             )
             .bind(&grp)
@@ -925,6 +932,7 @@ fn note_places(conn: &mut SqliteConnection, mls: &MlsGroup, now: i64) {
             .bind(keys.as_slice())
             .bind(i64::try_from(epoch).unwrap_or(i64::MAX))
             .bind(now)
+            .bind(heard)
             .execute(&mut *conn),
         );
         if let Err(e) = noted {
@@ -994,11 +1002,14 @@ fn judge(
             if *days < LEAST_IDLE_DAYS {
                 return Verdict::Uncalled(Uncalled::BadBacking);
             }
+            // Not called for only if this device saw the place come in
+            // or renew its keys within the limit. One that was there when
+            // this device came in, unchanged since, it has no word of.
             let since = now.saturating_sub(i64::from(*days) * 86_400);
-            return if place.is_some_and(|p| p.seen <= since) {
-                Verdict::Called
-            } else {
+            return if place.is_some_and(|p| p.heard && p.seen > since) {
                 Verdict::Uncalled(Uncalled::NotIdle)
+            } else {
+                Verdict::Called
             };
         }
     };
@@ -1982,7 +1993,7 @@ impl Device {
         sqlx::query(
             "CREATE TABLE IF NOT EXISTS hermod_places (grp TEXT NOT NULL, place BLOB NOT NULL, \
              keys BLOB NOT NULL, epoch INTEGER NOT NULL, seen INTEGER NOT NULL, \
-             PRIMARY KEY (grp, place))",
+             heard INTEGER NOT NULL, PRIMARY KEY (grp, place))",
         )
         .execute(&mut conn)
         .await?;
@@ -2910,8 +2921,18 @@ impl Device {
                 carried.refused.push((*n, DueRefusal::TooOld));
                 continue;
             }
+            // A carrier takes out as idle only the places it has itself
+            // seen unchanged for as long: one that came in later than
+            // that finds nobody, whatever another member would accept.
+            let quiet_since = match due {
+                Due::Idle { days } => Some(now.saturating_sub(i64::from(*days) * 86_400)),
+                _ => None,
+            };
             let called: Vec<u32> = candidates
                 .iter()
+                .filter(|(_, place)| {
+                    quiet_since.is_none_or(|since| place.as_ref().is_some_and(|p| p.seen <= since))
+                })
                 .filter(|(m, place)| {
                     match judge((&id, &group), m, place.as_ref(), Some(&backing), now) {
                         Verdict::Called => true,
