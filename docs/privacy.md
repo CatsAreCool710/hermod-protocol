@@ -26,6 +26,10 @@ encrypts talk](encryption.md) covers the encryption itself.
 | Channel names, and for each channel: the signed lists of its staff (Owners, Admins and Moderators: their addresses and identity keys) and the signed rules | The public channel directory and its moderation. The rules list banned addresses. The staff lists say who has which role, and which staff member signed each change. |
 | For each channel: the accounts that opened it, each with the last time, and the account that made it | To hold a channel to its number of members and an account to its number of channels, and to know who needs a join ticket for an invite-only channel. An account counts for 30 days after it last opened a channel, and stays a member of an invite-only channel for 365 days. It is deleted when the account leaves the channel for good. An account on another server is kept by its address. |
 | Accounts the server's staff keep out of each channel, and blocked channel names | Server moderation. |
+| Dues for each room: the changes the members' devices are asked to make in its encrypted group, each with what backs it (a kick its staff signed, a guest's signature for a pass that ended, an account's signed device list, a device's signed leave, a closure, a version of the rules, a refresh or a check for idle devices) | So one member's device at a time makes each change and every other device can check it (see [Dues](protocol.md#dues)). Each is deleted once a device carries it out or every device refuses it, and after a week at most. Which device it asked is kept in memory only. A due names the account it is about, never anything anyone said. |
+| Closures: each account the server's staff deleted or disabled, with the closure the server signed | So members' devices, on this server and others, take the account out of its conversations on the server's signed word. Forgotten when the account is enabled again. A suspension closes nothing. |
+| For each channel: the accounts that left it in the last week, and when | So a device that was not connected when its account left can still send its signed leave, and be taken out. |
+| For each room: when something was last said in it, and when its keys were last refreshed | To ask for fresh keys only where something was said, no more often than the server's owners set. |
 | Reports: who reported whom or which channel, in which conversation, what kind of thing happened, the note and the items the reporter chose, at most the newest 1,000 with their contents | For the server's staff. A report's contents are kept for a limited time after it is resolved, and deleted at once if it is withdrawn. A summary without them is kept longer. |
 | Staff actions: who did what to which account or channel, when, and the reason | The server's record of what its staff did. Kept as long as the operator set. |
 | Warnings not yet given, suspensions and restrictions of accounts, and suspensions of channels | To enforce them. A warning is deleted once one of the account's apps has it. |
@@ -249,8 +253,8 @@ A room is one conversation: a channel, or two contacts.
   deletes it on the server. The other's app then drops the contact. A
   channel's room is deleted by Delete channel, by one of its owners, or
   by the server's staff. Leaving a channel stops following its room
-  and deletes this device's keys for it. The device stays listed in the
-  group until someone takes it out, but can no longer read anything.
+  and deletes this device's keys for it. The device signs its leave, and
+  the first member device the server asks takes it out of the group.
 - Inside, each room holds an MLS group (see
   [Groups](encryption.md#groups)). Devices join by external commit, the
   server takes the first commit in each epoch, and every member checks

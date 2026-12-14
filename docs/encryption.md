@@ -210,8 +210,18 @@ member belongs if:
 
 Every member can get all of that data and check it alone, so honest
 members come to the same answer. Whichever device notices first makes
-the commit. The others' identical commits are turned away, and they
-catch up.
+the commit, and names in it what calls for each removal (its
+**backing**, see [Who may take whom out](#who-may-take-whom-out)). The
+others' identical commits are turned away, and they catch up.
+
+What the server learns first, such as a kick, a guest pass that ended, a
+leave or a closed account, it asks for as a **due**: it asks one device
+in the room at a time to carry it out, the one longest there, never one
+of the account the due is about, and another after 30 seconds or when
+that one refuses. The device checks the due's backing itself before it
+carries it out, and refuses one that does not check out. A due carried
+out reaches the other devices in the commit, and the server tells them
+the rest once the commit lands. See [Dues](protocol.md#dues).
 
 What only one account knows does not take anyone out. Say a contact's
 identity key is not the one you trust for them: it changed, and you have
@@ -264,12 +274,29 @@ that achieves, without letting groups split:
   be brought together again, since each epoch's keys come from the one
   before.
 - After applying a removal made by another account's device, each member
-  looks into it with the same shared data as above, fetched fresh from
-  the directory. The removal was called for if the one taken out no
-  longer belongs, or if the device that made it belongs to one of the
-  channel's staff (a kick or a ban, by someone whose identity key is on
-  the channel's signed staff list). A device taking out another device
-  of its own account is always fine.
+  judges it by the backing the commit names for it, which it checks
+  alone. A removal is called for by:
+  - the channel's signed rules, at a version that bans the account or
+    its server;
+  - a kick signed by one of the channel's staff, above the one kicked
+    (see [Staff actions](#staff-actions));
+  - the guest's own signature for a pass that is over (see [Guest
+    passes](#guest-passes));
+  - the account's own signed device list, newer than any the member
+    holds, without the device, or under the account's new identity key
+    after it changed its keys;
+  - the device's own signed leave;
+  - a closure signed by the account's own server, which its staff
+    deleted or disabled;
+  - in an invite-only channel, a join that this member's device refused
+    itself (see [Channels](#channels));
+  - a device that this member's device has itself seen unchanged for
+    longer than the server lets a device stay away (`idle_days`, 90
+    days to start with, never fewer than 30).
+
+  A removal with no backing, or one whose backing does not check out, is
+  not called for, even by one of the channel's staff. A device taking
+  out another device of its own account is always fine.
 - A removal that was not called for is reported to the user, naming who
   made it, once for each person who made one in each conversation. The
   device that was taken out joins again by itself (an external commit,
@@ -301,6 +328,18 @@ it is talking. The device checks every ten minutes, so if another commit
 came first, it tries again at the next check. Someone who copied a
 device's keys once can read on only until that device's next commit.
 The server orders these commits like any other.
+
+The server also asks for fresh keys in each room where something was
+said since the last, every `refresh_hours` (24 hours to start with,
+from 4 to 168, set by its owners): a `refresh` due, which the device it
+asks carries out by renewing its own place. A device refuses one that
+comes within 4 hours of the last it carried out, so a server that asks
+over and over makes no more work than that. With it, the server asks
+for devices idle longer than `idle_days` to be taken out. Each device
+takes out only those it has itself seen unchanged for that long, and
+judges another's removal the same way, so a device in use is never
+taken out, and one that was comes back by itself when it is used
+again.
 
 Audio and text go out, and incoming audio and text are taken, only when
 the conversation's group is ready on this device and every member checks
@@ -784,8 +823,9 @@ most 30 days. Whoever joins with it is a member for that long, counted
 from the moment of joining. The server that hosts the channel keeps the
 end with the membership, and tells the room who is a guest until when
 (`passes`). At the end it puts the guest's connections out
-(`guest_ended`), forgets the membership, and tells the room
-(`guests_ended`). The account then opens the channel only with a new
+(`guest_ended`), forgets the membership, and asks one member's device to
+take the guest out of the encrypted group (a `guest_ended` due, with the
+guest's signature). The account then opens the channel only with a new
 ticket. An Admin or Owner of the channel can make a guest a member whose
 time does not end, with a signature the server checks (`keep_guest`).
 
@@ -796,13 +836,12 @@ ticket (`accept` in `open`): this account joins this room as a guest for
 this many seconds from now, with the ticket of this hash. The server
 takes a guest only with that signature, and checks it against the key
 the account publishes. It keeps the signature with the membership, and
-hands it to the channel's members, with `passes` and again with
-`guests_ended`.
+hands it to the channel's members, with `passes` and again with the due.
 
-Each member's device takes an ended guest out of the encrypted group, as
-it does someone the rules ban, so the guest's devices get no key for
-what is said afterward. It does so on the guest's own signature, not on
-the server's word:
+The device the server asks takes the ended guest out of the encrypted
+group, so the guest's devices get no key for what is said afterward,
+and every other member's device judges that removal. Both do so on the
+guest's own signature, not on the server's word. It counts only if:
 
 - The signature checks out against the guest's identity key as the
   device knows it, from the directory or from the contact's pinned
@@ -944,17 +983,22 @@ and cannot open what was sent in the new room before that: see Limits.
 
 #### Kick and change key
 
-A kick takes an account's devices out of the group and has the server
-forget the membership. The channel stays in its room, so the ticket
-the account once joined with still names that room and still carries a
-signature the members' devices take. The server refuses it, because it
-was used. The members' devices cannot tell that it was used. So after
-a kick alone, keeping the account out is left to the server that hosts
-the channel.
+A kick is an action one of the channel's staff signs, naming the room,
+its group as the signer saw it, the account and the time. The server
+forgets the membership and asks one member's device to take the
+account's devices out of the group, with the signed kick as backing.
+Every member's device keeps the kicks it hears of, in the saved lists,
+for as long as a ticket made before one can last, and refuses a join by
+that account with a ticket made before the kick, counted in whole
+seconds. So the server cannot let the account back in with the ticket it
+once joined with. A ticket made after the kick, by anyone who may
+invite, lets it in again. A device that joined after the kick does not
+know of it, and counts on the members that do.
 
 An Admin or Owner of an invite-only channel can kick with a change of
 key instead: the device kicks the account, and at once moves the
-channel to a new key, as above. It makes the move only once none of
+channel to a new key, as above. That also makes every old invite link
+to the channel stop working. It makes the move only once none of
 the account's devices is in the group, and takes them out itself if
 they still are. The move note is sealed for the group as it is then,
 so the kicked account cannot open it and gets neither the new key nor
@@ -1263,9 +1307,11 @@ the app opens them.
     every packet after it is again one size.
   - **Length.** How many packets a voice message has says how long it
     is, live and in stored history.
-- A member who leaves a channel deletes its keys but stays listed in the
-  group until another member takes it out. They do that only once its
-  account no longer checks out.
+- A device that leaves a channel signs its leave, and the first member
+  device the server asks takes it out. A device of the account that was
+  not connected when the account left sends its own leave when it next
+  connects. The server takes that for a week, so a device that stays
+  away longer stays in the group until it is idle for `idle_days`.
 - A device that is taken out of a group stops getting the audio from the
   server at once. It can still decrypt until a remaining device commits
   its removal, which happens as soon as one is online.
@@ -1317,16 +1363,10 @@ the app opens them.
   Carrying the group itself over to the new room would close this. It
   is not built: a group is bound to its room, which each member's
   credential in the group names.
-- After a kick alone from an invite-only channel, the server that hosts
-  the channel is what keeps the kicked account out. A hosting server
-  that works with that account could let it in again with the ticket it
-  once joined with, or with the ticket a move carried, for as long as
-  the ticket's maker is in the channel or on its staff. The members'
-  devices cannot count a ticket's uses, and no time in it is one they
-  can trust. [Kick and change key](#kick-and-change-key) closes this for
-  the account that is kicked. It costs a move: every member's device
-  changes keys, and a member who was not connected misses what is sent
-  until their device joins. A ban holds without it.
+- After a kick from an invite-only channel, members' devices refuse
+  the kicked account only with a ticket made before the kick that they
+  know of. A device that joined after the kick, with no other device
+  of its account to have kept it, does not know of it.
 - In an invite-only channel, a member whose devices are all out of the
   group comes back by itself only while the ticket it joined with still
   checks out: its maker is on the staff, or still has a device in the
@@ -1374,9 +1414,6 @@ the app opens them.
   happens when you remove a contact. A member who leaves a channel can
   still open your profile until then, and so can anyone who left your
   conversations, though they get no new versions from presence notes.
-- The count of who can hear includes a device that left a public channel
-  until someone takes it out of the group (see above), as it is still in
-  the group.
 - Being invisible hides presence from the others in your rooms, not from
   the server, and not your membership: your devices stay in the groups.
 
