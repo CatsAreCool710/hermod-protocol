@@ -610,10 +610,41 @@ pub const MAX_HISTORY_BATCH: u32 = 200;
 /// the batch early (with `more`) rather than go past it.
 pub const MAX_HISTORY_BYTES: usize = 512 * 1024;
 
-/// Most bytes of sealed frames the server keeps of one turn, so a stored
-/// turn fits one `Turn` answer: minutes of speech at the bitrates the apps
-/// use. Frames past it are relayed live but not kept.
-pub const MAX_STORED_TURN: usize = 640 * 1024;
+/// Most bytes of sealed frames the server keeps of one talk: a talk as
+/// long as the longest talk time limit ([`MOST_TALK_SECONDS`]), and a
+/// second to spare, at the highest quality in the shortest packets, so a
+/// talk that the limit allows is always kept whole. About 6 MiB. Frames
+/// past it are relayed live but not kept. A stored talk travels in parts
+/// of at most [`MAX_TURN_PART`] bytes ([`RoomEvent::Turn`]).
+pub const MAX_STORED_TURN: usize = (MOST_TALK_SECONDS as usize + 1)
+    * moderation::VoiceQuality::High.bytes_a_second(moderation::PacketLength::Ms10) as usize;
+
+/// Most bytes of sealed frames in one part of a stored talk
+/// ([`RoomEvent::Turn`], [`federation::DeliveryItem::Turn`]), so that a
+/// part, in base64 with its talk note, fits one frame of the connection.
+pub const MAX_TURN_PART: usize = 512 * 1024;
+
+/// The parts of a stored talk's `frames`, in order: each starts at the
+/// index of its first frame and holds at most [`MAX_TURN_PART`] bytes,
+/// but always one frame. A talk with no frames is one empty part.
+pub fn turn_parts(frames: &[Vec<u8>]) -> Vec<(u32, &[Vec<u8>])> {
+    let mut parts = Vec::new();
+    let mut start = 0;
+    while start < frames.len() || parts.is_empty() {
+        let mut end = start;
+        let mut bytes = 0;
+        while end < frames.len() && (end == start || bytes + frames[end].len() <= MAX_TURN_PART) {
+            bytes += frames[end].len();
+            end += 1;
+        }
+        parts.push((start as u32, &frames[start..end]));
+        if end == start {
+            break;
+        }
+        start = end;
+    }
+    parts
+}
 
 /// Longest channel welcome message, in characters.
 pub const MAX_WELCOME_CHARS: usize = 2000;
@@ -4003,9 +4034,11 @@ pub enum RoomEvent {
         turns: Vec<TurnInfo>,
         more: bool,
     },
-    /// Answer to `FetchTurn`: the turn's sealed talk note and its sealed
-    /// frames in order, and the group epoch it was recorded in. Sent on the
-    /// connection's reliable stream, never as datagrams.
+    /// Answer to `FetchTurn`, in one or more parts ([`turn_parts`]), one
+    /// after another: the talk's sealed talk note, the group epoch it was
+    /// recorded in, and its sealed frames in order. `from` is the index of
+    /// the part's first frame, and `more` says another part follows. Sent
+    /// on the connection's reliable stream, never as datagrams.
     Turn {
         room: String,
         seq: u64,
@@ -4013,8 +4046,10 @@ pub enum RoomEvent {
         epoch: u64,
         #[serde(with = "serde_with::As::<crate::B64>")]
         note: Vec<u8>,
+        from: u32,
         #[serde(with = "serde_with::As::<Vec<crate::B64>>")]
         frames: Vec<Vec<u8>>,
+        more: bool,
     },
     /// A voice turn was stored: it is in the room's history now.
     TurnStored { room: String, turn: TurnInfo },
@@ -5631,6 +5666,55 @@ mod local_account_tests {
 mod tests {
 
     #[test]
+    fn a_talk_as_long_as_the_talk_time_limit_is_kept_whole() {
+        use moderation::{PacketLength, VoiceQuality};
+        // Every quality in every packet length it goes in.
+        for quality in VoiceQuality::ALL {
+            for length in PacketLength::ALL {
+                let talk = MOST_TALK_SECONDS as usize * quality.bytes_a_second(length) as usize;
+                assert!(talk <= MAX_STORED_TURN, "{quality:?} {length:?}");
+            }
+        }
+        // The largest stored talk goes in parts that each fit one frame
+        // of the connection, with the largest talk note, and come back
+        // whole.
+        let packet = (VoiceQuality::High.packet_bytes(PacketLength::Ms10)
+            + moderation::AUDIO_SEAL_ROOM) as usize;
+        let frames: Vec<Vec<u8>> = (0..MAX_STORED_TURN / packet)
+            .map(|i| vec![i as u8; packet])
+            .collect();
+        let parts = turn_parts(&frames);
+        assert!(parts.len() > 1);
+        let mut whole: Vec<Vec<u8>> = Vec::new();
+        for (n, (from, part)) in parts.iter().enumerate() {
+            assert_eq!(*from as usize, whole.len());
+            assert!(part.iter().map(Vec::len).sum::<usize>() <= MAX_TURN_PART);
+            let event = ServerMessage::Room {
+                event: RoomEvent::Turn {
+                    room: "r".repeat(43),
+                    seq: u64::MAX,
+                    at: i64::MAX,
+                    epoch: u64::MAX,
+                    note: vec![0xff; MAX_NOTE],
+                    from: *from,
+                    frames: part.to_vec(),
+                    more: n + 1 < parts.len(),
+                },
+            };
+            assert!(serde_json::to_vec(&event).unwrap().len() <= MAX_FRAME);
+            whole.extend(part.iter().cloned());
+        }
+        assert_eq!(whole, frames);
+        // A frame larger than a part still goes, alone; no frames is one
+        // empty part.
+        let big = vec![vec![1; MAX_TURN_PART + 1], vec![2; 3]];
+        let parts = turn_parts(&big);
+        assert_eq!(parts.len(), 2);
+        assert_eq!((parts[1].0, parts[1].1.len()), (1, 1));
+        assert_eq!(turn_parts(&[]), vec![(0, &[][..])]);
+    }
+
+    #[test]
     fn every_server_role_and_channel_maker_reads_back_from_its_word() {
         for role in ServerRole::ALL {
             match role {
@@ -7164,7 +7248,9 @@ mod tests {
             at: 1_700_000_000,
             epoch: 3,
             note: vec![1, 2],
+            from: 0,
             frames: vec![vec![0xfb], vec![], vec![0xff, 0]],
+            more: false,
         };
         let json = serde_json::to_string(&turn).unwrap();
         assert!(json.contains(r#""frames":["-w","","_wA"]"#), "{json}");

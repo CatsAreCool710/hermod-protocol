@@ -225,7 +225,7 @@ How to read the tables:
 | `message` | `room`, `seq`, `at`, `data` (bytes) | A text message, live. `seq` is 0 when it is not stored. |
 | `history` | `room`, `messages`, `more` | Answer to `history`. Each message is a `StoredMessage`. |
 | `missed` | `room`, `turns`, `more` | Answer to `missed`. Each voice message is a `TurnInfo`. |
-| `turn` | `room`, `seq`, `at`, `epoch`, `note` (bytes), `frames` (a list of bytes) | Answer to `fetch_turn`: a stored voice message. It is sent on the stream, never as datagrams. |
+| `turn` | `room`, `seq`, `at`, `epoch`, `note` (bytes), `from`, `frames` (a list of bytes), `more` | Answer to `fetch_turn`: a stored voice message, in one or more parts sent one after another. Each part holds at most 512 KiB of frames. `from` is the number of the part's first frame, from 0, and `more` says another part follows. It is sent on the stream, never as datagrams. |
 | `turn_stored` | `room`, `turn` | A voice message was stored. `turn` is a `TurnInfo`. |
 | `moved` | `room`, `new_room`, `version`, `signature` (bytes), `epoch`, `data` (bytes) | The channel moved. `data` is the sealed `MoveNote`. Sent to the room, and after `opened` to whoever opens the old room later. |
 | `private_channel` | `room` | Answer to `private_channel_create`. |
@@ -491,7 +491,7 @@ The bodies and answers of the requests in
 | `closed` | none | The room was closed for good. |
 | `moved` | none | The channel moved to another room. |
 | `gap` | `from`, `to` | What happened between these times was dropped from the queue. |
-| `turn` | `seq`, `epoch`, `millis`, `note` (bytes), `frames` (a list of bytes) | A stored voice message. |
+| `turn` | `seq`, `epoch`, `millis`, `note` (bytes), `from`, `frames` (a list of bytes), `more` | A stored voice message, in one or more parts, one delivery after another. Each part holds at most 512 KiB of frames. `from` is the number of the part's first frame, and `more` says another part follows. The follower keeps the voice message once it has every part. |
 
 ## What the apps keep to themselves
 

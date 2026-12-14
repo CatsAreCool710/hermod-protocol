@@ -669,16 +669,21 @@ pub enum DeliveryItem {
     Gap { from: i64, to: i64 },
     /// A voice message the hub keeps, numbered `seq` there: its sealed
     /// talk note and sealed frames in order, the group epoch it was
-    /// recorded in and how long it lasted. The follower keeps it for
-    /// its own people as it keeps one recorded in a room of its own.
+    /// recorded in and how long it lasted. It comes in one or more
+    /// parts, one delivery after another ([`crate::turn_parts`]): `from`
+    /// is the index of the part's first frame, and `more` says another
+    /// part follows. The follower keeps it for its own people, once it
+    /// has every part, as it keeps one recorded in a room of its own.
     Turn {
         seq: u64,
         epoch: u64,
         millis: u32,
         #[serde(with = "serde_with::As::<crate::B64>")]
         note: Vec<u8>,
+        from: u32,
         #[serde(with = "serde_with::As::<Vec<crate::B64>>")]
         frames: Vec<Vec<u8>>,
+        more: bool,
     },
 }
 
@@ -706,14 +711,18 @@ impl std::fmt::Debug for DeliveryItem {
                 seq,
                 epoch,
                 millis,
+                from,
                 frames,
+                more,
                 ..
             } => f
                 .debug_struct("Turn")
                 .field("seq", seq)
                 .field("epoch", epoch)
                 .field("millis", millis)
+                .field("from", from)
                 .field("frames", &frames.len())
+                .field("more", more)
                 .finish(),
         }
     }
@@ -957,7 +966,9 @@ mod tests {
                         epoch: 2,
                         millis: 1200,
                         note: vec![1; 30],
+                        from: 0,
                         frames: vec![vec![2; 60], vec![3; 61]],
+                        more: false,
                     },
                 }],
             },

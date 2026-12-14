@@ -112,7 +112,7 @@ Start each server with an empty database and log in again from each app, so that
 
 ### Text and history
 
-- Messages, nudges, replies that name what they answer, reactions, missed voice messages, and stored history with deletion tokens, all sealed.
+- Messages, nudges, replies that name what they answer, reactions, missed voice messages, and stored history with deletion tokens, all sealed. A stored voice message is kept whole for a talk as long as the longest talk time limit at the highest quality, and travels in parts of at most 512 KiB.
 
 ### Channel staff
 
