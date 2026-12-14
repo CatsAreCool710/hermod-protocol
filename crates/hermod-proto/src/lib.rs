@@ -63,6 +63,7 @@
 //! padding.
 
 pub mod address;
+pub mod due;
 pub mod federation;
 pub mod keys;
 pub mod moderation;
@@ -737,7 +738,7 @@ pub const GUEST_KEY_MOVE_SECONDS: u64 = 3600;
 pub const GUEST_ACCEPT_SKEW: u64 = 300;
 /// Seconds after a guest pass ended during which a member's device
 /// still takes the guest out of the group when the channel's server
-/// says the pass ended ([`RoomEvent::GuestsEnded`]). Later than this, an
+/// says the pass ended ([`due::Due::GuestEnded`]). Later than this, an
 /// old signature does nothing: the account may have joined again since.
 pub const GUEST_ENDED_SECONDS: u64 = 86_400;
 
@@ -980,7 +981,7 @@ impl TicketTerms {
 /// ([`RoomRequest::Open`]), keeps it, and hands it to the channel's
 /// members: with the group changes the account's devices send
 /// ([`RoomEvent::Committed`], [`RoomCommit`]), for a guest
-/// ([`GuestInfo::accept`], [`RoomEvent::GuestsEnded`]) and for a
+/// ([`GuestInfo::accept`], [`due::Due::GuestEnded`]) and for a
 /// Listener ([`RoomEvent::Passes`]). A member's device acts on the
 /// account's own signature only, never on the server's word:
 ///
@@ -1512,17 +1513,6 @@ pub fn ticket_revoke_action(id: u64) -> String {
 }
 /// What a channel's admins sign to revoke all its join tickets.
 pub const TICKET_REVOKE_ALL_ACTION: &str = "ticket revoke-all";
-/// What a channel's admins sign to make the guest at address `who`
-/// (as [`address_key`] spells it) a member whose time does not end.
-pub fn guest_keep_action(who: &str) -> String {
-    format!("guest keep {who}")
-}
-/// What a channel's admins sign to have the server forget that the
-/// account at address `who` (as [`address_key`] spells it) joined with
-/// a listen-only ticket.
-pub fn listener_clear_action(who: &str) -> String {
-    format!("listener clear {who}")
-}
 
 /// What a channel's owner signs to put an invite-only channel on its
 /// server's public list as `name` with `description`, as the action of
@@ -2279,6 +2269,12 @@ pub enum ServerMessage {
         /// ([`AdminRequest::SetSettings`]).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         server_name: Option<String>,
+        /// The server's signing keys, as it publishes them
+        /// ([`federation::ServerKey`]): what a device checks the
+        /// server's closures of its own accounts with
+        /// ([`due::ServerAccountClosure`]).
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        server_keys: Vec<federation::ServerKey>,
     },
     /// The account's keys changed: another device started over.
     IdentityChanged {
@@ -2830,6 +2826,7 @@ impl std::fmt::Debug for ServerMessage {
                 keep,
                 now,
                 server_name,
+                server_keys,
             } => f
                 .debug_struct("Welcome")
                 .field("name", name)
@@ -2848,6 +2845,7 @@ impl std::fmt::Debug for ServerMessage {
                 .field("keep", keep)
                 .field("now", now)
                 .field("server_name", server_name)
+                .field("server_keys", &server_keys.len())
                 .finish(),
             ServerMessage::IdentityChanged { identity } => f
                 .debug_struct("IdentityChanged")
@@ -3292,7 +3290,7 @@ pub enum RoomRequest {
     /// With `guest` the ticket is a guest pass: whoever joins with it
     /// is a member for that many seconds from joining (at most
     /// [`MOST_GUEST_SECONDS`]), and then the server puts the account
-    /// out ([`RoomEvent::GuestEnded`], [`RoomEvent::GuestsEnded`]). The
+    /// out ([`RoomEvent::GuestEnded`], [`due::Due::GuestEnded`]). The
     /// server takes a guest only with the guest's own signature for
     /// the pass ([`JoinAccept`], in [`RoomRequest::Open`]).
     ///
@@ -3362,28 +3360,27 @@ pub enum RoomRequest {
         #[serde(with = "serde_with::As::<crate::B64>")]
         signature: Vec<u8>,
     },
-    /// Make the guest at address `who` a member of `room` whose time
-    /// does not end: `signature` is one of the channel's admins or
-    /// owners' over [`guest_keep_action`]. Answered with
-    /// [`RoomEvent::Passes`] to the room, or an `Error` naming `room`
-    /// and `keep_guest`.
+    /// Make the guest an `action` of kind
+    /// [`due::ActionKind::KeepGuest`] names a member of `room` whose
+    /// time does not end. The action is signed for this room by one of
+    /// the channel's admins or owners, within
+    /// [`due::ACTION_SKEW_SECONDS`] of the server's clock; the server
+    /// keeps it with the membership, for members who join later to
+    /// check. Answered with [`RoomEvent::Passes`] to the room, or an
+    /// `Error` naming `room` and `keep_guest`.
     KeepGuest {
         room: String,
-        who: String,
-        #[serde(with = "serde_with::As::<crate::B64>")]
-        signature: Vec<u8>,
+        action: due::SignedChannelAction,
     },
-    /// Forget that the account at address `who` joined `room` with a
+    /// Forget that the account an `action` of kind
+    /// [`due::ActionKind::ClearListener`] names joined `room` with a
     /// listen-only ticket, so that only the channel's rules say whether
-    /// it is a Listener: `signature` is one of the channel's admins or
-    /// owners' over [`listener_clear_action`]. Answered with
-    /// [`RoomEvent::Passes`] to the room, or an `Error` naming `room`
-    /// and `clear_listener`.
+    /// it is a Listener. Signed and kept as for
+    /// [`RoomRequest::KeepGuest`]. Answered with [`RoomEvent::Passes`]
+    /// to the room, or an `Error` naming `room` and `clear_listener`.
     ClearListener {
         room: String,
-        who: String,
-        #[serde(with = "serde_with::As::<crate::B64>")]
-        signature: Vec<u8>,
+        action: due::SignedChannelAction,
     },
     /// Leave a sealed note in an account's inbox.
     Deliver {
@@ -3444,7 +3441,17 @@ pub enum RoomRequest {
     ///
     /// An app sends it when its user leaves the channel. One that only
     /// closes the room, or disconnects the channel, sends `leave`.
-    LeaveChannel { room: String },
+    ///
+    /// `leave` is what the device signed to leave the encrypted group
+    /// ([`due::SignedLeave`]). The server hands it to the room
+    /// ([`due::Due::Left`]), and a member's device takes the place out
+    /// at once. A device sends it again, after a restart, until it is
+    /// sent.
+    LeaveChannel {
+        room: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        leave: Option<due::SignedLeave>,
+    },
     /// Show this connection to the others in its rooms, or hide it: for
     /// an account that is invisible. While hidden, opening or leaving a
     /// room sends no `Joined` or `Left` to the room's other connections,
@@ -3473,6 +3480,9 @@ pub enum RoomRequest {
         closable: bool,
     },
     /// A commit made in `epoch`, with the GroupInfo of the epoch after it.
+    /// `dues` are the ids of the dues it carries out
+    /// ([`RoomEvent::Due`]): once the server takes the commit, it
+    /// counts them done.
     Commit {
         room: String,
         epoch: u64,
@@ -3480,6 +3490,15 @@ pub enum RoomRequest {
         commit: Vec<u8>,
         #[serde(with = "serde_with::As::<crate::B64>")]
         group_info: Vec<u8>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        dues: Vec<u64>,
+    },
+    /// This device will not carry out the due `id` it was asked to
+    /// ([`RoomEvent::Due`]), and why. The server asks another device.
+    DueRefused {
+        room: String,
+        id: u64,
+        reason: due::DueRefusal,
     },
     /// A sealed note for the room's other connections, or only for `to`.
     Post {
@@ -3545,18 +3564,24 @@ pub enum RoomRequest {
         #[serde(with = "serde_with::As::<crate::B64>")]
         signature: Vec<u8>,
     },
-    /// One of the channel's staff puts the account at address
-    /// `account` out of the room, every connection of it (action
-    /// `kick <account>`, the address as servers compare addresses,
-    /// [`account_key`]), unless it is someone of their own level or
-    /// above. In an invite-only channel the account is no member from
-    /// then on, and the tickets it made end: it comes back only with a
-    /// join ticket it has not used before.
+    /// One of the channel's staff puts the account an `action` of kind
+    /// [`due::ActionKind::Kick`] names out of the room, every
+    /// connection of it, unless it is someone of their own level or
+    /// above. The action is signed for this room within
+    /// [`due::ACTION_SKEW_SECONDS`] of the server's clock. In an
+    /// invite-only channel the account is no member from then on, and
+    /// the tickets it made end: it comes back only with a join ticket
+    /// it has not used before.
+    ///
+    /// The server hands the action to the room ([`due::Due::Kicked`]),
+    /// and a member's device takes out of the encrypted group the
+    /// account's devices that were in it at the action's epoch. Members
+    /// check the action themselves: a server cannot kick anyone, nor
+    /// keep a kicked device in the group once a member's device has
+    /// the action.
     Kick {
         room: String,
-        account: String,
-        #[serde(with = "serde_with::As::<crate::B64>")]
-        signature: Vec<u8>,
+        action: due::SignedChannelAction,
     },
     /// Give the floor back.
     TalkEnd,
@@ -3712,6 +3737,11 @@ pub enum RoomEvent {
         /// person.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         bot: bool,
+        /// The account's own server closed it, in its own words, signed
+        /// with its server key: a member's device takes the account's
+        /// devices out of every group they share.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        closed: Option<due::ServerAccountClosure>,
         /// Why nothing is known of an account on another server.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         problem: Option<LookupProblem>,
@@ -3923,21 +3953,21 @@ pub enum RoomEvent {
     /// This account is a Listener in the channel: its request for the
     /// floor, its message or its nudge was refused.
     ListenOnly { room: String },
-    /// The guest passes of the accounts at `who` ended, and the server
-    /// put them out. `accepted` holds what each of their devices signed
-    /// to join. A member's device takes one of them out of the
-    /// encrypted group, as it does someone the rules ban, only if that
-    /// signature is the guest's own ([`JoinAccept::holds`]), its time
-    /// is over by the device's own clock ([`JoinAccept::ended`]), and
-    /// the channel's rules have not made the guest a member since
-    /// ([`moderation::Policy::kept`]). It takes out nobody on the
-    /// channel's staff. The server's word alone puts nobody out of the
-    /// group.
-    GuestsEnded {
+    /// A change to the room's encrypted group is due
+    /// ([`due`](crate::due)), numbered `id` in the room. Sent to every
+    /// connection in the room; with `carry`, this device is the one
+    /// asked to carry it out, in a commit that names `id`
+    /// ([`RoomRequest::Commit`]), or to say why not
+    /// ([`RoomRequest::DueRefused`]). Without `carry`, a device fetches
+    /// what it says ([`due::Due::Rules`]) or keeps it, to judge the
+    /// commit that carries it out. A device checks what backs a due
+    /// itself: the server's word alone puts nobody out of the group.
+    Due {
         room: String,
-        who: Vec<String>,
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        accepted: Vec<JoinAccept>,
+        id: u64,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        carry: bool,
+        due: due::Due,
     },
     /// This account's guest pass for the channel ended: its connections
     /// are put out, and it opens the channel again only with a new join
@@ -6549,15 +6579,6 @@ mod tests {
                 "{unsigned}"
             );
         }
-        assert_eq!(
-            serde_json::to_string(&RoomEvent::GuestsEnded {
-                room: "r".into(),
-                who: vec!["sam@example.net".into()],
-                accepted: Vec::new(),
-            })
-            .unwrap(),
-            r#"{"type":"guests_ended","room":"r","who":["sam@example.net"]}"#
-        );
         let accept = JoinAccept {
             address: "sam@example.net".into(),
             ticket: vec![0xff; 2],
@@ -6569,14 +6590,18 @@ mod tests {
         };
         let written = r#"{"address":"sam@example.net","ticket":"__8","seconds":3600,"at":1700000000,"signature":"__8","proof":"_v4"}"#;
         assert_eq!(
-            serde_json::to_string(&RoomEvent::GuestsEnded {
+            serde_json::to_string(&RoomEvent::Due {
                 room: "r".into(),
-                who: vec!["sam@example.net".into()],
-                accepted: vec![accept.clone()],
+                id: 3,
+                carry: true,
+                due: due::Due::GuestEnded {
+                    account: "sam@example.net".into(),
+                    accept: Box::new(accept.clone()),
+                },
             })
             .unwrap(),
             format!(
-                r#"{{"type":"guests_ended","room":"r","who":["sam@example.net"],"accepted":[{written}]}}"#
+                r#"{{"type":"due","room":"r","id":3,"carry":true,"due":{{"guest_ended":{{"account":"sam@example.net","accept":{written}}}}}}}"#
             )
         );
         assert_eq!(
@@ -6617,11 +6642,138 @@ mod tests {
             serde_json::to_string(&RoomEvent::KeyMoveDue { room: "r".into() }).unwrap(),
             r#"{"type":"key_move_due","room":"r"}"#
         );
-        assert_eq!(
-            guest_keep_action("sam@example.net"),
-            "guest keep sam@example.net"
-        );
         assert_eq!(MOST_GUEST_SECONDS, 2_592_000);
+    }
+
+    /// Dues, the requests that carry them out or refuse them, and the
+    /// portable actions, leaves and closures in requests and events.
+    #[test]
+    fn dues_and_what_backs_them_are_written_as_documented() {
+        let room = |request| ClientMessage::Room { request }.to_json();
+        assert_eq!(
+            room(RoomRequest::Commit {
+                room: "r".into(),
+                epoch: 4,
+                commit: vec![0xff],
+                group_info: vec![0xff],
+                dues: vec![2, 3],
+            }),
+            r#"{"type":"room","request":{"type":"commit","room":"r","epoch":4,"commit":"_w","group_info":"_w","dues":[2,3]}}"#
+        );
+        assert_eq!(
+            room(RoomRequest::Commit {
+                room: "r".into(),
+                epoch: 4,
+                commit: vec![0xff],
+                group_info: vec![0xff],
+                dues: Vec::new(),
+            }),
+            r#"{"type":"room","request":{"type":"commit","room":"r","epoch":4,"commit":"_w","group_info":"_w"}}"#
+        );
+        assert_eq!(
+            room(RoomRequest::DueRefused {
+                room: "r".into(),
+                id: 2,
+                reason: due::DueRefusal::NotYet,
+            }),
+            r#"{"type":"room","request":{"type":"due_refused","room":"r","id":2,"reason":"not_yet"}}"#
+        );
+        let action = |kind| due::SignedChannelAction {
+            action: due::ChannelAction {
+                room: "r".into(),
+                group: vec![0xff],
+                epoch: 4,
+                account: "sam@example.net".into(),
+                kind,
+                at: 5,
+            },
+            by: vec![0xfe],
+            signature: vec![0xff],
+        };
+        let written = |kind: &str| {
+            format!(
+                r#"{{"action":{{"room":"r","group":"_w","epoch":4,"account":"sam@example.net","kind":"{kind}","at":5}},"by":"_g","signature":"_w"}}"#
+            )
+        };
+        assert_eq!(
+            room(RoomRequest::Kick {
+                room: "r".into(),
+                action: action(due::ActionKind::Kick),
+            }),
+            format!(
+                r#"{{"type":"room","request":{{"type":"kick","room":"r","action":{}}}}}"#,
+                written("kick")
+            )
+        );
+        assert_eq!(
+            room(RoomRequest::KeepGuest {
+                room: "r".into(),
+                action: action(due::ActionKind::KeepGuest),
+            }),
+            format!(
+                r#"{{"type":"room","request":{{"type":"keep_guest","room":"r","action":{}}}}}"#,
+                written("keep_guest")
+            )
+        );
+        assert_eq!(
+            room(RoomRequest::ClearListener {
+                room: "r".into(),
+                action: action(due::ActionKind::ClearListener),
+            }),
+            format!(
+                r#"{{"type":"room","request":{{"type":"clear_listener","room":"r","action":{}}}}}"#,
+                written("clear_listener")
+            )
+        );
+        assert_eq!(
+            room(RoomRequest::LeaveChannel {
+                room: "r".into(),
+                leave: Some(due::SignedLeave {
+                    room: "r".into(),
+                    group: vec![0xff],
+                    leaf: 1,
+                    at: 5,
+                    signature: vec![0xff],
+                }),
+            }),
+            r#"{"type":"room","request":{"type":"leave_channel","room":"r","leave":{"room":"r","group":"_w","leaf":1,"at":5,"signature":"_w"}}}"#
+        );
+        // A due a device is not asked to carry leaves `carry` out.
+        let event = ServerMessage::Room {
+            event: RoomEvent::Due {
+                room: "r".into(),
+                id: 7,
+                carry: false,
+                due: due::Due::Rules,
+            },
+        };
+        assert_eq!(
+            event.to_json(),
+            r#"{"type":"room","event":{"type":"due","room":"r","id":7,"due":"rules"}}"#
+        );
+        assert_eq!(ServerMessage::from_json(&event.to_json()).unwrap(), event);
+        let closed = RoomEvent::DirectoryEntry {
+            name: "sam@example.net".into(),
+            identity: None,
+            devices: Vec::new(),
+            device_list: None,
+            profile: None,
+            bot: false,
+            closed: Some(due::ServerAccountClosure {
+                account: "sam@example.net".into(),
+                kind: due::ClosureKind::Deleted,
+                at: 5,
+                key: "k1".into(),
+                signature: vec![0xff],
+            }),
+            problem: None,
+        };
+        let json = serde_json::to_string(&closed).unwrap();
+        assert!(
+            json.contains(r#""closed":{"account":"sam@example.net","kind":"deleted","at":5,"key":"k1","signature":"_w"}"#),
+            "{json}"
+        );
+        assert_eq!(serde_json::from_str::<RoomEvent>(&json).unwrap(), closed);
     }
 
     #[test]
@@ -6662,10 +6814,6 @@ mod tests {
         assert_eq!(
             serde_json::to_string(&RoomEvent::ListenOnly { room: "r".into() }).unwrap(),
             r#"{"type":"listen_only","room":"r"}"#
-        );
-        assert_eq!(
-            listener_clear_action("sam@example.net"),
-            "listener clear sam@example.net"
         );
     }
 
@@ -7339,7 +7487,10 @@ mod tests {
         );
         assert_eq!(
             ClientMessage::Room {
-                request: RoomRequest::LeaveChannel { room: "r".into() },
+                request: RoomRequest::LeaveChannel {
+                    room: "r".into(),
+                    leave: None,
+                },
             }
             .to_json(),
             r#"{"type":"room","request":{"type":"leave_channel","room":"r"}}"#
@@ -7558,6 +7709,7 @@ mod tests {
             keep: Retention::ANY,
             now: 1_800_000_000,
             server_name: Some("Hilltop".into()),
+            server_keys: Vec::new(),
         };
         let text = format!("{welcome:?}");
         assert!(
@@ -7842,6 +7994,7 @@ mod tests {
             device_list: None,
             profile: Some(vec![1, 2, 3]),
             bot: false,
+            closed: None,
             problem: None,
         };
         let wrapped = ServerMessage::Room { event: entry };
@@ -7858,12 +8011,14 @@ mod tests {
                 device_list: None,
                 profile: None,
                 bot: false,
+                closed: None,
                 problem: None,
             },
         };
         assert!(!bare.to_json().contains("profile"));
         assert!(!bare.to_json().contains("bot"));
         assert!(!bare.to_json().contains("problem"));
+        assert!(!bare.to_json().contains("closed"));
         // An account on a server that could not be asked says why.
         let unknown = RoomEvent::DirectoryEntry {
             name: "kim@example.net".into(),
@@ -7872,6 +8027,7 @@ mod tests {
             device_list: None,
             profile: None,
             bot: false,
+            closed: None,
             problem: Some(LookupProblem::NotFederating),
         };
         let json = serde_json::to_string(&unknown).unwrap();

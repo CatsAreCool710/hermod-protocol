@@ -2039,6 +2039,21 @@ async fn a_device_that_comes_in_says_what_it_joined_with() {
 }
 
 #[test]
+fn an_account_signs_a_channel_action_for_its_room() {
+    use hermod_proto::due::ActionKind;
+    let kim = AccountSecret::generate();
+    let kick = kim.sign_channel_action("r", (&[1; 48], 7), "Sam@Example.net", ActionKind::Kick, 9);
+    let action = kick.open("r").expect("opens for its room");
+    assert_eq!(action.account, hermod_proto::account_key("sam@example.net"));
+    assert_eq!(
+        (action.epoch, action.kind, action.at),
+        (7, ActionKind::Kick, 9)
+    );
+    assert_eq!(kick.by, kim.identity_key());
+    assert!(kick.open("s").is_none());
+}
+
+#[test]
 fn an_account_signs_tickets_and_joins() {
     let kim = AccountSecret::generate();
     let terms = hermod_proto::TicketTerms {

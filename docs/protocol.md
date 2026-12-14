@@ -377,6 +377,13 @@ messages, tagged with `"type"` in turn.
   accepts the first commit made in each epoch (`fetch`, `create`,
   `commit`; `state`, `accepted`, `rejected`, `committed`). A GroupInfo or
   commit is at most 256 KiB (`MAX_GROUP_MESSAGE`).
+- **Dues.** The server says when a change to the group is due (`due`,
+  with an `id`), with what backs it, and asks one device to carry it
+  out (`carry`). That device checks the backing itself, and makes a
+  commit that lists the due's id (`commit`'s `dues`) and carries the
+  backing of each place it takes out in its authenticated data, or
+  says why not (`due_refused`). Every member checks each removal by
+  that backing (see [Dues](#dues)).
 - **Notes.** Sealed notes, such as presence, go to the room's other
   connections or to one of them (`post`, `posted`). A note is at most
   4,096 bytes (`MAX_NOTE`).
@@ -496,6 +503,52 @@ own background requests from what the user asked for.
 How the encryption inside rooms works is in
 [How Hermod encrypts talk](encryption.md). What the server learns from
 all this is in the [privacy design](privacy.md).
+
+### Dues
+
+The server holds none of a group's keys, and makes no change to a group
+itself. It says a change is due, with what calls for it, and a member's
+device makes it. The types are in `crates/hermod-proto/src/due.rs`.
+
+`due` (`room`, `id`, `carry`, `due`) goes to every connection in the
+room. `id` numbers the due in the room. With `carry`, this device is the
+one asked to carry it out: it checks what backs the due and makes one
+commit for it, with the due's id in `commit`'s `dues`. One commit may
+carry out several dues. Or it answers `due_refused` (`room`, `id`,
+`reason`): `bad_backing` when what backs it does not check out,
+`not_in_group`, `too_old`, or `not_yet` for a refresh too soon or rules
+it has not fetched. A device not asked keeps the due, to judge the
+commit that carries it out.
+
+What a `due` says, and what backs a removal it calls for:
+
+| Due | What backs it | What comes out |
+|-----|---------------|----------------|
+| `guest_ended` (`account`, `accept`) | What the guest signed to join | The guest's devices that joined with it, once the pass is over by the device's own clock |
+| `banned` (`version`) | The channel's signed rules at that version | The devices of the accounts the rules ban |
+| `rules` | Nothing comes out | A device fetches the newest rules and staff list before it acts on any later due |
+| `kicked` (`action`) | A `SignedChannelAction` of kind `kick` by one of the channel's staff above the account | The account's devices that were in the group at the action's epoch |
+| `devices` (`address`, `list`) | The account's own signed list of its devices | Its devices that are not on the list |
+| `left` (`leave`) | A `SignedLeave`, by the leaving device's own key | That device's place |
+| `closed` (`closure`) | A `ServerAccountClosure`, by the server of the account's own domain | The account's devices |
+| `idle` (`days`) | The committer's own record of how long each place's keys stayed unchanged, at least 30 days | Places idle that long |
+| `refresh` | Nothing comes out | The carrier updates its own keys, no more than once in 4 hours |
+
+A commit carries the backing of each place it takes out in its
+authenticated data, as a `CommitBacking`, which the committer signs
+with the commit. Every member checks each removal by it. A server can
+hold a change back or send it late: it can always keep a room from
+working. It cannot take anyone out of a group, or keep a device in,
+against what the members' own devices check.
+
+A `SignedChannelAction` is bound to the room, the group's id and the
+epoch the signer's device was at, under the label `channel action`. A
+`SignedLeave` names the room, the group and the device's place, under
+the label `leave`. A `ServerAccountClosure` is signed with one of the
+server keys the server publishes, and sends in `welcome`'s
+`server_keys`; it holds only for an account on that server's own
+domain. A server puts the closure in the account's `directory_entry`
+too, as `closed`.
 
 ### Reports
 
@@ -755,10 +808,13 @@ channel, is kicked from it, is banned by the channel's rules, or is
 blocked from the channel by the server's staff, the server revokes the
 tickets that account made.
 
-`kick` (`room`, `account`) puts an account out of a channel's room,
-every connection of it. It carries the `signature` of one of the
-channel's staff over `kick ACCOUNT`, the address as servers compare
-addresses. The server refuses it for an account of the signer's own
+`kick` (`room`, `action`) puts an account out of a channel's room,
+every connection of it. `action` is a `SignedChannelAction` of kind
+`kick`, signed by one of the channel's staff for this room, the
+group's id and its epoch on the signer's device, and the account's
+address as servers compare addresses. The server takes it within five
+minutes of its time (`at`), and hands it to the room as a `kicked`
+due. The server refuses it for an account of the signer's own
 level or above, with "You cannot kick someone with the same or a
 higher role in this channel." Each connection that is put out gets
 `kicked` (`room`). In a
@@ -1026,12 +1082,12 @@ changes. Each guest has `address`, `until` (the end by the server's
 clock) and `accept`.
 
 When a pass ends the server puts the guest's connections out with
-`guest_ended` (`room`), forgets the membership, and sends the room
-`guests_ended` with `who`, the addresses, and `accepted`, what each of
-them signed. A member's device takes a guest out of the encrypted group
-only if all of this holds:
+`guest_ended` (`room`), forgets the membership, and sends the room a
+`guest_ended` due with the `account` and `accept`, what it signed. A
+member's device takes a guest out of the encrypted group only if all
+of this holds:
 
-- `accepted` has the guest's signature, and it checks out against the
+- `accept` has the guest's signature, and it checks out against the
   guest's identity key as the device knows it.
 - By the device's own clock the pass is over, and has not been over for
   more than a day.
@@ -1046,9 +1102,10 @@ left still holds the room's key, so the server sends `key_move_due`
 an hour after the key last moved, and one of their devices moves the
 channel to a new key with `move_channel`.
 
-`keep_guest` (`room`, `who`) makes a guest a member whose time does not
-end. It carries the `signature` of an Admin or Owner over `guest keep
-ADDRESS`, and is answered with `passes` to the room. The Admin's device
+`keep_guest` (`room`, `action`) makes a guest a member whose time does
+not end. `action` is a `SignedChannelAction` of kind `keep_guest`,
+signed by an Admin or Owner, and the server keeps it with the
+membership. It is answered with `passes` to the room. The Admin's device
 also signs new rules that list the account under `kept` with the time,
 so the old signature for the pass takes the account out of nothing
 afterward, whatever a server says. An entry under `kept` stays for as
@@ -1096,9 +1153,9 @@ channel moves to: the Admin's device that sends `move_channel` puts
 each account in the group that it holds to a listen-only ticket on the
 `listeners` of the rules it signs for the new room.
 
-`clear_listener` (`room`, `who`), signed by an Admin or Owner over
-`listener clear ADDRESS`, has the server forget that the account
-joined with a listen-only ticket, and is answered with `passes` to the
+`clear_listener` (`room`, `action`), with a `SignedChannelAction` of
+kind `clear_listener` signed by an Admin or Owner, has the server
+forget that the account joined with a listen-only ticket, and is answered with `passes` to the
 room. The Admin's device also signs new rules that list the account
 under `kept` with the time, as for a guest it keeps. For an account on
 the `listeners` of an invite-only channel's rules, an Admin's device
@@ -1132,10 +1189,12 @@ hash and answers with `pair_ticket_created` (`hash`, `expires_at`), or
 with an `error` when federation is off. What the ticket does is in
 [Federation](federation.md#pairing-two-servers).
 
-A member's place is given up in three ways. `leave_channel` (`room`)
-says the account leaves the channel for good: the server forgets the
+A member's place is given up in three ways. `leave_channel` (`room`,
+and `leave`, what the device signed to leave the group) says the
+account leaves the channel for good: the server forgets the
 membership and stops following the room for the connection, as `leave`
-does, and there is no answer. An invite-only channel then takes the
+does, and there is no answer. The server hands `leave` to the room as
+a `left` due. An invite-only channel then takes the
 account back only with a new join ticket. An app sends it when its
 user leaves the channel, and plain `leave` when it only closes the
 room or disconnects the channel. An account the channel's rules ban

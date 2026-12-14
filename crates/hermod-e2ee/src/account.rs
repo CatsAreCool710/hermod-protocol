@@ -171,6 +171,39 @@ impl AccountSecret {
         SignedDeviceList { list, signature }
     }
 
+    /// As one of a channel's staff, signs an action of `kind` on the
+    /// account at `account`, in `room` whose group `group` is at `epoch`
+    /// on this device, at `at`: for the server and the channel's members
+    /// to check ([`hermod_proto::due::SignedChannelAction`]).
+    pub fn sign_channel_action(
+        &self,
+        room: &str,
+        (group, epoch): (&[u8], u64),
+        account: &str,
+        kind: hermod_proto::due::ActionKind,
+        at: u64,
+    ) -> hermod_proto::due::SignedChannelAction {
+        use hermod_proto::due::{ChannelAction, SignedChannelAction};
+        let action = ChannelAction {
+            room: room.to_string(),
+            group: group.to_vec(),
+            epoch,
+            account: hermod_proto::account_key(account),
+            kind,
+            at,
+        };
+        let signature = self
+            .identity()
+            .sign(&action.signed_message())
+            .to_bytes()
+            .to_vec();
+        SignedChannelAction {
+            action,
+            by: self.identity_key(),
+            signature,
+        }
+    }
+
     /// As a channel admin, signs `action` on a connection whose challenge
     /// is `challenge` ([`hermod_proto::keys::channel_admin_message`]).
     pub fn sign_admin_action(&self, challenge: &[u8], room: &str, action: &str) -> Vec<u8> {

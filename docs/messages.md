@@ -72,7 +72,7 @@ How to read the tables:
 
 | `type` | Fields | Meaning |
 |--------|--------|---------|
-| `welcome` | `name`, `address`, `domain`, `server`, optional `role`, `auto_join`, optional `device_token`, optional `push_key`, optional `identity`, `devices`, optional `device_list`, optional `motd`, `history`, `keep`, `now`, optional `server_name` | The login worked. `name` is the account name as stored. `server` is the server software's name and version. `role` is the account's role on the server's staff: `moderator`, `admin` or `owner`. `auto_join` lists the public channels that everyone joins once. `push_key` is the server's VAPID public key. `identity` is the account's published keys, `devices` its device certificates and `device_list` its signed device list. `history` is the most the server keeps and `keep` what the account asked for (each a `Retention`). `now` is the server's clock. `server_name` is what the Owners call the server. |
+| `welcome` | `name`, `address`, `domain`, `server`, optional `role`, `auto_join`, optional `device_token`, optional `push_key`, optional `identity`, `devices`, optional `device_list`, optional `motd`, `history`, `keep`, `now`, optional `server_name`, `server_keys` | The login worked. `name` is the account name as stored. `server` is the server software's name and version. `role` is the account's role on the server's staff: `moderator`, `admin` or `owner`. `auto_join` lists the public channels that everyone joins once. `push_key` is the server's VAPID public key. `identity` is the account's published keys, `devices` its device certificates and `device_list` its signed device list. `history` is the most the server keeps and `keep` what the account asked for (each a `Retention`). `now` is the server's clock. `server_name` is what the Owners call the server. `server_keys` are the server's signing keys (each a `ServerKey`), which its closures of its own accounts are checked with. |
 | `identity_changed` | `identity` | The account's keys changed. |
 | `devices` | `devices`, optional `device_list` | The account's device certificates and signed device list changed. |
 | `recovery` | optional `data` (bytes) | The sealed recovery copy, if there is one. |
@@ -148,23 +148,24 @@ How to read the tables:
 | `list_tickets` | `room`, optional `signature` (bytes) | Answer: `tickets`. |
 | `revoke_ticket` | `room`, `id`, optional `signature` (bytes) | Answer: `tickets_revoked`. |
 | `revoke_tickets` | `room`, `signature` (bytes) | Answer: `tickets_revoked`. |
-| `keep_guest` | `room`, `who`, `signature` (bytes) | Makes a guest a member whose time does not end. Answer: `passes`. |
-| `clear_listener` | `room`, `who`, `signature` (bytes) | Forgets that the account joined with a listen-only ticket. Answer: `passes`. |
+| `keep_guest` | `room`, `action` | Makes a guest a member whose time does not end. `action` is a `SignedChannelAction` of kind `keep_guest`. Answer: `passes`. |
+| `clear_listener` | `room`, `action` | Forgets that the account joined with a listen-only ticket. `action` is a `SignedChannelAction` of kind `clear_listener`. Answer: `passes`. |
 | `deliver` | `to`, `data` (bytes) | Leaves a sealed note in an account's inbox. Answer: `delivered`. |
 | `open` | `room`, optional `hub`, optional `at`, `auth_key` (bytes), `proof` (bytes), optional `watch`, optional `accept` | Opens a room. `proof` is the server's challenge, signed with the room's auth key. `hub` and `at` are for a room that another server hosts. `watch` is this device's push watch. `accept` is what the device signed to join with a join ticket (`JoinAccept`). Answer: `opened`, or `banned`, `restricted`, `channel_suspended`, `channel_full`, `ticket_refused`, `guest_ended` or `unreachable`. |
 | `leave` | `room` | Stops following a room. There is no answer. |
-| `leave_channel` | `room` | Leaves the channel for good. There is no answer. |
+| `leave_channel` | `room`, optional `leave` | Leaves the channel for good. `leave` is the `SignedLeave` of the device's place in the group. There is no answer. |
 | `visibility` | `hidden` | Hides this connection from the others in its rooms, or shows it. |
 | `close` | `room` | Deletes a room of two contacts for both. |
 | `fetch` | `room`, optional `from_epoch` | Asks for the group's state. Answer: `state`. |
 | `create` | `room`, `group_info` (bytes), `closable` | Starts the group of an open room at epoch 0. Answer: `accepted` or `rejected`. |
-| `commit` | `room`, `epoch`, `commit` (bytes), `group_info` (bytes) | A commit made in `epoch`. Answer: `accepted` or `rejected`. The others get `committed`. |
+| `commit` | `room`, `epoch`, `commit` (bytes), `group_info` (bytes), optional `dues` | A commit made in `epoch`. `dues` are the ids of the dues it carries out. Answer: `accepted` or `rejected`. The others get `committed`. |
+| `due_refused` | `room`, `id`, `reason` | This device will not carry out the due `id`. `reason` is a `DueRefusal`. There is no answer. |
 | `post` | `room`, optional `to`, `data` (bytes) | A sealed note for the room's other connections, or for connection `to`. They get `posted`. |
 | `talk_start` | `room`, `note` (bytes), `quality`, optional `admin` (bytes), optional `owner` (bytes) | Asks for the floor. `note` is the sealed talk note. `quality` is the voice quality the talk is sent at: the server refuses a quality above the highest that it or the channel's rules allow, at any packet length, and holds the talk's sound to what that quality sends. `admin` is a staff signature that takes the floor. `owner` is the hash of the token that deletes the recording. Answer: `talk_granted`, `busy` or `listen_only`. |
 | `set_policy` | `room`, `policy` | New signed rules. The room gets `channel_changed`. Rules that are not newer are answered with `rules_outdated`. |
 | `set_admins` | `room`, `roster`, `policy` | The next signed staff list, with the rules signed again under it. The room gets `channel_changed`. |
 | `close_channel` | `room`, `signature` (bytes) | An Owner of the channel deletes it. The room gets `closed`. |
-| `kick` | `room`, `account`, `signature` (bytes) | The account's connections get `kicked`. |
+| `kick` | `room`, `action` | `action` is a `SignedChannelAction` of kind `kick`. The account's connections get `kicked`, and the room a `due` of `kicked`. |
 | `talk_end` | none | Gives the floor back. |
 | `nudge` | `room`, `data` (bytes), optional `admin` (bytes) | A sealed nudge, not stored. In a channel only its staff send one, with the signature `admin`. The others get `nudged`. |
 | `message` | `room`, `data` (bytes), optional `owner` (bytes) | A sealed text message. Everyone in the room, the sender included, gets `message`. |
@@ -184,7 +185,7 @@ How to read the tables:
 | `type` | Fields | Meaning |
 |--------|--------|---------|
 | `ready` | `challenge` (bytes) | Sent once after login. The device signs `challenge` to open rooms. |
-| `directory_entry` | `name`, optional `identity`, `devices`, optional `device_list`, optional `profile` (bytes), `bot`, optional `problem` | Answer to `directory`. There is no `identity` when there is no such account. `profile` is the sealed profile. `problem` is a `LookupProblem`. |
+| `directory_entry` | `name`, optional `identity`, `devices`, optional `device_list`, optional `profile` (bytes), `bot`, optional `closed`, optional `problem` | Answer to `directory`. There is no `identity` when there is no such account. `profile` is the sealed profile. `closed` is the `ServerAccountClosure` of an account its server closed. `problem` is a `LookupProblem`. |
 | `channel` | `query`, optional `name`, `created`, `invite_only`, `local`, optional `problem` | Answer to `channel_find` and `channel_create`. `query` is what was asked. There is no `name` when there is no such channel. `local` marks a channel that lives on the server only. |
 | `channel_list` | optional `domain`, `channels`, `more`, optional `problem` | Each channel is a `ListedChannel`. `more` says the server has more than fit. |
 | `channel_listed` | `room`, optional `listing` | `listing` is a `Listing`. There is none once the channel is off the list. |
@@ -205,7 +206,7 @@ How to read the tables:
 | `tickets_revoked` | `room`, `count` | How many tickets were revoked. |
 | `passes` | `room`, `guests`, `listeners` | Each guest is a `GuestInfo`. Each Listener is what the account signed to join (`JoinAccept`). |
 | `listen_only` | `room` | This account is a Listener here: its request for the floor, its message or its nudge was refused. |
-| `guests_ended` | `room`, `who`, `accepted` | The guest passes of the addresses in `who` ended. `accepted` holds what each of them signed to join. |
+| `due` | `room`, `id`, `carry`, `due` | A change to the room's group is due. `id` numbers it in the room. With `carry` this device is asked to carry it out. `due` is a `Due`. |
 | `guest_ended` | `room` | This account's guest pass ended. |
 | `key_move_due` | `room` | Guests left with the room's key. An Admin's or Owner's device moves the channel to a new key. |
 | `kicked` | `room` | The channel's staff put this connection out of the room. |
@@ -393,6 +394,14 @@ See [reports](protocol.md#reports) for what each field means.
 | `Listing` | `listing` in `channel_listed` | `name`, optional `description`. |
 | `JoinRequest` | Each of `waiting` in `join_requests` | `from`, `at`, `token`. |
 | `RoomCommit` | Each of `commits` in `state` | `epoch`, `commit` (bytes), optional `accept`. |
+| `Due` | `due` in `due` | One of `guest_ended` (`account`, `accept`), `banned` (`version`), `rules`, `kicked` (`action`), `devices` (`address`, `list`, a `SignedDeviceList`), `left` (`leave`), `closed` (`closure`), `idle` (`days`) and `refresh`. `rules` and `refresh` are written as bare strings. |
+| `DueRefusal` | `reason` in `due_refused` | `bad_backing`, `not_in_group`, `too_old` or `not_yet`. |
+| `SignedChannelAction` | `action` in `kick`, `keep_guest` and `clear_listener`, and in a `kicked` due | `action` (a `ChannelAction`), `by` (bytes: the signer's identity key), `signature` (bytes). At most 2 KiB. |
+| `ChannelAction` | `action` in a `SignedChannelAction` | `room`, `group` (bytes: the group's id, at most 64), `epoch`, `account`, `kind` (`kick`, `keep_guest` or `clear_listener`), `at`. Signed under the label `channel action`. |
+| `SignedLeave` | `leave` in `leave_channel`, and in a `left` due | `room`, `group` (bytes), `leaf`, `at`, `signature` (bytes, by the device's key). Signed under the label `leave`. |
+| `ServerAccountClosure` | `closed` in `directory_entry`, and `closure` in a `closed` due | `account`, `kind` (`deleted` or `banned`), `at`, `key` (the id of the server key that signed it), `signature` (bytes). Signed under the label `account closed`. Holds only for an account on the signing server's own domain. |
+| `CommitBacking` | The authenticated data of a commit | Optional `dues`, each a `leaf` and its `backing`, at most 64; optional `refresh`. A `backing` is one of `rules` (`version`), `kick` (`action`), `guest_ended` (`accept`), `devices` (`address`, `list`), `left` (`leave`), `closed` (`closure`) and `idle` (`days`). |
+| `ServerKey` | Each of `server_keys` in `welcome` | `id`, `key` (bytes), `expires`. |
 | `StoredMessage` | Each of `messages` in `history` | `seq`, `at`, `data` (bytes). |
 | `TurnInfo` | Each of `turns` in `missed`, and `turn` in `turn_stored` | `seq`, `at`, `millis`, `size`, `epoch`, `note` (bytes). `millis` is how long the voice message is and `size` how many bytes. |
 | `ChannelPool` | `public` and `private` in `channel_limits` | `allowed`, `used`, `most`. A `most` of 0 is no limit. |
