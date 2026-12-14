@@ -12,25 +12,25 @@
 //!
 //! | name | such as |
 //! |---|---|
-//! | `HEIMDALL_VERSION` | `0.1.0` for a release, `0.1.1-dev.57` otherwise |
-//! | `HEIMDALL_BUILD` | `57`: the number of commits leading to this one |
-//! | `HEIMDALL_COMMIT` | `b3861fa1c2d3`, or `unknown` |
-//! | `HEIMDALL_COMMIT_DATE` | `2026-12-10`, or empty |
-//! | `HEIMDALL_MODIFIED` | `true` when tracked files had changes on top (not a PKGBUILD, which makepkg rewrites) |
-//! | `HEIMDALL_PROTOCOL_COMMIT` | the protocol submodule's commit, or empty |
-//! | `HEIMDALL_BUILD_INFO` | all of it on one line, for reports and logs |
+//! | `HERMOD_VERSION` | `0.1.0` for a release, `0.1.1-dev.57` otherwise |
+//! | `HERMOD_BUILD` | `57`: the number of commits leading to this one |
+//! | `HERMOD_COMMIT` | `b3861fa1c2d3`, or `unknown` |
+//! | `HERMOD_COMMIT_DATE` | `2026-12-10`, or empty |
+//! | `HERMOD_MODIFIED` | `true` when tracked files had changes on top (not a PKGBUILD, which makepkg rewrites) |
+//! | `HERMOD_PROTOCOL_COMMIT` | the protocol submodule's commit, or empty |
+//! | `HERMOD_BUILD_INFO` | all of it on one line, for reports and logs |
 //!
 //! The build number rises with every commit, so it needs no numbering by
 //! hand. A release is made by merging dev into main, so it has more commits
 //! than any dev build it contains. Builds are dev builds unless
-//! `HEIMDALL_RELEASE=1`, as the release workflow sets: a dev build is named
+//! `HERMOD_RELEASE=1`, as the release workflow sets: a dev build is named
 //! for the next patch version once the version in Cargo.toml has its
 //! release tag, so one made after 0.1.0 is `0.1.1-dev.N`, not a 0.1.0 one.
 //!
 //! Only what is the same for anyone building the same commit goes in, so
 //! builds can be reproduced: never the time of the build. Without git (a
 //! source archive), the values come from the `BUILD-INFO` file that
-//! `scripts/source-archive.sh` puts in the archive; `HEIMDALL_BUILD_NUMBER`
+//! `scripts/source-archive.sh` puts in the archive; `HERMOD_BUILD_NUMBER`
 //! overrides the build number either way.
 
 use std::path::{Path, PathBuf};
@@ -50,15 +50,15 @@ pub struct Commit {
 
 /// Emits the build's names to Cargo. See the crate's documentation.
 pub fn stamp() {
-    for var in ["HEIMDALL_RELEASE", "HEIMDALL_BUILD_NUMBER"] {
+    for var in ["HERMOD_RELEASE", "HERMOD_BUILD_NUMBER"] {
         println!("cargo:rerun-if-env-changed={var}");
     }
     let manifest = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").expect("run by Cargo"));
     let base = std::env::var("CARGO_PKG_VERSION").expect("run by Cargo");
-    let release = std::env::var("HEIMDALL_RELEASE").is_ok_and(|v| v == "1" || v == "true");
+    let release = std::env::var("HERMOD_RELEASE").is_ok_and(|v| v == "1" || v == "true");
 
     let mut commit = from_git().unwrap_or_else(|| from_file(&manifest).unwrap_or_default());
-    if let Some(n) = std::env::var("HEIMDALL_BUILD_NUMBER")
+    if let Some(n) = std::env::var("HERMOD_BUILD_NUMBER")
         .ok()
         .and_then(|n| n.trim().parse().ok())
     {
@@ -68,23 +68,23 @@ pub fn stamp() {
     let version = version_name(&base, release, released, commit.count.unwrap_or(0));
 
     let env = [
-        ("HEIMDALL_VERSION", version.clone()),
-        ("HEIMDALL_BUILD", commit.count.unwrap_or(0).to_string()),
-        ("HEIMDALL_COMMIT", short(commit.sha.as_deref())),
+        ("HERMOD_VERSION", version.clone()),
+        ("HERMOD_BUILD", commit.count.unwrap_or(0).to_string()),
+        ("HERMOD_COMMIT", short(commit.sha.as_deref())),
         (
-            "HEIMDALL_COMMIT_DATE",
+            "HERMOD_COMMIT_DATE",
             commit.date.clone().unwrap_or_default(),
         ),
-        ("HEIMDALL_MODIFIED", commit.modified.to_string()),
+        ("HERMOD_MODIFIED", commit.modified.to_string()),
         (
-            "HEIMDALL_PROTOCOL_COMMIT",
+            "HERMOD_PROTOCOL_COMMIT",
             commit
                 .protocol
                 .as_deref()
                 .map(|p| short(Some(p)))
                 .unwrap_or_default(),
         ),
-        ("HEIMDALL_BUILD_INFO", info_line(&version, &commit)),
+        ("HERMOD_BUILD_INFO", info_line(&version, &commit)),
     ];
     for (name, value) in env {
         println!("cargo:rustc-env={name}={value}");

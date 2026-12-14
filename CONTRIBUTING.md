@@ -71,7 +71,7 @@ feature raises the minor version and a fix the patch version.
 
 `crates/hermod-build` names the builds of the server and the apps (their
 build scripts call it): `X.Y.Z-dev.N` for a dev build, where N counts the
-commits, or `X.Y.Z` with `HEIMDALL_RELEASE=1`, with the commit and the
+commits, or `X.Y.Z` with `HERMOD_RELEASE=1`, with the commit and the
 protocol commit.
 
 The wire protocol has its own number, `PROTOCOL_VERSION` in

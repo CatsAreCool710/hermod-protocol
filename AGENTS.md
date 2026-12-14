@@ -12,8 +12,8 @@ end-to-end encrypted push-to-talk system, and very experimental.
 - `crates/hermod-e2ee`: end-to-end encryption on OpenMLS and SFrame:
   accounts, devices, rooms, profiles, who can hear.
 - `crates/hermod-opaque`: OPAQUE password logins (opaque-ke).
-- `crates/hermod-build`: build-script stamp (vergen-gitcl): HEIMDALL_VERSION,
-  HEIMDALL_BUILD_INFO etc.; dev builds unless HEIMDALL_RELEASE=1.
+- `crates/hermod-build`: build-script stamp (vergen-gitcl): HERMOD_VERSION,
+  HERMOD_BUILD_INFO etc.; dev builds unless HERMOD_RELEASE=1.
 - `docs/`: the protocol reference, `encryption.md` and `privacy.md`.
 
 hermod-server and heimdall-client include this repository as a submodule
