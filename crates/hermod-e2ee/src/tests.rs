@@ -2203,6 +2203,10 @@ async fn each_removal_is_judged_by_what_backs_it() {
     )
     .await;
     let leave = sam.sign_leave(&room()).expect("in the group");
+    // Kept until it is marked sent.
+    assert_eq!(sam.unsent_leaves(), [leave.clone()]);
+    sam.leave_sent(&room());
+    assert!(sam.unsent_leaves().is_empty());
     let leaf = leaf_of(&mut bo, &sam);
     assert_eq!(leave.leaf, leaf);
     // The group and epoch a staff action is bound to are the group's.

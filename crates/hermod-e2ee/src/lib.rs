@@ -302,6 +302,13 @@ pub enum Uncalled {
     NotIdle,
 }
 
+/// Where a leave not yet sent is kept in the key store, before the room.
+const LEAVE_PREFIX: &str = "leave:";
+
+/// Most leaves not yet sent that a device keeps: a server that never
+/// takes them does not fill the key store.
+pub const MOST_LEAVES_KEPT: usize = 64;
+
 /// Most bytes of backing one commit carries: the rest of the commit, and
 /// the GroupInfo beside it, stay well within [`hermod_proto::MAX_GROUP_MESSAGE`].
 const MOST_BACKING: usize = hermod_proto::MAX_GROUP_MESSAGE / 4;
@@ -2969,7 +2976,9 @@ impl Device {
     /// What this device signs to leave the room's group, for any member to
     /// take its place out at once ([`hermod_proto::due::Due::Left`]):
     /// bound to the group and this device's place in it. `None` when it is
-    /// not in the group.
+    /// not in the group. It is kept in the key store, so that one not sent
+    /// before the app stopped goes the next time ([`Device::unsent_leaves`]),
+    /// until [`Device::leave_sent`].
     pub fn sign_leave(&mut self, room: &str) -> Option<SignedLeave> {
         let at = u64::try_from(self.now()).unwrap_or(0);
         let g = self.group(room)?;
@@ -2979,13 +2988,46 @@ impl Device {
         let group = g.mls.group_id().as_slice().to_vec();
         let leaf = g.mls.own_leaf_index().u32();
         let message = SignedLeave::signed_message(room, &group, leaf, at);
-        Some(SignedLeave {
+        let leave = SignedLeave {
             room: room.to_string(),
             group,
             leaf,
             at,
             signature: self.device_key.sign(&message).to_bytes().to_vec(),
-        })
+        };
+        if let Ok(json) = serde_json::to_string(&leave) {
+            let _ = block(set(&mut self.conn, &format!("{LEAVE_PREFIX}{room}"), &json));
+        }
+        Some(leave)
+    }
+
+    /// The leaves this device signed and did not mark as sent, at most
+    /// [`MOST_LEAVES_KEPT`], newest first.
+    pub fn unsent_leaves(&mut self) -> Vec<SignedLeave> {
+        let kept: Vec<String> = block(
+            sqlx::query_scalar("SELECT value FROM hermod_device WHERE key LIKE ?")
+                .bind(format!("{LEAVE_PREFIX}%"))
+                .fetch_all(&mut self.conn),
+        )
+        .unwrap_or_default();
+        let mut leaves: Vec<SignedLeave> = kept
+            .iter()
+            .filter_map(|json| serde_json::from_str(json).ok())
+            .collect();
+        leaves.sort_by(|a, b| b.at.cmp(&a.at));
+        for old in leaves.split_off(leaves.len().min(MOST_LEAVES_KEPT)) {
+            self.leave_sent(&old.room);
+        }
+        leaves
+    }
+
+    /// The leave of `room` reached the server: it is not kept any more.
+    pub fn leave_sent(&mut self, room: &str) {
+        let _ = block(
+            sqlx::query("DELETE FROM hermod_device WHERE key = ?")
+                .bind(format!("{LEAVE_PREFIX}{room}"))
+                .execute(&mut self.conn),
+        );
     }
 
     /// The other members of the room's group whose keys this device has
