@@ -981,6 +981,8 @@ fn judge(
             };
         }
         Backing::Closed { closure } => theirs(&closure.account),
+        // Only the app has its record of the join.
+        Backing::Refused => true,
         Backing::Idle { days } => {
             if *days < LEAST_IDLE_DAYS {
                 return Verdict::Uncalled(Uncalled::BadBacking);

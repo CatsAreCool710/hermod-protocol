@@ -2449,6 +2449,22 @@ async fn each_removal_is_judged_by_what_backs_it() {
     );
     assert_eq!(r.verdict, Verdict::Check);
     assert_eq!(r.backing, Some(Backing::Rules { version: 3 }));
+    // A join the committer turned down: the app checks its own record.
+    let sam = newcomer(
+        &mut accounts,
+        &mut server,
+        (&mut kim, &mut bo),
+        "sam11@example.org",
+    )
+    .await;
+    let leaf = leaf_of(&mut bo, &sam);
+    let r = taken_out(
+        &mut server,
+        (&mut kim, &mut bo),
+        leaf,
+        Some(Backing::Refused),
+    );
+    assert_eq!(r.verdict, Verdict::Check);
 
     // Idle: only a place this device itself saw unchanged for that long,
     // and never for fewer days than the least.

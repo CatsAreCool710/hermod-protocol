@@ -534,6 +534,14 @@ What a `due` says, and what backs a removal it calls for:
 | `idle` (`days`) | The committer's own record of how long each place's keys stayed unchanged, at least 30 days | Places idle that long |
 | `refresh` | Nothing comes out | The carrier updates its own keys, no more than once in 4 hours |
 
+One more backing has no due: `refused`. In an invite-only channel, a
+device takes out a place whose join it turned down: a join with no
+ticket, with a ticket that does not check out, on a guest pass whose
+time is over, on a ticket made before a kick of the account, or of a
+device not on its account's newest list. No server is asked. Each
+member counts the removal as called for only if it turned down the
+same join itself, by its own record of the join.
+
 A commit carries the backing of each place it takes out in its
 authenticated data, as a `CommitBacking`, which the committer signs
 with the commit. Every member checks each removal by it. A server can

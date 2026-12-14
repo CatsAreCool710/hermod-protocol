@@ -402,6 +402,12 @@ pub enum Backing {
     Idle {
         days: u32,
     },
+    /// The committer turned down the join that brought the place in: in
+    /// an invite-only channel, a join with no ticket, a ticket that does
+    /// not check out, or backing already used ([`used_backing`]). Every
+    /// member checks it against its own record of that join; no server
+    /// is asked.
+    Refused,
 }
 
 /// One place a commit takes out, and why.
@@ -644,9 +650,17 @@ mod tests {
                     leaf: 5,
                     backing: Backing::Idle { days: 90 },
                 },
+                Removal {
+                    leaf: 6,
+                    backing: Backing::Refused,
+                },
             ],
             refresh: true,
         };
+        assert_eq!(
+            serde_json::to_string(&Backing::Refused).unwrap(),
+            r#""refused""#
+        );
         let bytes = backing.to_bytes();
         assert_eq!(CommitBacking::from_bytes(&bytes), Some(backing.clone()));
         assert_eq!(backing.of(5), Some(&Backing::Idle { days: 90 }));
