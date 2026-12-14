@@ -193,6 +193,12 @@ answers with the usual `directory_entry`, whose `name` is then
   that exists.
 - The asking server keeps each answer for up to 5 minutes and asks
   again after that. It may send several names in one request.
+- An account its server deleted or disabled gets an entry with no
+  identity and with `closed`, the closure that server signed. The asking
+  server passes it on in `directory_entry`, with that server's published
+  keys from its discovery document in `server_keys`, for the device to
+  check the closure against. The device takes it only for an account on
+  the domain whose key signed it.
 - The asking server remembers, for each account, the identity key and
   the highest device list version it has passed on. If a later answer
   carries an older list under the same key, it keeps handing out the
@@ -499,6 +505,7 @@ not taken: the link is closed.
 | Hub | `deliver` | `deliveries` | As `/deliver`. |
 | Follower | `delivered` | `through` | As the answer to `/deliver`. |
 | Hub | `wake` | `room` | As `/wake`. |
+| Follower | `due` | `due` | A `devices` or `closed` due for one of the follower's own accounts ([dues](#dues)). |
 
 - A follower has one link to a hub. When the hub takes another from
   the same server, it closes the older one.
@@ -512,7 +519,8 @@ not taken: the link is closed.
   sent on it. When it blocks one account, that account's devices leave
   the rooms they have open there.
 - The hub takes these requests from a follower: `open`, `leave`,
-  `visibility`, `close`, `fetch`, `create`, `commit`, `post`, `nudge`,
+  `leave_channel`, `visibility`, `close`, `fetch`, `create`, `commit`,
+  `due_refused`, `keep_guest`, `clear_listener`, `post`, `nudge`,
   `message`, `remove`, `set_retention`, `talk_start`, `talk_end`, and
   for a channel `set_policy`, `set_admins`, `set_welcome`, `kick`,
   `close_channel` and `move_channel`. Everything else is answered with
@@ -523,6 +531,31 @@ not taken: the link is closed.
   the follower as a whole to its own.
 - A follower passes an event on only when the connection has that room
   open at that hub.
+
+### Dues
+
+The hub orders a room's changes to its encrypted group, as it orders
+everything else in the room ([dues](protocol.md#dues)). It raises the
+room's dues, keeps them, and picks the device that carries each out
+among every connection in the room, its own and its followers'. A
+follower passes each `due` event, `carry` included, to its device as
+it came. The device's commit, its `due_refused` and its `leave_channel`
+go to the hub as any request does. The settings that time dues,
+`refresh_hours` and `idle_days`, are the hub's.
+
+Two kinds of due only the account's own server can back: a new signed
+device list (`devices`) and a closure (`closed`). A follower sends the
+hub such a due for its own accounts with `due` on the live link: a
+`devices` due when one of its accounts signs a new device list, and a
+`closed` due when its staff delete or disable one. The hub takes it only
+for an account on the follower's domain, and puts it in every room it
+hosts where the account is a member or has a connection open. Any other
+kind of due, or one for an account of another domain, closes the link,
+as an account that is not the follower's does in `conn`.
+
+A hub that cannot reach a follower lets the dues that wait for the
+follower's devices wait; they are carried out when the link is back, or
+by a device on another server.
 
 ### A channel's staff on other servers
 

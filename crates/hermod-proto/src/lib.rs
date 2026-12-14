@@ -3742,6 +3742,11 @@ pub enum RoomEvent {
         /// devices out of every group they share.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         closed: Option<due::ServerAccountClosure>,
+        /// With `closed`, the keys the account's server publishes, which
+        /// the closure is checked against: the device's own server's from
+        /// `welcome`, another server's from its discovery document.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        server_keys: Vec<federation::ServerKey>,
         /// Why nothing is known of an account on another server.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         problem: Option<LookupProblem>,
@@ -6766,9 +6771,18 @@ mod tests {
                 key: "k1".into(),
                 signature: vec![0xff],
             }),
+            server_keys: vec![federation::ServerKey {
+                id: "k1".into(),
+                key: vec![0xfe],
+                expires: 9,
+            }],
             problem: None,
         };
         let json = serde_json::to_string(&closed).unwrap();
+        assert!(
+            json.contains(r#""server_keys":[{"id":"k1","key":"_g","expires":9}]"#),
+            "{json}"
+        );
         assert!(
             json.contains(r#""closed":{"account":"sam@example.net","kind":"deleted","at":5,"key":"k1","signature":"_w"}"#),
             "{json}"
@@ -7995,6 +8009,7 @@ mod tests {
             profile: Some(vec![1, 2, 3]),
             bot: false,
             closed: None,
+            server_keys: Vec::new(),
             problem: None,
         };
         let wrapped = ServerMessage::Room { event: entry };
@@ -8012,6 +8027,7 @@ mod tests {
                 profile: None,
                 bot: false,
                 closed: None,
+                server_keys: Vec::new(),
                 problem: None,
             },
         };
@@ -8028,6 +8044,7 @@ mod tests {
             profile: None,
             bot: false,
             closed: None,
+            server_keys: Vec::new(),
             problem: Some(LookupProblem::NotFederating),
         };
         let json = serde_json::to_string(&unknown).unwrap();

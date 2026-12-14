@@ -335,6 +335,10 @@ pub struct RemoteAccount {
     pub profile: Option<Vec<u8>>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub bot: bool,
+    /// The answering server closed the account, in its own words,
+    /// signed with its server key ([`crate::due::ServerAccountClosure`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub closed: Option<crate::due::ServerAccountClosure>,
 }
 
 /// The body of `POST /s2s/1/channel`: whether the answering server has a
@@ -558,6 +562,13 @@ pub enum LinkFrame {
     /// wakes its people's devices that watch the room and are not
     /// listening, as it does for a room of its own ([`Wake`]).
     Wake { room: String },
+    /// From the follower: a due only it can back, for one of its own
+    /// accounts: a `devices` due with the account's newest signed device
+    /// list, or a `closed` due with its closure of the account. The hub
+    /// puts it in every room it hosts where the account has a device.
+    /// Any other due, or one for an account of another domain, closes
+    /// the link.
+    Due { due: crate::due::Due },
 }
 
 /// The body of `POST /s2s/1/wake`, for a follower with no live link:
@@ -956,6 +967,9 @@ mod tests {
             },
             LinkFrame::Delivered { through: 43 },
             LinkFrame::Wake { room: "r".into() },
+            LinkFrame::Due {
+                due: crate::due::Due::Refresh,
+            },
             LinkFrame::Deliver {
                 deliveries: vec![Delivery {
                     id: 44,
@@ -1004,6 +1018,7 @@ mod tests {
                 device_list: None,
                 profile: None,
                 bot: false,
+                closed: None,
             }],
         };
         let json = serde_json::to_string(&answer).unwrap();

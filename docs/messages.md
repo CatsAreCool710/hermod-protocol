@@ -185,7 +185,7 @@ How to read the tables:
 | `type` | Fields | Meaning |
 |--------|--------|---------|
 | `ready` | `challenge` (bytes) | Sent once after login. The device signs `challenge` to open rooms. |
-| `directory_entry` | `name`, optional `identity`, `devices`, optional `device_list`, optional `profile` (bytes), `bot`, optional `closed`, optional `problem` | Answer to `directory`. There is no `identity` when there is no such account. `profile` is the sealed profile. `closed` is the `ServerAccountClosure` of an account its server closed. `problem` is a `LookupProblem`. |
+| `directory_entry` | `name`, optional `identity`, `devices`, optional `device_list`, optional `profile` (bytes), `bot`, optional `closed`, `server_keys`, optional `problem` | Answer to `directory`. There is no `identity` when there is no such account. `profile` is the sealed profile. `closed` is the `ServerAccountClosure` of an account its server closed, and `server_keys` the keys that server publishes, to check it against. `problem` is a `LookupProblem`. |
 | `channel` | `query`, optional `name`, `created`, `invite_only`, `local`, optional `problem` | Answer to `channel_find` and `channel_create`. `query` is what was asked. There is no `name` when there is no such channel. `local` marks a channel that lives on the server only. |
 | `channel_list` | optional `domain`, `channels`, `more`, optional `problem` | Each channel is a `ListedChannel`. `more` says the server has more than fit. |
 | `channel_listed` | `room`, optional `listing` | `listing` is a `Listing`. There is none once the channel is off the list. |
