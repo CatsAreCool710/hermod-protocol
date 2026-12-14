@@ -7,7 +7,7 @@ use zeroize::Zeroizing;
 use crate::account::{derive, open, random32, seal};
 
 /// What a room's wrapping key is derived with.
-const WRAP_LABEL: &str = "heimdall room wrap v1";
+const WRAP_LABEL: &str = "hermod room wrap v1";
 
 /// A room's key. Its id, its auth key and its wrapping key all come from it.
 /// Wiped from memory when dropped.
@@ -51,7 +51,7 @@ impl RoomKey {
     }
 
     fn auth(&self) -> SigningKey {
-        SigningKey::from_bytes(&self.part("heimdall room auth v1"))
+        SigningKey::from_bytes(&self.part("hermod room auth v1"))
     }
 
     /// The public auth key, kept by the server.

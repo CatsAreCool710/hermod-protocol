@@ -102,16 +102,16 @@ impl AccountSecret {
     }
 
     pub(crate) fn identity(&self) -> SigningKey {
-        SigningKey::from_bytes(&derive(&self.0, "heimdall identity key v1"))
+        SigningKey::from_bytes(&derive(&self.0, "hermod identity key v1"))
     }
 
     fn inbox(&self) -> BoxSecret {
         // crypto_box wipes its secret key when dropped.
-        BoxSecret::from_bytes(*derive(&self.0, "heimdall inbox key v1"))
+        BoxSecret::from_bytes(*derive(&self.0, "hermod inbox key v1"))
     }
 
     fn vault_key(&self) -> Zeroizing<[u8; 32]> {
-        derive(&self.0, "heimdall vault key v1")
+        derive(&self.0, "hermod vault key v1")
     }
 
     /// The public identity key.
@@ -298,13 +298,13 @@ impl AccountSecret {
     /// Seals this secret with a recovery key, for the server to keep for
     /// account `address`. Only the key opens it.
     pub fn seal_for_recovery(&self, address: &str, key: &str) -> anyhow::Result<Vec<u8>> {
-        let wrap = derive(&recovery_entropy(key)?, "heimdall recovery key v1");
+        let wrap = derive(&recovery_entropy(key)?, "hermod recovery key v1");
         Ok(seal(&wrap, &recovery_aad(address), &self.0))
     }
 
     /// Opens the server's sealed copy with the recovery key.
     pub fn recover(address: &str, key: &str, sealed: &[u8]) -> anyhow::Result<AccountSecret> {
-        let wrap = derive(&recovery_entropy(key)?, "heimdall recovery key v1");
+        let wrap = derive(&recovery_entropy(key)?, "hermod recovery key v1");
         let plain = open(&wrap, &recovery_aad(address), sealed)
             .map_err(|_| anyhow!("that recovery key does not open this account's keys"))?;
         secret_from(Zeroizing::new(plain))
@@ -312,11 +312,11 @@ impl AccountSecret {
 
     /// Seals the vault for the account's devices.
     pub fn seal_vault(&self, plaintext: &[u8]) -> Vec<u8> {
-        seal(&self.vault_key(), b"heimdall vault v1", plaintext)
+        seal(&self.vault_key(), b"hermod vault v1", plaintext)
     }
 
     pub fn open_vault(&self, sealed: &[u8]) -> anyhow::Result<Vec<u8>> {
-        open(&self.vault_key(), b"heimdall vault v1", sealed)
+        open(&self.vault_key(), b"hermod vault v1", sealed)
             .map_err(|_| anyhow!("the vault does not open with this account's key"))
     }
 
@@ -722,7 +722,7 @@ impl Link {
     pub fn start(address: &str, code: &str) -> Link {
         let (state, message) = Spake2::<Ed25519Group>::start_symmetric(
             &Password::new(Zeroizing::new(clean_code(code)).as_bytes()),
-            &Identity::new(format!("heimdall link v1 {}", address_form(address)).as_bytes()),
+            &Identity::new(format!("hermod link v1 {}", address_form(address)).as_bytes()),
         );
         Link { state, message }
     }
@@ -733,21 +733,21 @@ impl Link {
                 .finish(theirs)
                 .map_err(|_| anyhow!("the other device's linking message is not valid"))?,
         );
-        Ok(derive(&shared, "heimdall link key v1"))
+        Ok(derive(&shared, "hermod link key v1"))
     }
 
     /// The device that has the secret: seals it for the new device.
     pub fn send(self, theirs: &[u8], secret: &AccountSecret) -> anyhow::Result<Vec<u8>> {
         Ok(seal(
             &*self.key(theirs)?,
-            b"heimdall link secret v1",
+            b"hermod link secret v1",
             &secret.0,
         ))
     }
 
     /// The new device: opens the secret. Fails if the codes did not match.
     pub fn receive(self, theirs: &[u8], sealed: &[u8]) -> anyhow::Result<AccountSecret> {
-        let plain = open(&*self.key(theirs)?, b"heimdall link secret v1", sealed)
+        let plain = open(&*self.key(theirs)?, b"hermod link secret v1", sealed)
             .map_err(|_| anyhow!("the code did not match"))?;
         secret_from(Zeroizing::new(plain))
     }

@@ -10,7 +10,7 @@
 //!
 //! ```text
 //! struct {
-//!     opaque label<V>;    // "Heimdall 1.0 " and what is signed
+//!     opaque label<V>;    // "Hermod 1.0 " and what is signed
 //!     opaque content<V>;  // the values, each as opaque<V>, one after another
 //! } SignContent;
 //! ```
@@ -24,7 +24,7 @@ use serde::{Deserialize, Serialize};
 use tls_codec::{Serialize as _, VLByteSlice};
 
 /// What goes in front of every label.
-const LABEL_PREFIX: &str = "Heimdall 1.0 ";
+const LABEL_PREFIX: &str = "Hermod 1.0 ";
 
 /// The bytes to sign, or to hash, for `label` and `fields`: see the
 /// [module documentation](self).
@@ -295,12 +295,12 @@ pub fn channel_room_key(name: &str, domain: &str, reach: crate::Reach) -> [u8; 3
             domain.trim().to_ascii_lowercase().as_bytes(),
         ],
     );
-    derive(&secret, "heimdall channel room key v1")
+    derive(&secret, "hermod channel room key v1")
 }
 
 /// The room auth key belonging to room key `key`: what the server keeps.
 pub fn room_auth_key(key: &[u8; 32]) -> Vec<u8> {
-    ed25519_dalek::SigningKey::from_bytes(&derive(key, "heimdall room auth v1"))
+    ed25519_dalek::SigningKey::from_bytes(&derive(key, "hermod room auth v1"))
         .verifying_key()
         .to_bytes()
         .to_vec()
@@ -488,7 +488,7 @@ mod tests {
         assert_ne!(signed("x", &[]), signed("x", &[b""]));
         // The layout: the label with its length, then the content with its.
         let bytes = signed("x", &[b"ab"]);
-        let label = b"Heimdall 1.0 x";
+        let label = b"Hermod 1.0 x";
         assert_eq!(bytes[0] as usize, label.len());
         assert_eq!(&bytes[1..=label.len()], label);
         assert_eq!(&bytes[label.len() + 1..], &[3, 2, b'a', b'b']);

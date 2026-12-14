@@ -8,7 +8,7 @@ without holding any key.
 The client side is in `crates/hermod-e2ee`, the server side in
 `crates/hermod-server/src/rooms.rs` in the hermod-server repository,
 and the messages in
-`crates/hermod-proto` (protocol version 1, QUIC ALPN `heimdall/1`). `docs/privacy.md` covers the
+`crates/hermod-proto` (protocol version 1, QUIC ALPN `hermod/1`). `docs/privacy.md` covers the
 rest: accounts, devices, rooms and what the server can see.
 
 ## Pieces
@@ -40,7 +40,7 @@ rest: accounts, devices, rooms and what the server can see.
 - **Signatures** outside MLS (device certificates, device lists, channel
   rosters and rules, staff actions, invitations, room proofs) are Ed25519
   over a structure built like MLS's `SignWithLabel` (RFC 9420 section
-  5.1.2), encoded with `tls_codec`: a label, `"Heimdall 1.0 "` and what is
+  5.1.2), encoded with `tls_codec`: a label, `"Hermod 1.0 "` and what is
   being signed, then the fields, each with its length in front. So a
   signature for one purpose never passes for another, and no two lists of
   fields give the same signed bytes.
@@ -275,10 +275,10 @@ encryption is still being set up.
 
 When someone starts talking, their app picks a talk id of 16 random bytes
 and puts it in the signed talk note that asks for the floor. Every audio
-frame of that talk is sealed with `"heimdall audio "` and the talk id as
+frame of that talk is sealed with `"hermod audio "` and the talk id as
 SFrame associated data (RFC 9605 section 4.4). The associated data is not
 sent: a listener takes the talk id from the note, and a frame sealed in
-any other talk fails to open. Notes are sealed with `"heimdall note"`
+any other talk fails to open. Notes are sealed with `"hermod note"`
 instead. So audio recorded in one talk cannot be played as part of
 another, even to a device that never heard it, and the talk it belongs to
 was signed by the talker less than five minutes before. A listener also
@@ -286,7 +286,7 @@ remembers the talk ids it has seen for those five minutes and ignores a
 note that comes again.
 
 Each sealed SFrame frame (audio and notes) is then wrapped by the sender
-with AES-SIV under a key exported from the epoch (`"heimdall frame wrap
+with AES-SIV under a key exported from the epoch (`"hermod frame wrap
 v1"`, 32 bytes). What goes to the server, and what it stores of a voice message, is
 one byte, the lowest byte of the epoch number, followed by the wrapped
 frame, which is 16 bytes longer than the SFrame frame. The byte tells a
@@ -443,7 +443,7 @@ later:
   overwritten, as other old secrets are), so forward secrecy returns once
   the history is gone.
 - **Welcome messages and move notes** are sealed (XChaCha20-Poly1305)
-  with a notes key exported from the epoch (`"heimdall notes v1"`), bound
+  with a notes key exported from the epoch (`"hermod notes v1"`), bound
   to the room, the epoch and what they are. They are not MLS messages,
   because they must open more than once and on devices that join later
   in the epoch; they name no sender (a welcome message is pinned by its
@@ -537,7 +537,7 @@ audio base keys are wiped from memory when no longer used.
 An account chooses whose contact requests reach it: anyone, people on
 its own server, or nobody new. Its devices apply that, since the server
 cannot read a request. A **contact link** lets its holder past the
-choice: `heimdall://contact/DOMAIN/NAME#TICKET`.
+choice: `hermod://contact/DOMAIN/NAME#TICKET`.
 
 The ticket is 16 random bytes that the account's device makes, as for a
 join ticket. The device tells its own server only the ticket's hash
@@ -615,7 +615,7 @@ accounts it lets in, and a label if the person gave one. The server
 keeps the hash and the key with the room's id, who made the ticket,
 the label as written, the expiry and the uses left. Members invite
 others
-with a link, `heimdall://channel/DOMAIN/NAME#KEY.TICKET`, key and ticket
+with a link, `hermod://channel/DOMAIN/NAME#KEY.TICKET`, key and ticket
 both in the fragment, or with a sealed inbox invitation carrying the
 key, the channel's name and a ticket for one account, all signed.
 
@@ -998,11 +998,11 @@ An account's display name and status message are its **profile**
 (`hermod_e2ee::profile`). The account keeps a random 32-byte **profile
 key** and a version number in its vault. To publish, a device signs the
 address, the version and the profile (JSON) with the account's identity key
-(`"Heimdall 1.0 profile"`), pads the signed profile with spaces to a
+(`"Hermod 1.0 profile"`), pads the signed profile with spaces to a
 multiple of 512 bytes, so its size says little, and seals it with
 XChaCha20-Poly1305 under a key derived from the profile key (HKDF-SHA256,
-`"heimdall profile v1"`), bound to the address as associated data
-(`"Heimdall 1.0 profile seal"`). The server stores the sealed bytes, at
+`"hermod profile v1"`), bound to the address as associated data
+(`"Hermod 1.0 profile seal"`). The server stores the sealed bytes, at
 most 2 KiB, and hands them out with the account's directory entry; the
 server forgets them when the account's keys change.
 

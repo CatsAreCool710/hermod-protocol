@@ -2,7 +2,7 @@
 //! different servers can talk. See `docs/federation.md`.
 //!
 //! A server that federates publishes a [`FederationInfo`] in its discovery
-//! document (`https://DOMAIN/.well-known/heimdall`, field `federation`):
+//! document (`https://DOMAIN/.well-known/hermod`, field `federation`):
 //! where its server-to-server API is, and the Ed25519 keys it signs with.
 //! Every request from one server to another is an HTTPS request to that
 //! API, signed with HTTP Message Signatures (RFC 9421) and naming its
@@ -17,7 +17,7 @@ pub const S2S_PATH: &str = "/s2s/1";
 
 /// The ALPN protocol id of the voice link, the QUIC connection between
 /// two servers that carries audio.
-pub const S2S_ALPN: &[u8] = b"heimdall-s2s/1";
+pub const S2S_ALPN: &[u8] = b"hermod-s2s/1";
 
 /// The path of the request for a voice link's ticket under the
 /// server-to-server API.
@@ -36,11 +36,11 @@ pub const VOICE_OK: u8 = 1;
 
 /// The header naming the server a signed request comes from: its domain.
 /// The signature covers it.
-pub const ORIGIN_HEADER: &str = "heimdall-origin";
+pub const ORIGIN_HEADER: &str = "hermod-origin";
 
 /// The `tag` parameter of every server-to-server signature (RFC 9421,
 /// section 2.3), so a signature made for something else is never taken.
-pub const SIGNATURE_TAG: &str = "heimdall-s2s";
+pub const SIGNATURE_TAG: &str = "hermod-s2s";
 
 /// A signed request is refused when its `created` is more than this many
 /// seconds in the past.
@@ -210,7 +210,7 @@ pub struct Pong {
 pub const PAIR_PATH: &str = "/pair";
 
 /// The `tag` of the signature on the answer to a pairing request.
-pub const PAIR_ANSWER_TAG: &str = "heimdall-s2s-pair";
+pub const PAIR_ANSWER_TAG: &str = "hermod-s2s-pair";
 
 /// How long a pairing ticket lasts unless its maker says otherwise, in
 /// seconds: 30 minutes.
@@ -220,10 +220,10 @@ pub const PAIR_TICKET_SECONDS: u32 = 1800;
 pub const MOST_PAIR_TICKET_SECONDS: u32 = 86_400;
 
 /// What a pairing ticket starts with, as an operator passes it on.
-const PAIR_PREFIX: &str = "heimdall-pair:";
+const PAIR_PREFIX: &str = "hermod-pair:";
 
 /// A pairing ticket as one server's owner gives it to another server's
-/// operator: `heimdall-pair:example.org#TICKET`. It names the server
+/// operator: `hermod-pair:example.org#TICKET`. It names the server
 /// that made it and holds a random secret, of which that server keeps
 /// only the hash ([`crate::JoinTicket::hash`]). It pairs one server,
 /// once, before it ends. Its `Debug` shows nothing of the secret.
@@ -252,7 +252,7 @@ impl std::str::FromStr for PairingTicket {
     type Err = &'static str;
 
     fn from_str(text: &str) -> Result<PairingTicket, &'static str> {
-        const NOT_ONE: &str = "That is not a pairing ticket. One reads like heimdall-pair:example.org#, followed by letters and digits.";
+        const NOT_ONE: &str = "That is not a pairing ticket. One reads like hermod-pair:example.org#, followed by letters and digits.";
         let rest = text.trim().strip_prefix(PAIR_PREFIX).ok_or(NOT_ONE)?;
         let (domain, ticket) = rest.split_once('#').ok_or(NOT_ONE)?;
         Ok(PairingTicket {
@@ -730,7 +730,7 @@ pub struct Refusal {
 /// The reasons a signed request is refused with status 401. Operators
 /// see them in `federation ping` and in the log.
 pub mod refusal {
-    /// No `heimdall-origin` header, or no signature.
+    /// No `hermod-origin` header, or no signature.
     pub const UNSIGNED: &str = "not signed";
     /// The sender's discovery document could not be fetched.
     pub const UNREACHABLE: &str = "could not fetch your discovery document";
@@ -785,7 +785,7 @@ mod tests {
             ticket: ticket.clone(),
         };
         let text = pairing.to_string();
-        assert_eq!(text, "heimdall-pair:example.org#AAECAwQFBgcICQoLDA0ODw");
+        assert_eq!(text, "hermod-pair:example.org#AAECAwQFBgcICQoLDA0ODw");
         assert_eq!(text.parse::<PairingTicket>().as_ref(), Ok(&pairing));
         assert_eq!(
             format!("  {text}\n").parse::<PairingTicket>().as_ref(),
@@ -793,7 +793,7 @@ mod tests {
         );
         // Its domain is read as domains are.
         assert_eq!(
-            "heimdall-pair:Example.ORG#AAECAwQFBgcICQoLDA0ODw"
+            "hermod-pair:Example.ORG#AAECAwQFBgcICQoLDA0ODw"
                 .parse::<PairingTicket>()
                 .unwrap()
                 .domain,
@@ -802,12 +802,12 @@ mod tests {
         for bad in [
             "",
             "example.org#AAECAwQFBgcICQoLDA0ODw",
-            "heimdall-pair:example.org",
-            "heimdall-pair:example.org#",
-            "heimdall-pair:example.org#short",
-            "heimdall-pair:#AAECAwQFBgcICQoLDA0ODw",
-            "heimdall-pair:192.0.2.1#AAECAwQFBgcICQoLDA0ODw",
-            "heimdall://channel/example.org/Den#AAECAwQFBgcICQoLDA0ODw",
+            "hermod-pair:example.org",
+            "hermod-pair:example.org#",
+            "hermod-pair:example.org#short",
+            "hermod-pair:#AAECAwQFBgcICQoLDA0ODw",
+            "hermod-pair:192.0.2.1#AAECAwQFBgcICQoLDA0ODw",
+            "hermod://channel/example.org/Den#AAECAwQFBgcICQoLDA0ODw",
         ] {
             assert!(bad.parse::<PairingTicket>().is_err(), "{bad}");
         }

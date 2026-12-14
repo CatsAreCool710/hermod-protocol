@@ -12,7 +12,7 @@ library, in `crates/hermod-opaque`:
 - Ciphersuite: ristretto255 for the OPRF and the key exchange, Triple-DH
   with SHA-512, and Argon2id as the key-stretching function, with 19 MiB
   of memory, 2 passes and 1 lane (Argon2 version 0x13). The context string
-  is `Heimdall password login, version 1`; the credential identifier is the
+  is `Hermod password login, version 1`; the credential identifier is the
   account name's comparison key (PRECIS UsernameCaseMapped, `user_key` in
   `hermod-proto`), so every spelling that finds the account reaches its
   record.

@@ -40,7 +40,7 @@ Everyone has an address, `name@domain`, where the domain comes from the
 server's config file. The server does not have to run on that domain: users
 can be `kim@example.net` while the server lives on
 `heimdall.example.net`. Clients find it through
-`https://example.net/.well-known/heimdall`, which names the server's QUIC
+`https://example.net/.well-known/hermod`, which names the server's QUIC
 port and certificate and its WebSocket fallback, so users only type their
 address. Channel rules are signed by the channel's Owners and Admins with their own
 identity keys and name people by full address, so members can check them

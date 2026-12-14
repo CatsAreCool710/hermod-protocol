@@ -100,7 +100,7 @@ pub fn validate_channel_name(raw: &str) -> Result<String, String> {
 /// Names no new account or channel is given: they read as the server,
 /// its staff or the app itself speaking. [`reserved_name`] compares
 /// with them.
-pub const RESERVED_NAMES: [&str; 12] = [
+pub const RESERVED_NAMES: [&str; 11] = [
     "admin",
     "administrator",
     "owner",
@@ -111,7 +111,6 @@ pub const RESERVED_NAMES: [&str; 12] = [
     "system",
     "root",
     "hermod",
-    "heimdall",
     "server",
 ];
 
@@ -341,9 +340,8 @@ mod tests {
             assert!(reserved_name(&upper, false), "{upper}");
             assert!(reserved_name(&upper, true), "{upper}");
         }
-        // Wide letters, a Cyrillic a, a one for an l and a zero for
-        // an o.
-        for name in ["\u{ff21}dmin", "\u{430}dmin", "Heimda1l", "R00T", " Staff "] {
+        // Wide letters, a Cyrillic a, and a zero for an o.
+        for name in ["\u{ff21}dmin", "\u{430}dmin", "Herm0d", "R00T", " Staff "] {
             assert!(reserved_name(name, false), "{name:?}");
             assert!(reserved_name(name, true), "{name:?}");
         }

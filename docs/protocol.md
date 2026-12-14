@@ -61,8 +61,8 @@ Where a person types an address, apps and servers take a little more:
 On the wire a channel on another server is always written whole, with
 the `#`. Channel links are not addresses and have no sign in them: a
 link to a channel that other servers can reach starts
-`heimdall://channel/`, and one to a channel on one server only starts
-`heimdall://local-channel/`. An invitation to a channel and a link to
+`hermod://channel/`, and one to a channel on one server only starts
+`hermod://local-channel/`. An invitation to a channel and a link to
 one can name the account that made the channel: in a link as
 `?by=ADDRESS`, before the key. It is the word of whoever sent the
 invitation or made the link. The channel's first staff list, signed by
@@ -81,7 +81,7 @@ the server invitation link and the one-time login link.
   on a command line.
 - Some names are reserved: no new account or channel has them. They are
   `admin`, `administrator`, `owner`, `moderator`, `mod`, `support`,
-  `staff`, `system`, `root`, `hermod`, `heimdall` and `server`
+  `staff`, `system`, `root`, `hermod` and `server`
   (`RESERVED_NAMES`), in any letter case, compared as names of their
   kind are compared, and also by their skeleton (see below), so
   `R00T` is reserved too. So is `Echo` for an account. A server
@@ -119,7 +119,7 @@ people tell them apart whatever they are called.
 ## Discovery
 
 An app given an address fetches
-`https://DOMAIN/.well-known/heimdall`, the discovery document: JSON
+`https://DOMAIN/.well-known/hermod`, the discovery document: JSON
 saying where the server for that domain is.
 
 | Field | Meaning |
@@ -151,7 +151,7 @@ same messages.
 ### QUIC
 
 QUIC (RFC 9000) is the first choice, on the UDP port the discovery
-document gives (by default 7373, `DEFAULT_PORT`), with ALPN `heimdall/1`
+document gives (by default 7373, `DEFAULT_PORT`), with ALPN `hermod/1`
 and TLS 1.3.
 
 - The server's certificate is checked like any HTTPS site's when the
@@ -552,7 +552,7 @@ with `deliver`:
 
 A contact link lets whoever holds it send one account a contact
 request that the account's devices show, whatever requests the account
-takes otherwise. It is written `heimdall://contact/DOMAIN/NAME#TICKET`.
+takes otherwise. It is written `hermod://contact/DOMAIN/NAME#TICKET`.
 The ticket is 16 random bytes the account's device made, in the
 fragment, which browsers and servers do not send on. The server keeps
 the ticket's hash and never the ticket, as for a join ticket.

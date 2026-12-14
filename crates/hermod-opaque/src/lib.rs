@@ -51,7 +51,7 @@ pub const KSF_LANES: u32 = 1;
 
 /// Bound into every login, so a login made for something else (another
 /// protocol, a later version) cannot be passed off as one of these.
-pub const CONTEXT: &[u8] = b"Heimdall password login, version 1";
+pub const CONTEXT: &[u8] = b"Hermod password login, version 1";
 
 /// The shortest password allowed. The server never sees passwords, so
 /// every app checks this before setting one ([`check_new_password`]).

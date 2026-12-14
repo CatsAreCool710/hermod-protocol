@@ -124,7 +124,7 @@ pub fn new_turn() -> Turn {
 }
 
 /// What a sealed note is bound to, so it cannot be taken for audio.
-const NOTE_BINDING: &[u8] = b"heimdall note";
+const NOTE_BINDING: &[u8] = b"hermod note";
 
 /// What a channel's sealed welcome message is bound to.
 const WELCOME_BINDING: &str = "welcome";
@@ -134,12 +134,12 @@ const MOVE_BINDING: &str = "move";
 /// The label the key for a channel's welcome and move notes is exported
 /// from each epoch with. These notes are kept by the server for anyone who
 /// was in the group then, so their key is kept as long as stored text is.
-const NOTES_LABEL: &str = "heimdall notes v1";
+const NOTES_LABEL: &str = "hermod notes v1";
 const NOTES_KEY_LEN: usize = 32;
 
 /// The label the key that wraps SFrame frames is exported from each epoch
 /// with: AES-SIV with AES-128 takes a key of 32 bytes.
-const WRAP_LABEL: &str = "heimdall frame wrap v1";
+const WRAP_LABEL: &str = "hermod frame wrap v1";
 const WRAP_KEY_LEN: usize = 32;
 
 /// Text messages are padded to a multiple of this many bytes (by MLS), so
@@ -164,7 +164,7 @@ const STORE_FORMAT: &str = "2";
 
 /// What an audio frame is bound to: its kind and its turn.
 fn audio_binding(turn: &Turn) -> Vec<u8> {
-    [b"heimdall audio ".as_slice(), turn].concat()
+    [b"hermod audio ".as_slice(), turn].concat()
 }
 
 /// How an SFrame key id is split (RFC 9605 section 5.2): the low 8 bits
@@ -398,7 +398,7 @@ struct Group {
     send_keys: [Option<(u64, EncryptionKey)>; 2],
     /// Keys of senders heard from, with the frame counters heard, so a
     /// frame cannot be played twice. The highest counter of each is also
-    /// kept in the key store (`heimdall_frames`), which is what counts
+    /// kept in the key store (`hermod_frames`), which is what counts
     /// after a restart or once a key is dropped from here.
     receive: HashMap<(u64, u64), Received>,
     /// The members whose credentials check out, as of an epoch: who is
@@ -486,7 +486,7 @@ impl Group {
 }
 
 async fn set(conn: &mut SqliteConnection, key: &str, value: &str) -> anyhow::Result<()> {
-    sqlx::query("INSERT INTO heimdall_device (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value")
+    sqlx::query("INSERT INTO hermod_device (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value")
         .bind(key)
         .bind(value)
         .execute(conn)
@@ -496,7 +496,7 @@ async fn set(conn: &mut SqliteConnection, key: &str, value: &str) -> anyhow::Res
 
 async fn get(conn: &mut SqliteConnection, key: &str) -> anyhow::Result<Option<String>> {
     Ok(
-        sqlx::query_scalar("SELECT value FROM heimdall_device WHERE key = ?")
+        sqlx::query_scalar("SELECT value FROM hermod_device WHERE key = ?")
             .bind(key)
             .fetch_optional(conn)
             .await?,
@@ -551,7 +551,7 @@ fn set_unconfirmed(conn: &mut SqliteConnection, room: &str, id: &GroupId) -> any
 
 fn clear_unconfirmed(conn: &mut SqliteConnection, room: &str) -> anyhow::Result<()> {
     block(
-        sqlx::query("DELETE FROM heimdall_device WHERE key = ?")
+        sqlx::query("DELETE FROM hermod_device WHERE key = ?")
             .bind(format!("pending:{room}"))
             .execute(conn),
     )?;
@@ -582,7 +582,7 @@ fn drop_unconfirmed(conn: &mut SqliteConnection, room: &str) {
 /// device's signing key in it, and the frame counters heard in it.
 fn delete_group(conn: &mut SqliteConnection, mls: &mut MlsGroup) {
     let _ = block(
-        sqlx::query("DELETE FROM heimdall_frames WHERE grp = ?")
+        sqlx::query("DELETE FROM hermod_frames WHERE grp = ?")
             .bind(base16ct::lower::encode_string(mls.group_id().as_slice()))
             .execute(&mut *conn),
     );
@@ -654,7 +654,7 @@ fn heard(
 ) -> anyhow::Result<Option<u64>> {
     let counter: Option<i64> = block(
         sqlx::query_scalar(
-            "SELECT counter FROM heimdall_frames WHERE grp = ? AND epoch = ? AND key_id = ?",
+            "SELECT counter FROM hermod_frames WHERE grp = ? AND epoch = ? AND key_id = ?",
         )
         .bind(group)
         .bind(epoch as i64)
@@ -673,7 +673,7 @@ fn keys_heard_from(
     leaf: u64,
 ) -> anyhow::Result<usize> {
     let ids: Vec<i64> = block(
-        sqlx::query_scalar("SELECT key_id FROM heimdall_frames WHERE grp = ? AND epoch = ?")
+        sqlx::query_scalar("SELECT key_id FROM hermod_frames WHERE grp = ? AND epoch = ?")
             .bind(group)
             .bind(epoch as i64)
             .fetch_all(conn),
@@ -696,7 +696,7 @@ fn keep_heard(
 ) -> anyhow::Result<()> {
     block(
         sqlx::query(
-            "INSERT INTO heimdall_frames (grp, epoch, key_id, counter) VALUES (?, ?, ?, ?) \
+            "INSERT INTO hermod_frames (grp, epoch, key_id, counter) VALUES (?, ?, ?, ?) \
              ON CONFLICT (grp, epoch, key_id) DO UPDATE SET counter = MAX(counter, excluded.counter)",
         )
         .bind(group)
@@ -715,7 +715,7 @@ fn prune_heard(conn: &mut SqliteConnection, g: &Group) {
         return;
     };
     let _ = block(
-        sqlx::query("DELETE FROM heimdall_frames WHERE grp = ? AND epoch < ?")
+        sqlx::query("DELETE FROM hermod_frames WHERE grp = ? AND epoch < ?")
             .bind(base16ct::lower::encode_string(g.mls.group_id().as_slice()))
             .bind(oldest as i64)
             .execute(conn),
@@ -782,7 +782,7 @@ fn archive(conn: &mut SqliteConnection, room: &str, g: &Group) {
     };
     let kept = block(
         sqlx::query(
-            "INSERT OR IGNORE INTO heimdall_epochs (room, grp, epoch, text, voice, members) \
+            "INSERT OR IGNORE INTO hermod_epochs (room, grp, epoch, text, voice, members) \
              VALUES (?, ?, ?, ?, ?, ?)",
         )
         .bind(room)
@@ -796,7 +796,7 @@ fn archive(conn: &mut SqliteConnection, room: &str, g: &Group) {
     .and_then(|_| {
         block(
             sqlx::query(
-                "UPDATE heimdall_epochs SET ended = ? WHERE room = ? AND ended IS NULL \
+                "UPDATE hermod_epochs SET ended = ? WHERE room = ? AND ended IS NULL \
                  AND NOT (grp = ? AND epoch = ?)",
             )
             .bind(now_secs())
@@ -817,16 +817,14 @@ fn prune_archive(conn: &mut SqliteConnection, windows: (Duration, Duration)) {
     let text = now - windows.0.as_secs().min(i64::MAX as u64 / 2) as i64;
     let voice = now - windows.1.as_secs().min(i64::MAX as u64 / 2) as i64;
     let pruned = block(
-        sqlx::query(
-            "UPDATE heimdall_epochs SET text = NULL WHERE ended IS NOT NULL AND ended <= ?",
-        )
-        .bind(text)
-        .execute(&mut *conn),
+        sqlx::query("UPDATE hermod_epochs SET text = NULL WHERE ended IS NOT NULL AND ended <= ?")
+            .bind(text)
+            .execute(&mut *conn),
     )
     .and_then(|_| {
         block(
             sqlx::query(
-                "UPDATE heimdall_epochs SET voice = NULL WHERE ended IS NOT NULL AND ended <= ?",
+                "UPDATE hermod_epochs SET voice = NULL WHERE ended IS NOT NULL AND ended <= ?",
             )
             .bind(voice)
             .execute(&mut *conn),
@@ -837,9 +835,9 @@ fn prune_archive(conn: &mut SqliteConnection, windows: (Duration, Duration)) {
         // as many epochs back as text still opens: it says who sent what.
         block(
             sqlx::query(
-                "DELETE FROM heimdall_epochs WHERE text IS NULL AND voice IS NULL AND epoch + ? < \
-                 (SELECT MAX(e.epoch) FROM heimdall_epochs e \
-                  WHERE e.room = heimdall_epochs.room AND e.grp = heimdall_epochs.grp)",
+                "DELETE FROM hermod_epochs WHERE text IS NULL AND voice IS NULL AND epoch + ? < \
+                 (SELECT MAX(e.epoch) FROM hermod_epochs e \
+                  WHERE e.room = hermod_epochs.room AND e.grp = hermod_epochs.grp)",
             )
             .bind(TEXT_EPOCHS as i64)
             .execute(&mut *conn),
@@ -866,7 +864,7 @@ fn archived(conn: &mut SqliteConnection, room: &str, epoch: u64) -> Vec<Archived
     type Row = (Option<Vec<u8>>, Option<Vec<u8>>, String, Option<i64>);
     let rows: Vec<Row> = block(
         sqlx::query_as(
-            "SELECT text, voice, members, ended FROM heimdall_epochs WHERE room = ? AND epoch = ?",
+            "SELECT text, voice, members, ended FROM hermod_epochs WHERE room = ? AND epoch = ?",
         )
         .bind(room)
         .bind(epoch as i64)
@@ -893,7 +891,7 @@ fn archived_members(
 ) -> (Vec<Member>, Option<i64>) {
     let row: Option<(String, Option<i64>)> = block(
         sqlx::query_as(
-            "SELECT members, ended FROM heimdall_epochs WHERE room = ? AND grp = ? AND epoch = ?",
+            "SELECT members, ended FROM hermod_epochs WHERE room = ? AND grp = ? AND epoch = ?",
         )
         .bind(room)
         .bind(group)
@@ -1697,9 +1695,11 @@ impl Device {
         Storage::new(&mut conn)
             .run_migrations()
             .context("preparing the key store")?;
-        sqlx::query("CREATE TABLE IF NOT EXISTS heimdall_device (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
-            .execute(&mut conn)
-            .await?;
+        sqlx::query(
+            "CREATE TABLE IF NOT EXISTS hermod_device (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
+        )
+        .execute(&mut conn)
+        .await?;
         match get(&mut conn, "format").await? {
             Some(format) if format == STORE_FORMAT => {}
             None if get(&mut conn, "id").await?.is_none() => {
@@ -1713,7 +1713,7 @@ impl Device {
         // epoch and SFrame key id, so a frame never plays twice, not even
         // after a restart.
         sqlx::query(
-            "CREATE TABLE IF NOT EXISTS heimdall_frames (grp TEXT NOT NULL, epoch INTEGER NOT NULL, \
+            "CREATE TABLE IF NOT EXISTS hermod_frames (grp TEXT NOT NULL, epoch INTEGER NOT NULL, \
              key_id INTEGER NOT NULL, counter INTEGER NOT NULL, PRIMARY KEY (grp, epoch, key_id))",
         )
         .execute(&mut conn)
@@ -1725,7 +1725,7 @@ impl Device {
         // epoch ended. With the members of the epoch, to say who sealed
         // what. See [`Device::keep_history_keys`].
         sqlx::query(
-            "CREATE TABLE IF NOT EXISTS heimdall_epochs (room TEXT NOT NULL, grp TEXT NOT NULL, \
+            "CREATE TABLE IF NOT EXISTS hermod_epochs (room TEXT NOT NULL, grp TEXT NOT NULL, \
              epoch INTEGER NOT NULL, text BLOB, voice BLOB, members TEXT NOT NULL, \
              ended INTEGER, PRIMARY KEY (room, grp, epoch))",
         )
@@ -1845,7 +1845,7 @@ impl Device {
     /// Forgets the account secret: the account started over elsewhere, so
     /// this device has to be linked again.
     pub async fn clear_secret(&mut self) -> anyhow::Result<()> {
-        sqlx::query("DELETE FROM heimdall_device WHERE key = 'secret'")
+        sqlx::query("DELETE FROM hermod_device WHERE key = 'secret'")
             .execute(&mut self.conn)
             .await?;
         sqlx::query("PRAGMA wal_checkpoint(TRUNCATE)")
@@ -1893,7 +1893,7 @@ impl Device {
     /// A value kept with [`Device::remember`].
     pub async fn recall(&mut self, key: &str) -> anyhow::Result<Option<String>> {
         Ok(
-            sqlx::query_scalar("SELECT value FROM heimdall_device WHERE key = ?")
+            sqlx::query_scalar("SELECT value FROM hermod_device WHERE key = ?")
                 .bind(format!("app:{key}"))
                 .fetch_optional(&mut self.conn)
                 .await?,
@@ -2130,7 +2130,7 @@ impl Device {
         // The room's last epochs end now: their kept keys go once their
         // windows are over, like any other's.
         let _ = block(
-            sqlx::query("UPDATE heimdall_epochs SET ended = ? WHERE room = ? AND ended IS NULL")
+            sqlx::query("UPDATE hermod_epochs SET ended = ? WHERE room = ? AND ended IS NULL")
                 .bind(now_secs())
                 .bind(room)
                 .execute(&mut self.conn),
@@ -2139,7 +2139,7 @@ impl Device {
         // Who was in its epochs is of no more use without the group.
         let _ = block(
             sqlx::query(
-                "DELETE FROM heimdall_epochs WHERE room = ? AND text IS NULL AND voice IS NULL",
+                "DELETE FROM hermod_epochs WHERE room = ? AND text IS NULL AND voice IS NULL",
             )
             .bind(room)
             .execute(&mut self.conn),
@@ -2974,7 +2974,7 @@ impl Device {
     /// gone from this device.
     pub fn drop_history_keys(&mut self, room: &str) {
         let _ = block(
-            sqlx::query("DELETE FROM heimdall_epochs WHERE room = ?")
+            sqlx::query("DELETE FROM hermod_epochs WHERE room = ?")
                 .bind(room)
                 .execute(&mut self.conn),
         );

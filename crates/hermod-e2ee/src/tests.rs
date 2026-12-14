@@ -1562,7 +1562,7 @@ async fn a_key_store_of_another_layout_is_not_opened() {
     let mut conn = SqliteConnection::connect(&format!("sqlite://{}", path.display()))
         .await
         .unwrap();
-    sqlx::query("UPDATE heimdall_device SET value = '1' WHERE key = 'format'")
+    sqlx::query("UPDATE hermod_device SET value = '1' WHERE key = 'format'")
         .execute(&mut conn)
         .await
         .unwrap();
@@ -1674,7 +1674,7 @@ async fn a_key_store_is_copied_before_an_update_changes_its_layout() {
     }
     // The copy opens with the same key, as it was before the update.
     let mut conn = raw(copy.clone()).await;
-    let kept: String = sqlx::query_scalar("SELECT value FROM heimdall_device WHERE key = 'id'")
+    let kept: String = sqlx::query_scalar("SELECT value FROM hermod_device WHERE key = 'id'")
         .fetch_one(&mut conn)
         .await
         .unwrap();

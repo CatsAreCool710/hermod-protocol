@@ -15,7 +15,7 @@ single server does; [privacy.md](privacy.md) says exactly what.
 ## Domains
 
 A server's domain is the one whose discovery document it publishes:
-`https://DOMAIN/.well-known/heimdall`, served over HTTPS with an ordinary
+`https://DOMAIN/.well-known/hermod`, served over HTTPS with an ordinary
 certificate for that exact domain, with `domain` in it saying the same.
 That certificate is the root of the server's identity to other servers,
 as it is to apps.
@@ -61,15 +61,15 @@ runs out.
 Every request from one server to another is an HTTPS request under the
 peer's `endpoint`, signed with HTTP Message Signatures (RFC 9421):
 
-- Algorithm `ed25519`, `keyid` the key's `id`, and `tag="heimdall-s2s"`.
+- Algorithm `ed25519`, `keyid` the key's `id`, and `tag="hermod-s2s"`.
 - Covered components: `@method`, `@authority`, `@path`, `@query`, the
-  `heimdall-origin` header (the sending server's domain) and, for a
+  `hermod-origin` header (the sending server's domain) and, for a
   request with a body, `content-digest` (RFC 9530, SHA-256).
 - Parameters `created` and `nonce`.
 
 The receiving server:
 
-1. Reads `heimdall-origin` and refuses a domain it does not federate with
+1. Reads `hermod-origin` and refuses a domain it does not federate with
    (403), before it fetches anything.
 2. Finds that domain's keys, cached or fetched, and checks the signature
    with the key `keyid` names.
@@ -127,7 +127,7 @@ field of each body and answer.
 Two servers whose federation is on can pair with a ticket, so that
 neither operator edits an allow list by hand.
 
-A **pairing ticket** is written `heimdall-pair:DOMAIN#TICKET`
+A **pairing ticket** is written `hermod-pair:DOMAIN#TICKET`
 (`PairingTicket`): the domain of the server that made it, and 16 random
 bytes in base64url. An Owner of that server makes it, on the server's
 command line or in an app (`AdminRequest::PairTicket`, which sends the
@@ -158,7 +158,7 @@ The receiving server:
 5. Answers with a `PairAnswer`: its own domain, the sender's domain, and
    the request's nonce. The answer is signed with HTTP Message
    Signatures: algorithm `ed25519`, `keyid` one of the keys its
-   discovery document lists, `tag="heimdall-s2s-pair"`, covering
+   discovery document lists, `tag="hermod-s2s-pair"`, covering
    `@status` and `content-digest`, with `created` and `nonce`.
 
 The sender checks the answer's signature against the keys in the other
@@ -289,7 +289,7 @@ sends `/inbox` to `example.net`:
   error that says why the note did not go.
 
 A contact request that follows a contact link
-(`heimdall://contact/DOMAIN/NAME#TICKET`) carries the link's ticket
+(`hermod://contact/DOMAIN/NAME#TICKET`) carries the link's ticket
 inside the sealed note. Nothing about it is in `/inbox`: only the
 receiving account's own server is asked whether the ticket holds, by
 the receiving device. A link to a local account works for accounts of
@@ -653,7 +653,7 @@ follower keeps one voice link to it:
    answer is 32 random bytes, good once and for 60 seconds, for the
    server that asked.
 2. It connects with QUIC to `quic.port` at `quic.host`, or at the
-   host of `endpoint`, with ALPN `heimdall-s2s/1` and TLS 1.3. It takes
+   host of `endpoint`, with ALPN `hermod-s2s/1` and TLS 1.3. It takes
    only the certificate whose SHA-256 is `quic.cert_sha256`, or, when
    that is missing, one that checks out for the host as for any HTTPS
    site.

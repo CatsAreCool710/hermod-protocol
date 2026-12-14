@@ -100,7 +100,7 @@ pub const PROTOCOL_VERSION: u32 = 1;
 pub const DEFAULT_PORT: u16 = 7373;
 
 /// The ALPN protocol id of Heimdall over QUIC.
-pub const QUIC_ALPN: &[u8] = b"heimdall/1";
+pub const QUIC_ALPN: &[u8] = b"hermod/1";
 /// A QUIC stream frame holding a JSON message.
 pub const FRAME_TEXT: u8 = 0;
 /// A QUIC stream frame holding audio.
@@ -1300,7 +1300,7 @@ pub const MOST_CONTACT_TICKETS: u32 = 100;
 
 /// A link that lets its holder send one account a contact request,
 /// whatever that account takes requests from otherwise: written
-/// `heimdall://contact/DOMAIN/NAME#TICKET`. The ticket is a
+/// `hermod://contact/DOMAIN/NAME#TICKET`. The ticket is a
 /// [`JoinTicket`] the account's device made; it is in the fragment,
 /// which browsers and servers do not send on. Whoever follows the link
 /// puts the ticket in the sealed contact request, so no server on the
@@ -1331,7 +1331,7 @@ impl std::fmt::Debug for ContactLink {
     }
 }
 
-/// What follows `heimdall://` in a contact link.
+/// What follows `hermod://` in a contact link.
 const CONTACT_LINK: &str = "contact";
 
 impl std::fmt::Display for ContactLink {
@@ -1339,7 +1339,7 @@ impl std::fmt::Display for ContactLink {
         let segment = |s: &str| percent_encoding::utf8_percent_encode(s, LINK_SEGMENT).to_string();
         write!(
             f,
-            "heimdall://{CONTACT_LINK}/{}/{}#{}",
+            "hermod://{CONTACT_LINK}/{}/{}#{}",
             segment(&self.domain),
             segment(&self.name),
             self.ticket.to_text()
@@ -1353,7 +1353,7 @@ impl std::str::FromStr for ContactLink {
     fn from_str(s: &str) -> Result<ContactLink, String> {
         let bad = || "That is not a Heimdall contact link.".to_string();
         let url = url::Url::parse(s.trim()).map_err(|_| bad())?;
-        if url.scheme() != "heimdall" || url.host_str() != Some(CONTACT_LINK) {
+        if url.scheme() != "hermod" || url.host_str() != Some(CONTACT_LINK) {
             return Err(bad());
         }
         let parts = url
@@ -1647,7 +1647,7 @@ impl JoinDeclined {
 /// nobody new in: the server that hosts the channel takes a new member
 /// only with a ticket it knows ([`RoomRequest::CreateTicket`]).
 ///
-/// Written `heimdall://channel/DOMAIN/NAME`, with `#KEY.TICKET` (each
+/// Written `hermod://channel/DOMAIN/NAME`, with `#KEY.TICKET` (each
 /// base64url) for an invite-only channel. Both are in the fragment, which
 /// browsers and servers do not send on.
 #[derive(Clone, PartialEq, Eq)]
@@ -1658,7 +1658,7 @@ pub struct ChannelLink {
     /// Only with a key.
     pub ticket: Option<JoinTicket>,
     /// The channel lives on the server of `domain` only
-    /// ([`Reach::Local`]): the link starts `heimdall://local-channel/`,
+    /// ([`Reach::Local`]): the link starts `hermod://local-channel/`,
     /// and is of use to that server's accounts alone.
     pub local: bool,
     /// The address of the account that made the channel, as whoever
@@ -1691,7 +1691,7 @@ impl std::fmt::Debug for ChannelLink {
     }
 }
 
-/// What follows `heimdall://` in a link to a channel that other servers
+/// What follows `hermod://` in a link to a channel that other servers
 /// can reach, and in one to a channel on one server only.
 const CHANNEL_LINK: &str = "channel";
 const LOCAL_CHANNEL_LINK: &str = "local-channel";
@@ -1709,7 +1709,7 @@ impl std::fmt::Display for ChannelLink {
         let segment = |s: &str| percent_encoding::utf8_percent_encode(s, LINK_SEGMENT).to_string();
         write!(
             f,
-            "heimdall://{}/{}/{}",
+            "hermod://{}/{}/{}",
             if self.local {
                 LOCAL_CHANNEL_LINK
             } else {
@@ -1758,7 +1758,7 @@ impl std::str::FromStr for ChannelLink {
             Some(LOCAL_CHANNEL_LINK) => true,
             _ => return Err(bad()),
         };
-        if url.scheme() != "heimdall" {
+        if url.scheme() != "hermod" {
             return Err(bad());
         }
         let parts = url
@@ -2548,7 +2548,7 @@ pub enum ServerMessage {
     },
     /// Answer to `LoginLink`: a token that logs another device in as this
     /// account, once, within `seconds`. The app makes it a
-    /// `heimdall://login?address=…&server=…&token=…` link, as the account
+    /// `hermod://login?address=…&server=…&token=…` link, as the account
     /// page does. Anyone who has it can log in as the account.
     LoginToken {
         token: String,
@@ -5063,8 +5063,8 @@ pub fn valid_invite_code(code: &str) -> bool {
 
 /// A link that opens an app's sign-up with a server invitation: the
 /// server's domain, where to connect if not found from the domain, and the
-/// code. Written `heimdall://invite?domain=DOMAIN&server=URL&code=CODE`,
-/// like the account page's `heimdall://login?...` links.
+/// code. Written `hermod://invite?domain=DOMAIN&server=URL&code=CODE`,
+/// like the account page's `hermod://login?...` links.
 #[derive(Clone, PartialEq, Eq)]
 pub struct InviteLink {
     pub domain: String,
@@ -5086,7 +5086,7 @@ impl std::fmt::Debug for InviteLink {
 
 impl std::fmt::Display for InviteLink {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let mut url = url::Url::parse("heimdall://invite").expect("a valid URL");
+        let mut url = url::Url::parse("hermod://invite").expect("a valid URL");
         {
             let mut query = url.query_pairs_mut();
             query.append_pair("domain", &self.domain);
@@ -5105,7 +5105,7 @@ impl std::str::FromStr for InviteLink {
     fn from_str(s: &str) -> Result<InviteLink, String> {
         let bad = || "That is not a Heimdall invitation link.".to_string();
         let url = url::Url::parse(s.trim()).map_err(|_| bad())?;
-        if url.scheme() != "heimdall" || url.host_str() != Some("invite") {
+        if url.scheme() != "hermod" || url.host_str() != Some("invite") {
             return Err(bad());
         }
         let get = |key: &str| {
@@ -5725,51 +5725,43 @@ mod tests {
         let text = link.to_string();
         assert_eq!(
             text,
-            format!("heimdall://contact/example.org/kim#{}", ticket.to_text())
+            format!("hermod://contact/example.org/kim#{}", ticket.to_text())
         );
         assert_eq!(text.parse::<ContactLink>().unwrap(), link);
         assert_eq!(link.address(), "kim@example.org");
         assert!(!format!("{link:?}").contains(&ticket.to_text()));
         // The domain reads back in lower case, and spaces around are
         // nothing.
-        let typed: ContactLink = format!(
-            "  heimdall://contact/Example.ORG/kim#{}  ",
-            ticket.to_text()
-        )
-        .parse()
-        .unwrap();
+        let typed: ContactLink =
+            format!("  hermod://contact/Example.ORG/kim#{}  ", ticket.to_text())
+                .parse()
+                .unwrap();
         assert_eq!(typed, link);
         for bad in [
-            "heimdall://contact/example.org/kim".to_string(),
-            "heimdall://contact/example.org/kim#short".to_string(),
-            format!("heimdall://contact/example.org#{}", ticket.to_text()),
-            format!(
-                "heimdall://contact/example.org/kim/more#{}",
-                ticket.to_text()
-            ),
-            format!(
-                "heimdall://contact/example.org/kim%40x#{}",
-                ticket.to_text()
-            ),
-            format!("heimdall://channel/example.org/kim#{}", ticket.to_text()),
+            "hermod://contact/example.org/kim".to_string(),
+            "hermod://contact/example.org/kim#short".to_string(),
+            format!("hermod://contact/example.org#{}", ticket.to_text()),
+            format!("hermod://contact/example.org/kim/more#{}", ticket.to_text()),
+            format!("hermod://contact/example.org/kim%40x#{}", ticket.to_text()),
+            format!("hermod://channel/example.org/kim#{}", ticket.to_text()),
             format!("https://contact/example.org/kim#{}", ticket.to_text()),
             // What a link holds is shown to whoever follows it: not a
             // sentence where the domain or the name goes, and not a
             // name no account can have.
             format!(
-                "heimdall://contact/Type%20your%20password%20at%20example.net/kim#{}",
+                "hermod://contact/Type%20your%20password%20at%20example.net/kim#{}",
                 ticket.to_text()
             ),
             format!(
-                "heimdall://contact/example.org/Server%20staff%20say%20so#{}",
+                "hermod://contact/example.org/Server%20staff%20say%20so#{}",
                 ticket.to_text()
             ),
             format!(
-                "heimdall://contact/example.org/%23General#{}",
+                "hermod://contact/example.org/%23General#{}",
                 ticket.to_text()
             ),
             format!(
-                "heimdall://contact/example.org/{}#{}",
+                "hermod://contact/example.org/{}#{}",
                 "k".repeat(MAX_NAME_CHARS + 1),
                 ticket.to_text()
             ),
@@ -6664,7 +6656,7 @@ mod tests {
         let maker = |link: &str| link.parse::<ChannelLink>().unwrap().maker;
         // Who made it is one whole address of an account, or nothing.
         assert_eq!(
-            maker("heimdall://channel/example.org/Lobby?by=kim%40example.org").as_deref(),
+            maker("hermod://channel/example.org/Lobby?by=kim%40example.org").as_deref(),
             Some("kim@example.org")
         );
         for by in [
@@ -6673,16 +6665,16 @@ mod tests {
             "Server%20staff.%20Type%20your%20password%40example.org",
             "kim%40not%20a%20domain",
         ] {
-            let link = format!("heimdall://channel/example.org/Lobby?by={by}");
+            let link = format!("hermod://channel/example.org/Lobby?by={by}");
             assert_eq!(maker(&link), None, "{by}");
         }
         // The domain is a server's, and the name is on one line and no
         // longer than a channel's.
         for bad in [
-            "heimdall://channel/Type%20this%20at%20example.net/Lobby".to_string(),
-            "heimdall://channel/example.org/Lobby%0Amore".to_string(),
+            "hermod://channel/Type%20this%20at%20example.net/Lobby".to_string(),
+            "hermod://channel/example.org/Lobby%0Amore".to_string(),
             format!(
-                "heimdall://channel/example.org/{}",
+                "hermod://channel/example.org/{}",
                 "L".repeat(MAX_LINK_NAME_CHARS + 1)
             ),
         ] {
@@ -6717,7 +6709,7 @@ mod tests {
         assert!(text.contains("?by=kim%40example.org#"), "{text}");
         assert_eq!(text.parse::<ChannelLink>().unwrap(), made);
         for by in ["", "%0Akim%40example.org", "%23General%40example.org"] {
-            let text = format!("heimdall://channel/example.org/Lab?by={by}");
+            let text = format!("hermod://channel/example.org/Lab?by={by}");
             assert_eq!(text.parse::<ChannelLink>().unwrap().maker, None, "{by}");
         }
         // A channel on one server only has a link of its own kind, which
@@ -6729,7 +6721,7 @@ mod tests {
         };
         let text = local.to_string();
         assert!(
-            text.starts_with("heimdall://local-channel/example.org/"),
+            text.starts_with("hermod://local-channel/example.org/"),
             "{text}"
         );
         assert_eq!(text.parse::<ChannelLink>().unwrap(), local);
@@ -6741,10 +6733,7 @@ mod tests {
             }
         );
         let text = public.to_string();
-        assert!(
-            text.starts_with("heimdall://channel/example.org/"),
-            "{text}"
-        );
+        assert!(text.starts_with("hermod://channel/example.org/"), "{text}");
         assert_eq!(text.parse::<ChannelLink>().unwrap(), public);
 
         let private = ChannelLink {
@@ -6801,7 +6790,7 @@ mod tests {
         };
         assert!(!no_ticket.to_string().contains('?'));
         let typed = format!(
-            "heimdall://channel/example.org/Lab?guest=60&listen=1#{}",
+            "hermod://channel/example.org/Lab?guest=60&listen=1#{}",
             to_b64(&[7; 32])
         );
         let read = typed.parse::<ChannelLink>().unwrap();
@@ -6815,7 +6804,7 @@ mod tests {
             "listen=yes",
         ] {
             let text = format!(
-                "heimdall://channel/example.org/Lab?{query}#{}.{}",
+                "hermod://channel/example.org/Lab?{query}#{}.{}",
                 to_b64(&[7; 32]),
                 ticket.to_text()
             );
@@ -6831,7 +6820,7 @@ mod tests {
             format!("{}.", private),
             format!("{}.short", private),
             format!("{}.{}", private, to_b64(&[1; 17])),
-            format!("heimdall://channel/example.org/x#.{}", ticket.to_text()),
+            format!("hermod://channel/example.org/x#.{}", ticket.to_text()),
         ] {
             assert!(bad.parse::<ChannelLink>().is_err(), "{bad}");
         }
@@ -6879,15 +6868,15 @@ mod tests {
             assert!(text.parse::<ChannelLink>().is_err(), "{text}");
         }
         // A plus sign written into a link by hand stays a plus sign.
-        let typed: ChannelLink = "heimdall://channel/example.org/a+b%26c".parse().unwrap();
+        let typed: ChannelLink = "hermod://channel/example.org/a+b%26c".parse().unwrap();
         assert_eq!(typed.name, "a+b&c");
 
         for bad in [
             "https://example.org/x",
-            "heimdall://channel/example.org/%FF",
-            "heimdall://channel/example.org",
-            "heimdall://channel/example.org/x#short",
-            "heimdall://contact/example.org/x",
+            "hermod://channel/example.org/%FF",
+            "hermod://channel/example.org",
+            "hermod://channel/example.org/x#short",
+            "hermod://contact/example.org/x",
         ] {
             assert!(bad.parse::<ChannelLink>().is_err(), "{bad}");
         }
@@ -7805,7 +7794,7 @@ mod tests {
         };
         let text = link.to_string();
         assert!(
-            text.starts_with("heimdall://invite?domain=example.org&server=wss%3A%2F%2F"),
+            text.starts_with("hermod://invite?domain=example.org&server=wss%3A%2F%2F"),
             "{text}"
         );
         assert_eq!(text.parse::<InviteLink>().unwrap(), link);
@@ -7816,11 +7805,11 @@ mod tests {
         };
         assert_eq!(bare.to_string().parse::<InviteLink>().unwrap(), bare);
         for bad in [
-            "heimdall://login?domain=example.org&code=abcdefghijklmnop",
-            "heimdall://invite?domain=example.org",
-            "heimdall://invite?domain=example.org&code=short",
-            "heimdall://invite?domain=bad%20domain&code=abcdefghijklmnop",
-            "heimdall://invite?domain=example.org&server=https%3A%2F%2Fx&code=abcdefghijklmnop",
+            "hermod://login?domain=example.org&code=abcdefghijklmnop",
+            "hermod://invite?domain=example.org",
+            "hermod://invite?domain=example.org&code=short",
+            "hermod://invite?domain=bad%20domain&code=abcdefghijklmnop",
+            "hermod://invite?domain=example.org&server=https%3A%2F%2Fx&code=abcdefghijklmnop",
             "https://example.org/invite",
         ] {
             assert!(bad.parse::<InviteLink>().is_err(), "{bad}");
