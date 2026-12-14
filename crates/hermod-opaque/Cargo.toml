@@ -1,11 +1,11 @@
 [package]
-name = "heimdall-opaque"
+name = "hermod-opaque"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 license.workspace = true
-description = "Heimdall's password login: OPAQUE (RFC 9807) with one cipher suite for the server, the apps and the web pages"
+description = "Hermod's password login: OPAQUE (RFC 9807) with one cipher suite for the server, the apps and the web pages"
 
 [dependencies]
 # OPAQUE itself. ristretto255 for the OPRF and the key exchange; argon2 as

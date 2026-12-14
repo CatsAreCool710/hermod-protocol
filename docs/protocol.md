@@ -1,59 +1,145 @@
 # The wire protocol
 
-This page describes how a Heimdall app talks to its server: how it finds
+This page describes how a Hermod app talks to its server: how it finds
 the server, the two transports, how messages are framed, and the
-families of messages it sends and receives. The definitions are the Rust
-types in `crates/heimdall-proto`, which the server and the apps both use.
-This page is a map of them, not a replacement. Where the two disagree,
-the code is right.
+families of messages it sends and receives. The Rust types in
+`crates/hermod-proto`, which the server and the apps both use, define
+them. Where this page and the code disagree, the code is right. The
+[message reference](messages.md) lists every message with every field.
 
-The protocol is version 1 (`PROTOCOL_VERSION`). Heimdall is unreleased
-and very experimental, and the protocol still changes in ways that break
-older apps and servers.
+The protocol is version 1 (`PROTOCOL_VERSION`).
 
 ## Addresses
 
 Everyone has an address, `name@domain`, such as `kim@example.org`. The
 domain is the one in the server's configuration (`[server] domain`). The
 server does not have to run on that host. A bare name means "on my own
-server".
+server" where a person types it. It is never written into a channel's
+signed rules: a ban names a whole address, or a whole server as
+`@example.org`, and a channel's list of servers names domains.
+
+A channel has an address too, with a sign in front. The sign says which
+is meant, so a channel's address is never taken for a person's.
+
+- `#General@example.org` is the channel General that example.org hosts
+  and that other servers can reach.
+- `&General` is a channel General that lives on one server only. It has
+  no domain in its address, because no other server knows of it.
+
+| Written | Means |
+|---------|-------|
+| `kim@example.org` | A person. |
+| `#General@example.org` | A channel that other servers can reach. |
+| `&General` | A channel on one server only. |
+| `@example.org` | A whole server, in a ban. |
+
+A new channel lives on its server only. Its maker opens it to other
+servers when making it (`federated` in `channel_create` and
+`private_channel_create`), or an Owner does later (`open` in
+`move_channel`), which moves the channel to a new room. Nothing makes a
+channel local again. See
+[Channels on one server only](federation.md#channels-on-one-server-only).
+
+Where a person types an address, apps and servers take a little more:
+
+- A person's whole address may have `@` in front, as in
+  `@kim@example.org`. It is never shown or stored that way.
+- `#General` means the channel on the person's own server that other
+  servers can reach, and `&General` the one that lives on it only. A
+  bare `General` means whichever channel of the person's own server has
+  that name: `channel_find` carries a `reach` only when a sign was
+  typed.
+- `&General@example.org` is refused: "A channel written with & is on
+  one server only, and has no server in its address. Type &General, or
+  #General@example.org for a channel that other servers can reach."
+- `General@example.org` without the `#` is refused where a channel is
+  asked for, with a message that says to add it: "A channel's address
+  starts with #. If you mean the channel, type #General@example.org."
+- A channel's address where a person is asked for is refused:
+  "#General@example.org is a channel, not a person. A person's address
+  looks like kim@example.org."
+
+On the wire a channel on another server is always written whole, with
+the `#`. Channel links are not addresses and have no sign in them: a
+link to a channel that other servers can reach starts
+`hermod://channel/`, and one to a channel on one server only starts
+`hermod://local-channel/`. An invitation to a channel and a link to
+one can name the account that made the channel: in a link as
+`?by=ADDRESS`, before the key. It is the word of whoever sent the
+invitation or made the link. The channel's first staff list, signed by
+its maker, says who made it once the channel is open. The
+[message reference](messages.md#links) lists every kind of link, with
+the server invitation link and the one-time login link.
 
 - Account names are 1 to 32 characters (`MAX_NAME_CHARS`), with the
   PRECIS username profiles (RFC 8265): letters and digits of any script
-  and the usual ASCII punctuation, with no spaces and no `@`. A name is
-  kept as typed (`UsernameCasePreserved`) and compared without case
+  and the usual ASCII punctuation, with no spaces. A name has no `@` in
+  it and does not start with `#`, `&` or `-`. A name is kept as typed
+  (`UsernameCasePreserved`) and compared without case
   (`UsernameCaseMapped`, `user_key`).
 - Channel names are 1 to 32 characters, with the PRECIS nickname profile
-  (RFC 8266): nearly any text, spaces included, but no `@`. A name is
-  kept with spaces at the ends dropped and runs of spaces made one, and
-  compared without case after compatibility normalization
-  (`channel_key`).
+  (RFC 8266): nearly any text, spaces included. A name has no `@` in it
+  and does not start with `#`, `&` or `-`. A name that starts with `-`
+  would read as an option on a command line. A name is kept with spaces
+  at the ends dropped and runs of spaces made one, and compared without
+  case after compatibility normalization (`channel_key`).
+- Some names are reserved: no new account or channel has them. They are
+  `admin`, `administrator`, `owner`, `moderator`, `mod`, `support`,
+  `staff`, `system`, `root`, `hermod` and `server`
+  (`RESERVED_NAMES`), in any letter case, compared as names of their
+  kind are compared, and also by their skeleton (see below), so
+  `R00T` is reserved too. So is `Echo` for an account. A server
+  refuses such a name: "The name Admin is reserved."
+- The rule for `@`, `#` and `&` holds for a name as typed, as stored
+  and as compared, for account names too. Normalization turns a wide or
+  small form of a sign, such as U+FF20, into the sign itself, so those
+  forms are refused where the sign is.
 - Domains are letters, digits, dots and hyphens, with an optional
   `:port`, in lower case (`validate_domain`).
 
-A public channel's room comes from its name and the server's domain, so
-anyone who knows the name finds it. An invite-only channel's room comes
-from a random key, handed only to those invited.
+A public channel's room comes from its name, the server's domain and
+its reach, so anyone who knows the name finds it. The same name gives
+one room for a channel on one server only and another for a channel
+that other servers can reach. One server has one public channel of a
+name, whatever its reach. An invite-only channel's room comes from a
+random key, handed only to those invited.
+
+Names that are not the same can look the same: a Cyrillic letter for a
+Latin one, a capital I for a small l. A server keeps the skeleton of
+each public name and of each name on its public list, as Unicode
+Technical Standard #39 defines it (`channel_skeleton`), and refuses a
+new public or listed name whose skeleton it has already: "That name
+looks too much like Help, which already exists." Invite-only channels
+that are not on the list are not compared: the server does not know
+their names.
+
+Account names are compared the same way (`account_skeleton`). A server
+gives a new account no name whose skeleton one of its accounts has:
+"That name looks too much like kim, which already exists." Two
+accounts on two servers can still look alike. Their
+addresses differ in the server's name, and the safety words of two
+people tell them apart whatever they are called.
 
 ## Discovery
 
-An app given an address fetches `https://DOMAIN/.well-known/heimdall`,
+An app given an address fetches `https://DOMAIN/.well-known/hermod`,
 the discovery document. It is JSON that says where the server for that
 domain is. The server makes it; the app reads it.
 
 | Field | Meaning |
 |-------|---------|
 | `domain` | The domain the document is for. |
-| `websocket` | The WebSocket URL, such as `wss://heimdall.example.org/ws`. |
+| `websocket` | The WebSocket URL, such as `wss://hermod.example.org/ws`. |
 | `protocol` | The protocol version. An app refuses a server whose version is not its own. |
 | `server` | The server software's name and version. |
-| `name` | The name the server's owners gave it, or null. |
+| `name` | The name the server's Owners gave it, or null when they gave it none. |
 | `signups` | `closed`, `approval` or `open` (`SignupMode`). |
 | `push_key` | The server's VAPID public key (base64url), when push is on. |
 | `web` | The base URL of the server's web pages, or null when it has none. |
 | `web_login` | Whether the web pages, and with them logging in through the browser, are there. An app takes a document without it as `true`. |
 | `quic` | Where QUIC is, or null: `port`, `host` (when it is not the WebSocket's host) and `cert_sha256` (lowercase hex, when the server made its own certificate). |
 | `oauth` | The address of the OAuth authorization server metadata (RFC 8414), or null when there are no web pages. |
+| `federation` | What other servers need to talk to this one, or null when federation is off. See [Federation](federation.md#the-discovery-documents-federation-object). |
 
 Apps take the WebSocket address and the QUIC certificate only from a
 document fetched over HTTPS, or from a test server on the local network.
@@ -71,7 +157,7 @@ pages on TCP and for QUIC on UDP.
 ### QUIC
 
 QUIC (RFC 9000) is the first choice, on the UDP port the discovery
-document gives, with ALPN `heimdall/1` (`QUIC_ALPN`) and TLS 1.3.
+document gives, with ALPN `hermod/1` (`QUIC_ALPN`) and TLS 1.3.
 
 - When the server has a certificate from a certificate authority, the
   app checks it like any HTTPS site's. When the discovery document gives
@@ -112,23 +198,29 @@ Audio is binary:
 | Server to app (`AudioDown`) | `0x02`, a 4-byte big-endian stream number, a 4-byte big-endian frame number, then the payload. |
 
 Each payload is one sealed audio packet: SFrame (RFC 9605) wrapped once
-more with AES-SIV (see [How Heimdall encrypts talk](encryption.md#voice-messages)).
-A payload is at most 1,500 bytes (`MAX_AUDIO_PAYLOAD`). Audio is mono at
-48 kHz. What the packet holds depends on the voice quality, and the
-server cannot tell, since it is sealed:
+more with AES-SIV (see [How Hermod encrypts talk](encryption.md#voice-messages)).
+A payload is at most 1,500 bytes (`MAX_AUDIO_PAYLOAD`). The server
+cannot tell what the packet holds, since it is sealed. The talk's sealed
+note names it, as `codec`:
 
-| Quality (`VoiceQuality`) | Codec and bitrate | Packet length |
-|---------|-------------------|---------------|
-| `ultra_low` | Codec2 at 1,600 bit/s | 120 ms |
-| `very_low` | Opus at 8 kbit/s, narrow band | 60 ms |
-| `low` | Opus at 12 kbit/s | 60 ms |
-| `medium` | Opus at 16 kbit/s, wide band | 40 ms |
-| `standard` (the default) | Opus at 24 kbit/s | 20 ms |
-| `high` | Opus at 48 kbit/s, full band | 20 ms |
+- `opus` (left out of the note): one Opus packet, 48 kHz mono, 10 to
+  40 ms long. This is `standard` and `high` quality.
+- `opus_twice`: one Opus packet of 40 or 60 ms, then the packet before
+  it. Each is half the payload. This is `medium`, `low` and `very_low`
+  quality.
+- `codec2_1600`: three Codec2 frames of 8 bytes, 120 ms, then the three
+  of the packet before. This is `ultra_low` quality.
+- `codec2_1200`: six Codec2 frames of 6 bytes, 240 ms, then the six of
+  the packet before. This is `minimal` quality.
 
-Every quality is a constant bitrate. The sealed talk note names the
-codec. The server counts frames as if each were 20 ms (`FRAME_MS`), and
-caps bytes too.
+Where a packet carries the one before it, a receiver that lost that one
+plays it from the copy. The first packet of a talk has none before it.
+An `opus_twice` packet then carries itself twice, so that every packet
+of the talk is one size. A Codec2 packet then carries its own frames
+only. `opus` packets carry Opus's own smaller copy of the packet before
+(in-band FEC). Opus leaves that copy out below about 18 kbit/s, which is
+why the lower qualities carry the whole packet. The qualities themselves
+are under [Rooms](#rooms).
 
 The frame numbers are not authenticated. Receivers order frames by the
 sealed frame's own counter.
@@ -149,31 +241,21 @@ the device, such as "Kim's laptop"), the server returns a device token in
 encryption device id: 8 to 64 base64url characters. Passwords never
 leave the device. The steps are in [Logging in](login.md).
 
-The server answers a successful login with `welcome`:
-
-| Field | Meaning |
-|-------|---------|
-| `name`, `address`, `domain` | The account name as stored, its full address, and the server's domain. |
-| `server` | The server software's name and version. |
-| `server_name` | The name the server's owners gave it, if any. |
-| `role` | The account's place on the server's staff, if any: `moderator`, `admin` or `owner` (`ServerRole`). |
-| `auto_join` | Public channels the server's owners have everyone join. A device joins each once. |
-| `device_token` | The device token, if one was asked for. It logs in as the account, so the app keeps it secret. |
-| `push_key` | The server's VAPID public key, when push is on. |
-| `identity`, `devices`, `device_list` | The account's published keys, its devices' certificates, and the device list the account signed. |
-| `motd` | The message of the day, if any. |
-| `history` | The most history the server keeps (`Retention`). Devices keep past epochs' keys this long at most, so a server that does not say keeps none. |
-| `keep` | What this account asked its server to keep for it (`set_keep`). |
-| `now` | The server's clock, in seconds since 1970. An app only compares its own clock to it, to say when one of them is off. |
-
-Right after `welcome`, the server sends the room event `ready`, with the
+The server answers a successful login with `welcome`. It holds the
+account's name and address, its role on the server's staff if it has
+one (`role`), the device token if one was asked for, the account's
+published keys and devices, the message of the day, and the history
+limits. The device token logs in as the account, so the app keeps it
+secret. The [message reference](messages.md#server-to-client) lists
+every field. Right after `welcome`, the server sends the room event
+`ready`, with the
 challenge that opens rooms.
 
 ## When the server stops
 
 ### A restart planned ahead
 
-A server's owners can plan a restart ahead, from the apps
+A server's Owners can plan a restart ahead, from the apps
 (`plan_restart`) or on the server's command line, so people can finish
 what they are saying. The restart is at least ten seconds and at most a
 week away (`MAX_RESTART_PLAN_SECONDS`). Every connection is told:
@@ -183,10 +265,10 @@ week away (`MAX_RESTART_PLAN_SECONDS`). Every connection is told:
 ```
 
 `seconds` is how long until the restart. `reason`, if there is one, is
-what the owners wrote, at most 200 characters. It comes from the server
+what the Owners wrote, at most 200 characters. It comes from the server
 and is not end-to-end encrypted. The message comes when the restart is
 planned, again ten minutes, one minute and ten seconds before, and at
-login while one is planned. A newer plan replaces the last. If the owners
+login while one is planned. A newer plan replaces the last. If the Owners
 call it off (`cancel_restart`), every connection gets:
 
 ```json
@@ -225,28 +307,31 @@ device's certificate in place.
 ## Message families
 
 These are the groups of messages in `ClientMessage` (app to server) and
-`ServerMessage` (server to app). Their fields are in
-`crates/heimdall-proto/src/lib.rs`.
+`ServerMessage` (server to app). The [message reference](messages.md)
+lists each one with its fields.
 
 | Family | What it covers |
 |--------|----------------|
 | Login and sign-up | `login_start`, `login_finish`, `login_code`, `token_login`, `signup_start`, `signup_finish`. Answered by `login_challenge`, `second_factor_needed`, `signup_challenge`, `signup_pending`, `welcome` or `error`. |
 | Password and login security | Changing the password (`change_password_start` and `change_password_finish`, answered by `password_challenge` and `password_changed`); second factors and approving a browser's login (`security`); the devices that stay logged in (`list_devices`, `forget_device`, answered by `device_list`); a one-time login for another device, such as a phone that scans it from the desktop (`login_link`, answered by `login_token`); and ending this connection's own login and nothing else (`end_login`). |
 | Keys and devices | Publishing the account's identity key, device certificates and signed device list (`set_identity`, `set_device`, `set_device_list`; the server sends `identity_changed` and `devices`); linking a new device with a code (`link_start`, `link_fetch`, `link_answer`; `link_waiting`, `link_pending`, `link_answered`); and the sealed recovery copy (`recovery_put`, `recovery_get`, `recovery`). |
-| The vault and inbox | The account's lists and settings, sealed with its key (`vault_get`, `vault_put`, answered by `vault`, `vault_saved` or `vault_conflict`; `vault_changed` when another device saved). Sealed notes left by others, such as contact invitations (`inbox`, `inbox_ack`). |
+| The vault and inbox | The account's lists and settings, sealed with its key (`vault_get`, `vault_put`, answered by `vault`, `vault_saved` or `vault_conflict`; `vault_changed` when another device saved). Sealed notes left by others, such as contact invitations (`inbox`, `inbox_ack`). The people and servers whose notes the account does not take (`block`, answered by `blocked`). |
 | Profile and history | The sealed profile (`set_profile`, answered by `profile_saved`) and how much history the account wants kept for it (`set_keep`, answered by `keep`). |
-| Bots | Asking to have the account marked as a bot, a program and not a person, with a description of at most 500 characters (`bot_request`, answered by `bot_state`). An admin approves it. |
-| Reports | Telling the server's moderators about someone (`report`, answered by `reported`): their address, the room if any, a reason, and an optional plain-text copy of what was said, each at most 2,000 characters (`MAX_REPORT_TEXT`). The copy is never the signed message, so it proves nothing. |
+| Bots | Asking to have the account marked as a bot, a program and not a person, with a description of at most 500 characters (`bot_request`, answered by `bot_state`). An Admin approves it. |
+| Reports | Showing the server's staff a person or a channel (`report`, answered by `report_sent` or `report_refused`). Taking a report back (`report_withdraw`, answered by `report_withdrawn`), the account's own reports (`sent_reports`), and being told once that the staff looked at one (`report_reviewed`). See [Reports](#reports). |
 | Rooms | Everything about conversations, wrapped in `room` requests and events (below). |
+| Channel limits | How many channels the account has made on its server and still has, and how many it may have, for public and invite-only channels apart (`channel_limits`, answered by `channel_limits`). The answer has `public` and `private`, each with `allowed`, `used` and `most`. A `most` of 0 is no limit. A server counts only the channels its own accounts made on it. |
 | Echo | The built-in test contact, `Echo`, which plays back what you said (`echo_start`, `echo_end`; `echo_granted`, `echo_started`, `echo_ended`). |
 | Push | UnifiedPush or Web Push subscriptions for the inbox, for phones that are not connected (`push_subscribe`, `push_unsubscribe`). |
 | Server invitations | Codes that let someone sign up (`invite`, with action `create`, `list` or `revoke`; answered by `invite_created` or `invites`). |
-| Server staff | `admin` requests, tagged with `"action"`, each answered by `admin_state` (`server_channels` for `channels`) or `error`. Each request needs a least role (`AdminRequest::needs`), and each role may do what the roles below it may. Moderators: the state, reports (`dismiss_report`), the server's channels (`channels`), Delete channel (`close_channel`), and keeping an account out of a channel or letting it back in (`remove_from_channel`, `allow_in_channel`). Admins: sign-ups (`approve`, `reject`), bots (`approve_bot`, `reject_bot`), `disable` and `enable`, `announce`, `set_motd`, and blocked channel names (`block_name`, `unblock_name`). Owners: the server's settings (`set_settings`), its staff (`set_role`, for moderators and admins), and restarts (`plan_restart`, `cancel_restart`). Owners themselves are made on the server, never from the apps. |
-| From the server | `announcement`, `motd`, `server_name`, `notice`, `error`, `admin_changed` (the account's role changed), `restart_planned`, `restart_cancelled` and `restarting`. |
+| Contact links | Tickets that let their holder send the account a contact request (`contact_tickets`, answered by `contact_tickets`). See [Contact links](#contact-links). |
+| Local accounts | Keeping the account on its own server (`set_local_account`, answered by `local_account`). See [Local accounts](#local-accounts). |
+| Server staff | `admin` requests, tagged with `"action"`. Each is answered by `admin_state`, `server_channels`, `pair_ticket_created`, `notice` or `error`. Each request needs a least role (`AdminRequest::needs`), and each role may do what the roles below it may. The server refuses a request from an account whose role is below the one the request needs. Moderators: the state (`state`), the server's channels (`channels`), **Delete channel** (`close_channel`), keeping an account out of a channel or letting it back in (`remove_from_channel`, `allow_in_channel`), suspending a channel (`suspend_channel`, `unsuspend_channel`), reports (`resolve_report`, `delete_report`, `forward_report`), and warning an account or keeping it out of public channels (`warn`, `restrict`, `unrestrict`). Admins: sign-ups (`approve`, `reject`), bots (`approve_bot`, `reject_bot`), `disable` and `enable`, suspending an account (`suspend`, `unsuspend`), `announce`, `set_motd`, blocked channel names (`block_name`, `unblock_name`), one account's number of invite-only channels (`set_private_channels`), one channel's number of members (`set_channel_members`), and making an account local (`set_local_account`). Owners: the server's settings (`set_settings`), its staff (`set_role`, for Moderators and Admins), restarts (`plan_restart`, `cancel_restart`), and pairing tickets (`pair_ticket`, see [Pairing two servers](federation.md#pairing-two-servers)). Owners themselves are made on the server, never from the apps. Warnings, suspensions and restrictions are [below](#warnings-suspensions-and-restrictions). |
+| From the server | `announcement`, `motd`, `server_name`, `notice`, `error`, `admin_changed` (the account's role changed), `warning` (a warning to this account), `suspended`, `restart_planned`, `restart_cancelled` and `restarting`. |
 
 ### Server settings
 
-`ServerSettings` is what the owners change from the apps, kept in the
+`ServerSettings` is what the Owners change from the apps, kept in the
 server's database. The server's configuration file gives the first
 values. `set_settings` carries a `SettingsChange`: what it leaves out
 stays as it was. The server checks every value:
@@ -256,10 +341,12 @@ stays as it was. The server checks every value:
 | `name` | At most 64 characters, one line, no control characters. Empty takes the name away. |
 | `signups` | `closed`, `approval` or `open`. |
 | `talk_seconds` | The talk time limit, 1 to 600 seconds (`MOST_TALK_SECONDS`). The default is 60 (`DEFAULT_TALK_SECONDS`). Channels may set shorter ones. |
+| `voice_quality` | The highest voice quality in the rooms the server hosts (`VoiceQuality`). It is `high` as a server starts. See [Rooms](#rooms). |
+| `voice_packet_ms` | The shortest voice packets the server allows in the rooms it hosts: 10, 20 or 40 ms (`PacketLength`). It is 10 as a server starts. |
 | `history` | `text_days` up to 3,650, `text_count` up to 1,000,000 a conversation, `voice_hours` up to 8,760, `voice_count` up to 100,000 a conversation. Zero keeps none. |
 | `invites` | `members` (whether every account may invite, one person per invitation), `days` (1 to 365) and `per_member` (at most 1,000 waiting at once). |
 | `announcement_days` | 1 to 365. |
-| `channels` | Who may make public and invite-only channels (`everyone`, `staff` or `nobody`), `per_account` and `members` (0 for no limit, at most 100,000), and `auto_join` (at most 20 public channels). |
+| `channels` | Who may make public and invite-only channels (`public` and `private`: `everyone`, `staff`, `admins` or `nobody`). The most public and invite-only channels one account may have (`per_account`, `private_per_account`), and the most members of one public or invite-only channel (`public_members`, `private_members`): 0 for no limit, at most 100,000. `auto_join`: at most 20 public channels. |
 
 What could break the server or expose it, such as its domain, addresses,
 certificates, storage, limits, logging and push, is set only in the
@@ -279,8 +366,11 @@ messages, tagged with `"type"` in turn.
   knows this connection is in that room, and answers `opened` with the
   connection's number in the room (`sub`), the others', the talk time
   limit, a channel's staff and rules, the history kept and the newest
-  stored item's number. `visibility` hides an invisible account's
-  connection from the others in its rooms.
+  stored item's number. A room another server hosts is opened through
+  the device's own server, with a proof that also names that server,
+  the account and the time ([Federation](federation.md#opening)).
+  `visibility` hides an invisible account's connection from the others
+  in its rooms.
 - **The group.** Each room holds an MLS group (RFC 9420) of its members'
   devices. The server keeps the group's epoch, the commits that got it
   there and its latest GroupInfo, all sealed with the wrapping key, and
@@ -291,11 +381,85 @@ messages, tagged with `"type"` in turn.
   connections or to one of them (`post`, `posted`). A note is at most
   4,096 bytes (`MAX_NOTE`).
 - **Talking.** The app asks for the floor (`talk_start`, with a sealed
-  note of who is talking). The server grants it (`talk_granted`) or says
-  the room is busy (`busy`), and tells the others (`talk_started`). Audio
-  follows, then `talk_end`, and the others get `talk_ended`. The server
-  ends talking past the talk time limit and tells the talker. A channel's
-  staff may take the floor.
+  note of who is talking and the voice quality it talks at). The server
+  grants it (`talk_granted`), says the room is busy (`busy`) or refuses
+  a Listener (`listen_only`), and tells the others (`talk_started`).
+  Audio follows, then `talk_end`, and the others get `talk_ended`. The
+  server ends talking past the talk time limit and tells the talker. A
+  channel's staff may take the floor.
+- **Voice quality.** There are seven qualities, each a constant
+  bitrate: `minimal` (Codec2, 1,200 bit/s), `ultra_low` (Codec2,
+  1,600 bit/s), `very_low` (Opus, 8 kbit/s, narrow band), `low`
+  (12 kbit/s), `medium` (16 kbit/s, wide band), `standard` (24 kbit/s)
+  and `high` (48 kbit/s, full band). The five lowest send each packet's
+  sound twice (see [Messages](#messages)), so `medium` sends more bytes
+  of sound a second than `standard`: 4,000 and 3,000.
+  Three settings choose a quality, each within the one before. The
+  server's Owners set the highest the server allows in the rooms it
+  hosts (`voice_quality` in its settings, `high` as a server starts). A
+  channel's staff set the lowest and the highest in its signed rules.
+  Each device has its own choice. A device talks at its own choice,
+  brought within the channel's range and then down to the server's
+  limit.
+- **Voice packets.** A packet of `standard` quality voice is 10, 20 or
+  40 ms long, and a packet of `high` quality voice 10 or 20 ms. A short
+  packet is heard sooner. It costs more data, as every packet carries
+  about 107 bytes besides the voice. The lower qualities have one
+  length each: 40 ms for `medium`, 60 for `low` and `very_low`, 120
+  for `ultra_low` and 240 for `minimal`. At the lowest qualities it is
+  the packets that cost, not the sound: `minimal` sends half as many
+  as `ultra_low`, and is about 6 kbit/s with all that a packet carries
+  where `ultra_low` is about 10. What is said is heard about a quarter
+  of a second later for it.
+  You choose 10, 20 or 40 ms, or leave it to the app. Each quality goes
+  in the length nearest the choice that it has, so `high` goes in 20 ms
+  packets where 40 is chosen. Left to itself, the app measures how the
+  connection does: packets lost, the round trip and how much it varies,
+  and how fast the connection takes data. It sends longer packets when
+  the connection does badly and shorter ones again when it does well.
+  It may do so in the middle of a talk, between two packets. Nothing
+  says so on the wire: an Opus packet says its own length, so an app
+  plays every length, and all of them in one talk. What is said never
+  changes a packet's length or size (see
+  [Limits](encryption.md#limits)).
+  The lengths are these for a reason. The copy that rebuilds a lost
+  packet from the next one covers one Opus frame. A 40 ms packet of
+  `standard` is one frame. A 40 ms packet of `high` would be two, and
+  half of each lost packet would be gone.
+  The server's Owners may set the shortest packets the server allows
+  (`voice_packet_ms` in its settings, 10 as a server starts), and an
+  app sends none shorter in a room that server hosts.
+- **What the server tells and counts.** `opened` gives the server's
+  limits beside the talk time limit: the highest quality as `quality`
+  and the shortest packets as `packet_ms`. `limits` gives all three to
+  every connection in a room when an Owner changes one of them.
+  A talk says its quality: `talk_start` carries it as `quality`. The
+  server that hosts the room refuses a talk above the highest quality
+  that it or the channel's rules allow, whatever its packet length.
+  Where `medium` is the highest, `standard` is refused in 10, 20 and
+  40 ms packets alike.
+  The server cannot see the quality or the length of sealed sound, so
+  it also counts the sound in each packet: the packet's size without
+  the 45 bytes that sealing adds at most (it adds 41 to 45). It holds
+  each talk to the most sound a second that the quality it says, or
+  any below it, sends, and a quarter as much again. In bytes a second
+  the qualities send 300, 400, 2,000, 3,000, 4,000, 3,000 and 6,000,
+  from `minimal` to `high`, so the limits are 375, 500, 2,500, 3,750,
+  5,000, 5,000 and 7,500. That is the same in packets of any length, so
+  a talk may change its packets as it goes.
+  The count is a backstop. A changed app could say one quality and
+  send another that is no more data, such as `standard` in 40 ms
+  packets said as `medium`. An app that keeps to the protocol says
+  the quality it sends.
+  The server also counts packets: what the shortest packets it allows
+  come to in a second, and half as many again (150 for 10 ms packets,
+  75 for 20 ms ones, and for 40 ms ones 75 where `high` is allowed and
+  37 where it is not). It lets two seconds' worth through at once, for
+  what a device held while it waited for the floor, and drops the
+  sound past that. The count is kept from one talk of an account to
+  its next. For a room another server hosts, that server's limits are
+  the ones that count, and the talker's own server holds its people to
+  them too.
 - **Messages, nudges and stored history.** Sealed text messages
   (`message`, at most 16 KiB sealed, `MAX_MESSAGE`), nudges (`nudge`,
   `nudged`), fetching stored messages and voice messages (`history`,
@@ -303,22 +467,26 @@ messages, tagged with `"type"` in turn.
   deleting stored items (`remove`, `removed`), and a contact
   conversation's history setting (`set_retention`, `retention_changed`).
   One answer holds at most 200 items (`MAX_HISTORY_BATCH`) and 512 KiB
-  (`MAX_HISTORY_BYTES`). The server keeps at most 640 KiB of one voice
-  message (`MAX_STORED_TURN`). Frames past that are relayed live but not
-  kept.
+  (`MAX_HISTORY_BYTES`). The server keeps a voice message whole up to
+  about 6 MiB (`MAX_STORED_TURN`): a talk as long as the longest talk
+  time limit, ten minutes, at the highest quality in 10 ms packets.
+  Frames past that are relayed live but not kept. A stored voice
+  message is downloaded in parts that each fit one frame of the
+  connection.
 - **Channels.** The directory of public channels (`channel_find`),
   creating channels, public (`channel_create`) or invite-only
   (`private_channel_create`), with their first signed staff list and
   rules so they start with them, and signed rules and staff lists
   (`set_policy`, `set_admins`; `channel_changed`, `rules_outdated`).
   Also putting a connection out (`kick`, `kicked`), bans (`banned`),
-  moving a channel to a new key (`move_channel`, `moved`), Delete channel
-  by an owner (`close_channel`, `closed`), and the channel's sealed
-  welcome message (`set_welcome`, `welcome`).
+  moving a channel to a new key (`move_channel`, `moved`), **Delete
+  channel** by an Owner of the channel (`close_channel`, `closed`), and
+  the channel's sealed welcome message (`set_welcome`, `welcome`).
 - **Contacts.** Looking up an account's keys, devices, sealed profile and
-  bot mark (`directory`, `directory_entry`), leaving a sealed note in its
-  inbox (`deliver`, `delivered`), and closing a contact conversation
-  (`close`).
+  bot mark (`directory`, `directory_entry`), on the device's own server
+  or through it on another ([Federation](federation.md)). Also leaving a
+  sealed note in its inbox (`deliver`, `delivered`), and closing a
+  contact conversation (`close`).
 - **Push watches** on a room, under a random name (`watch`, `unwatch`).
 
 A refused room request gets a room `error` naming the room and the
@@ -326,18 +494,693 @@ request's type, where the request named a room, so an app can tell its
 own background requests from what the user asked for.
 
 How the encryption inside rooms works is in
-[How Heimdall encrypts talk](encryption.md). What the server learns from
+[How Hermod encrypts talk](encryption.md). What the server learns from
 all this is in the [privacy design](privacy.md).
+
+### Reports
+
+A report shows the staff of the reporter's own server a person or
+a channel, and whatever was said that the reporter chose to copy out.
+The staff are the server's Owners, Admins and
+Moderators. The types are in `crates/hermod-proto/src/report.rs`.
+
+```json
+{ "type": "report", "report": {
+    "id": "019b0f5e-7c3a-7abc-8def-0123456789ab",
+    "about": { "kind": "person", "address": "sam@example.org" },
+    "category": "harassment",
+    "note": "This has gone on for a week.",
+    "items": [
+      { "seq": 41, "from": "sam@example.org", "at": 1765400000,
+        "kind": "text", "text": "get lost" },
+      { "from": "sam@example.org", "at": 1765400060,
+        "kind": "voice", "millis": 8000, "audio": "T2dnUw..." }
+    ],
+    "room": "..." } }
+```
+
+- `id` is a UUID of version 7 that the app makes. A report sent twice
+  is kept once.
+- `about` is a person (`person`, with a full `address`), a public
+  channel (`channel`, with `#Name@domain`), or an invite-only channel
+  (`private_channel`, with its `room`).
+- `category` is `spam`, `harassment`, `hate`, `sexual`,
+  `impersonation`, `illegal` or `other`.
+- `note` is the reporter's own words, at most 1,000 characters. It may
+  be left out.
+- `items` is what was said, at most 50 items. It may be left out. Each
+  item names who said it and when, as the reporter's device read it. A
+  `text` item holds the words, at most 2,000 characters. A `voice` item
+  holds its length and, if the reporter included it, its recording as
+  a plain Ogg Opus file. A `welcome` item holds a channel's welcome
+  message. `seq` is the server's number for a stored item.
+- `room` is the conversation the items were in, and `hub` the server
+  that hosts it, if that is another.
+- `forward`, `forward_with_name` and `forward_note` say whether the
+  staff may pass the report on to another server, with the
+  reporter's address, and with the note
+  ([Federation](federation.md#reports-across-servers)).
+
+A report holds plain text and plain audio only. It never holds a signed
+message, a signature, a key, an encrypted frame or a message id, so
+nothing in it can be checked against anyone's keys. It is a claim that
+the staff weigh, not proof of who said what. The staff see
+the items the reporter chose and nothing else of the conversation. All
+the recordings in one report are at most 700 KiB together, which keeps
+the message under the frame limit.
+
+The server answers `report_sent` with the `id`. If it does not take
+the report, it answers `report_refused` with the `id` and a `reason`
+to show, such as "You have sent many reports recently. Try again
+later." The app keeps a refused report as a draft on the device. If the
+account has an open report about the same person or channel that it
+sent within the last day, the server keeps no second report: it adds
+the new items and the new note to the first, and `report_sent` carries
+`added_to` with the first report's id. The
+reporter takes a report back with `report_withdraw` while it is open;
+the server deletes what it held and answers `report_withdrawn`. If
+its staff had passed the report on to another server, it tells that
+server to do the same ([federation.md](federation.md), "Reports across servers").
+`sent_reports` lists the account's reports as the server still knows
+them: what each was about, its category, when, and whether it is
+`open`, `resolved` or `withdrawn`. When a staff member resolves a report,
+the server sends `report_reviewed` to the reporter's devices once, with
+the `id` and what it was about. It never says what the staff did.
+
+Staff get the open reports in `admin_state`, oldest first and
+without the recordings: a voice item says how many bytes the server
+keeps (`kept_audio`). If they do not all fit in one message,
+`more_reports` says how many wait behind them. They
+answer one with `resolve_report` and an `outcome` of `acted`,
+`no_action` or `false`, delete one with `delete_report`, and pass one
+on with `forward_report`.
+
+#### Reports to a channel's staff
+
+A channel's staff are the members on its signed roster: its Owners,
+Admins and Moderators. They are not the server's staff. A reporter may
+send them the report too, for a person in their channel.
+
+The app writes a `ChannelReport` and seals one copy to each staff
+member's inbox key, as it seals an invitation, and leaves each copy
+with `deliver`:
+
+```json
+{ "kind": "channel_report",
+  "id": "019b0f5e-7c3a-7abc-8def-0123456789ab",
+  "room": "...",
+  "about": "sam@example.org",
+  "category": "harassment",
+  "note": "This has gone on for a week.",
+  "items": [
+    { "from": "sam@example.org", "at": 1765400000,
+      "kind": "text", "text": "get lost" } ],
+  "at": 1765400100 }
+```
+
+- It holds text only: no recording and no welcome message. As JSON it
+  is at most 4,048 bytes, so that the sealed note fits the 4,096-byte
+  limit for notes. The app leaves out the items that do not fit and
+  says so before sending.
+- `from` is the reporter's full address. It is there only if the
+  reporter chose to give it.
+- `about` and `from` are addresses and nothing else: a name an account
+  can have, `@`, and a domain a server can have, with no spaces. An
+  app drops a report where either is anything else.
+- `id` is the copy's own. It is not the `id` of the report the
+  reporter's server keeps. The same id would let someone who is on
+  the channel's staff, and who reads reports for a server, match the
+  two and learn from one what the reporter left out of the other.
+- A staff member's app keeps 100 of them for one channel. Past that,
+  it deletes the oldest report about the person whom the most reports
+  are about, so that many reports about one person do not push out a
+  report about another.
+- Nothing in it is signed, and it holds no key. Unlike an invitation,
+  it cannot be checked against anyone's keys. What it says, and who it
+  says wrote it, are claims.
+- A staff member's app keeps it only if the account is on the roster
+  of a channel with that `room`, and the channel's rules take reports.
+  A channel's rules turn reports off with `no_reports`. Apps then do
+  not offer to send one, and staff's apps drop any that come.
+- The servers see that a note went from the reporter's account to a
+  staff member's account. They do not see what it says. The limits on
+  notes from one account apply.
+
+### Contact links
+
+A contact link lets whoever holds it send one account a contact
+request that the account's devices show, whatever requests the account
+takes otherwise. It is written `hermod://contact/DOMAIN/NAME#TICKET`.
+The ticket is 16 random bytes the account's device made, in the
+fragment, which browsers and servers do not send on. The server keeps
+the ticket's hash and never the ticket, as for a join ticket.
+
+`contact_tickets` carries a `request`, tagged with `do`:
+
+| `do` | Fields | What it does |
+|------|--------|--------------|
+| `create` | `hash`, and each optional: `label` (at most 64 characters on one line), `expires_in` (seconds, at most 366 days), `uses` (1 to 100,000) | Keeps a ticket with that hash. An account has at most 100 open tickets, and makes at most 20 at once and 60 an hour after that, counted together with the join tickets it makes. |
+| `list` | none | The tickets that still let someone send a request. |
+| `revoke` | `id`, optional | Revokes that ticket, or every ticket when there is no `id`. |
+| `use` | `ticket`, `from` | A contact request from the account at address `from` came with `ticket`: does it hold? The server counts one use for each sender, however often and from however many of the account's devices it is asked about that sender. |
+
+The server answers with `contact_tickets` and an `answer`, tagged with
+`did`: `created` (`id`, `hash`), `list` (`tickets`, each as a join
+ticket is listed), `revoked` (`count`) or `checked` (`from`, and
+`refused` if the ticket does not hold: `unknown` for one that was
+revoked or never made, `expired` or `used_up`). A request the server
+cannot take is answered with `error`.
+
+Whoever follows the link puts the ticket in the sealed contact request,
+so no server on the way sees it. The receiver's device asks its own
+server with `use` when the request is one it would not show otherwise.
+A ticket that does not hold changes nothing: the request is treated as
+one that came with no ticket.
+
+### Local accounts
+
+`set_local_account` (`on`) makes the account local to its server, or
+lets it reach other servers again. The server tells every connection
+of the account with `local_account` (`on`, and `locked` when the
+server's Admins set it): after `welcome` at each login while the
+account is local, and when it changes. A connection that is not sent
+it has an account that is not local. While `locked`, the server
+refuses the account's own `set_local_account` with an `error`.
+
+A server's Admins make one of its accounts local with the `admin`
+request `set_local_account` (`name`, `local`). The staff's list of
+accounts marks a local account with `local`.
+
+What a local account can and cannot do is in
+[Federation](federation.md#local-accounts).
+
+### Warnings, suspensions and restrictions
+
+Staff act on accounts, never on what was said. Each action is an
+`admin` request, and the server answers with a line for the one who
+asked, or an `error`.
+
+| Request | Least role | What it does |
+|---------|-----------|--------------|
+| `warn` with `name` and `text` | Moderator | Sends the account a `warning`: `id`, `at` and the `text`, at most 1,000 characters. The server sends it once to the account's own apps, at once if one is logged in and at the next login otherwise. Only an account of this server can be warned. |
+| `suspend` with `name`, `seconds` and `reason` | Admin | The account cannot log in for `seconds` from now, from one minute to five years. Its connections get `suspended` and are closed. The suspension ends by itself. |
+| `unsuspend` with `name` | Admin | Ends a suspension early. |
+| `restrict` with `name` and `reason` | Moderator | Keeps the account out of public channels. |
+| `unrestrict` with `name` | Moderator | Lets it into public channels again. |
+
+`warn`, `suspend` and `restrict` may carry `report`, the id of the
+report they answer. The server notes it in its record of staff actions.
+
+`suspended` carries `until`, a Unix time, and the `reason` if staff
+gave one, at most 500 characters. A login that would otherwise have
+worked gets `suspended` in place of `welcome`. A device keeps its login
+while the account is suspended: the same token works again once the
+time has passed. While it is suspended the account is not in the
+directory, as a disabled account is not, so other people's apps take
+its devices out of their conversations until it is back.
+
+The staff suspend a channel their server hosts with `suspend_channel`
+(`room`, and a `reason` for the record) and lift it with
+`unsuspend_channel`. It works for public and invite-only channels
+alike: the server knows an invite-only channel by its room. While a
+channel is suspended, `open` for its room is answered with
+`channel_suspended` in place of `opened`, and everyone who has the room
+open when it is suspended gets `channel_suspended` too. It carries the
+`room` and `server`, the domain of the server whose staff did it.
+Nothing is deleted: the history the server keeps, the rules and the
+encrypted group stay, and the channel opens again as it was when the
+suspension is lifted. The staff's list of channels marks a suspended
+one with `suspended`. Between servers, a server that hosts a suspended
+channel answers another server's `open` for it the same way, and that
+server passes `channel_suspended` on to the device.
+
+An invite-only channel takes a new member only with a join ticket.
+`create_ticket` makes one for a `room` the connection has open: `hash`
+is the hash of a ticket the device made, and `key` is the ticket's
+public key (below), with its terms, each optional:
+`expires_in` (seconds, at most 366 days), `uses` (1 to 100,000),
+`label` (at most 64 characters on one line), `guest` (seconds, at most
+30 days) and `listener`. Every server and app checks the terms with the
+same code, `TicketTerms::checked`. Any member may send it, unless the
+channel's rules have `no_member_invites`.
+
+A ticket has a key of its own: an Ed25519 key whose seed is a SHA-256
+over the label `join ticket key` and the ticket. Whoever holds the
+ticket can sign with it. `key` is its public half. It tells nothing
+about the ticket.
+
+The maker's device signs the ticket, whoever makes it. `made` is the
+Unix time by the device's clock, and `signature` is by the account's
+identity key over the label `join ticket`, the room, the maker's
+address as servers compare addresses, the hash, the ticket's key, the
+terms written
+`expires=N uses=N guest=N listener=yes label=LABEL` (with `no` for a
+term that is not set, and the label base64url), and `made`, in the
+form every signed structure has (`keys::signed`). The signature names
+every term.
+
+The server that hosts the channel takes a ticket only with a
+signature, and only if `made` is within 300 seconds of its own clock.
+For an account on the channel's staff it checks the signature against
+the key in the signed staff list, and refuses one that does not fit
+the terms sent. For any other member it keeps the signature as sent:
+the key that counts is the one in the member's devices' credentials in
+the encrypted group, which no server sees, so the members' devices
+check it (below). A server that passes the request on therefore cannot
+change a ticket's terms, and cannot make a ticket in the name of a
+member, staff or not, that the members' devices take.
+
+A ticket ends with its maker's place: when the maker leaves the
+channel, is kicked from it, is banned by the channel's rules, or is
+blocked from the channel by the server's staff, the server revokes the
+tickets that account made.
+
+`kick` (`room`, `account`) puts an account out of a channel's room,
+every connection of it. It carries the `signature` of one of the
+channel's staff over `kick ACCOUNT`, the address as servers compare
+addresses. The server refuses it for an account of the signer's own
+level or above, with "You cannot kick someone with the same or a
+higher role in this channel." Each connection that is put out gets
+`kicked` (`room`). In a
+public channel that is all: the account opens the channel again. In an
+invite-only channel the account is no member from then on, whether or
+not it was connected. Its place is free, and it opens the channel
+again only with a join ticket it has not used before. The staff
+member's device also takes the account's devices out of the encrypted
+group, and the members' devices let none of them back in without a
+ticket (below).
+
+`create_ticket` is answered with `ticket_created` (`room`, `id`,
+`hash`). `list_tickets`
+is answered with `tickets`: every open ticket's `id`, `by`, `label`,
+`created_at`, `expires_at`, `uses_left`, `used`, `guest` and `listener`
+for a channel Admin
+or Owner, who signs `ticket list`, otherwise those the account made.
+`revoke_ticket` (`room`, `id`) revokes one's own ticket, or any with an
+Admin's signature over `ticket revoke ID`; `revoke_tickets` revokes all
+of a channel's, with an Admin's signature over `ticket revoke-all`. Both
+are answered with `tickets_revoked` and a `count`. A channel has at most
+100 open tickets.
+
+A channel lives on one server only unless it was opened to other
+servers ([Federation](federation.md#channels-on-one-server-only)). The
+device says which it looks for when it finds a public channel:
+`channel_find` may carry `reach`, `local` or `federated`, and with
+neither finds either. The answering `channel` event has `local` for a
+channel that lives on the server only. A channel that is made to live
+on its server only has rules that name the server in `local_to`. After
+`opened`, the server sends
+`channel_open` (`room`) to an account of the channel's own server for a
+channel that other servers can reach. A channel it is not sent for
+lives on that server only. Accounts of other servers are not sent it:
+every channel they open is one they can reach.
+
+A server has a public list of channels. `channel_list` asks for it,
+this server's or with `domain` another's, and is answered with
+`channel_list`: up to 500 `channels` by name, and `more` if the server
+has more. Each has a `name`. A public channel has nothing else. An
+invite-only channel that its Owner put on the list has `invite_only`,
+its `description` if it has one, and `requests` if its Admins take
+requests to join. A channel that lives on the server only has `local`,
+and only the server's own accounts are sent such a channel.
+
+`list_channel` (`room`, `name`, `description`) puts an invite-only
+channel on the list, signed by one of its Owners over `list NAME
+DESCRIPTION`, each base64url. The account must be one that may make
+public channels on the server (`ChannelRules::public`). The name must
+be free among the server's public and listed channels, and the
+description has at most 200 characters. Sent again, it changes them.
+`unlist_channel`, signed over `unlist`, takes the channel off. Both are
+answered with `channel_listed` to everyone in the room: the `room` and
+its `listing` (`name`, `description`), or none. A member's device gets
+`channel_listed` after `opened` too, for a channel that is listed. The
+channel stays invite-only: its key is random, its name is on the list
+only, and a new member needs a join ticket. `channel_find` answers the
+name of a listed channel with `invite_only`, and nobody joins it by
+name.
+
+`ask_to_join` (`name`, or `#Name@domain` for another server's channel)
+asks the Admins of a listed channel to let the account in. It is
+answered with `asked` and a `result`: `sent`, `waiting` (asked before,
+no answer yet), `not_listed`, `closed` (the channel's rules have
+`no_join_requests`), `member`, or `too_many`. The channel's server
+keeps the asker's address and the time, for 30 days at most and 100 for
+one channel, of which at most 25 are from accounts of any one other
+server, and counts asking like leaving notes for the limits on how
+often. An account the channel bans is answered as anyone is, `sent`
+and then `waiting`, and its request is never shown to the channel's
+Admins. It sends `join_requests` (`room`, `waiting`: each `from`,
+`at` and `token`) to the channel's Admins and Owners in the room after
+`opened` and whenever the list changes. An Admin's device lets the asker in
+with an invitation, which carries a join ticket for one account, or
+leaves the asker a note that says the request was declined (below).
+Either way it sends `answer_join_request` (`room`, `who`), signed by
+the Admin over `join request WHO` (base64url), and the server takes
+the request off the list. The server is not told which it was. The
+same account can ask the same channel again a day later. Between
+servers, the asker's server passes `ask_to_join` to the server that
+hosts the channel with the asker's address and the token, and passes
+the answer back.
+
+`ask_to_join` carries `token`: 16 random bytes, base64url, that the
+asker's device makes for this request and keeps with it. The servers
+on the way and the channel's Admins see it. An Admin's device puts it
+into the answer: an invitation that answers a request carries it as
+`request`, inside what the Admin signs, and the note for a declined
+request carries it as `token`. The asker's device takes either as the
+answer to its request only if the token is the one it made, compared
+in the same time whatever the bytes. Without it, an invitation that
+names a channel the account asked to join is an invitation from
+whoever sent it, and falls under the account's setting for who may
+invite it; a note that declines is dropped.
+
+The note for a declined request is JSON, `{"kind":"join_declined",
+"hub":"example.org","channel":"General","token":"..."}`, sealed to the
+asker's inbox key and left with `deliver` like an invitation. Nothing
+in it is signed and nothing names who declined. An app takes it only
+for a request it made and still waits on, with that request's token,
+and forgets the request.
+
+No request carries a ticket, and no server ever sees one. An account
+that is not a member yet joins with what its device signed for the
+ticket. `open` carries it as `accept`:
+
+```json
+{"address":"sam@example.net","ticket":"HASH","seconds":3600,
+ "listener":true,"at":1700000000,"signature":"...","proof":"..."}
+```
+
+`ticket` is the ticket's hash. `seconds` is the length of a guest pass
+and is left out for a ticket that is none. `listener` is there for a
+listen-only ticket. There are two signatures over the same fields: the
+room, the address as servers compare addresses, the ticket's hash, the
+seconds, whether it is listen-only, and the time, in the form every
+signed structure has.
+
+- `signature` is by the account's identity key, under the label `join
+  accept`. The account agrees to the ticket's terms.
+- `proof` is by the ticket's key, under the label `join proof`. The
+  device holds the ticket.
+
+The server that hosts the channel finds the ticket by the hash. It
+takes a new member only if `proof` checks out against the ticket's
+`key`, and `accept` is for this room, this account and the ticket's
+own terms, was signed within 300 seconds of the server's clock, and
+checks out against the identity key the account publishes. For an
+account of another server it asks that server for the key, as for any
+lookup. It then counts one use and answers `opened`. Otherwise it
+answers `ticket_refused` with the `room` and `why`, and counts no use:
+
+| `why` | Meaning |
+|---|---|
+| `needed` | The account is not a member and sent no `accept`. |
+| `unknown` | The channel has no such ticket, or `proof` is not by the ticket's key. |
+| `expired` | The ticket lasted until a time that has passed. |
+| `used_up` | The ticket let in as many accounts as it was made for, or this account joined with it before. |
+| `terms` | `accept` does not fit the ticket's terms, the account or the time, or its `signature` does not check out. |
+
+An account that is a member, which it stays for 365 days after it last
+opened the channel, or is on its staff, needs no ticket, and an
+`accept` it sends is not counted. A ticket lets one account in once.
+An account that is no member any more, because it left, was kicked, or
+stayed away for 365 days, and signs for a ticket it joined with
+before, is answered `used_up`. Between servers the server that hosts
+the channel checks all of this: the other server passes `open` on with
+`accept` as it came.
+
+The server keeps `accept` and the ticket's record with the membership.
+`opened` carries both for such an account, at every open: `ticket`,
+the record, with the ticket's `hash` and `key`, its terms, `by` (the
+maker's address), `made` and the maker's `signature`, and `accept`.
+The device
+puts both into every change that brings it into the encrypted group,
+as that change's authenticated data: JSON,
+`{"ticket":{...},"accept":{...}}`, at most 2,048 bytes, under the
+device's own signature and sealed with the room's key like the rest of
+the change. No server reads it, and no server can take it out: the
+change does not check out without it. The server also sends `accept`
+along with every change such an account's devices make to the group:
+`committed` has `accept`, and so has each of the `commits` in `state`.
+A device keeps it to know who joined to listen only. It does not need
+it to judge the join.
+
+In a room that a channel moved to, the ticket a device shows is the
+one the move carried. The Admin whose device moves a channel to an
+invite-only room makes a ticket for the new room, with no terms, and
+signs its record. It puts both into the sealed move note as `pass`,
+beside the new key: `{"ticket":"...","record":{...}}`. No server is
+told of this ticket. Only the members of the group the channel leaves
+can open the note. Each keeps the pass with the channel. In the new
+room its devices sign an `accept` for the ticket and show it with the
+record, for as long as the channel is there. The record a member
+joined the old room with names the old room, and counts for nothing in
+the new one.
+
+A member's device judges every device that comes into the group of an
+invite-only channel by a change of its own. It keeps the newcomer
+without a ticket in two cases only:
+
+- the account had a device in the group just before the change;
+- the account is on the channel's signed staff list, with the identity
+  key in the newcomer's credential.
+
+Anyone else stays only if all of this holds:
+
+- the change carries a ticket record for this room;
+- the record's maker had a device in the group just before the change,
+  or is on the channel's signed staff list, and the record's signature
+  checks out against that account's identity key, from the group or
+  from the staff list;
+- the maker may make such a ticket: the maker is on the staff if the
+  rules have `no_member_invites`, is no guest, and if the maker is a
+  Listener the ticket is listen-only;
+- the change carries an `accept` that is for this room and this
+  account, checks out against the identity key in the newcomer's
+  credential, names the record's hash and terms, and has a `proof`
+  that checks out against the record's `key`.
+
+Otherwise the device takes the newcomer out of the group, as it does
+someone the rules ban, and tells its user why. So the key of an
+invite-only channel alone gets nobody into its group, whatever the
+server that hosts the channel lets in. A ticket that a server made up
+in a member's name lets nobody stay. Nor does a real ticket's record,
+which the server that hosts the channel has: without the ticket itself
+nobody can make the `proof`.
+
+What this means for members:
+
+- A member who was kicked from an invite-only channel needs a new
+  invite link to come back. The server that hosts the channel refuses
+  the link the account joined with before, and the members' devices
+  take out an account that shows no ticket.
+- So does a member who has no device left in the group: one who lost
+  every device and started over with new keys, whose `accept` no
+  longer checks out, and one whose devices were all taken out.
+- A member whose only device was taken out of the group by another
+  member, with no cause, comes back by itself when the ticket it
+  joined with still checks out: its maker is on the staff, or still
+  has a device in the group. Otherwise that member needs a new link
+  too.
+
+What stays with the server that hosts the channel: it counts a
+ticket's uses, ends it at its time, and refuses a ticket to an account
+that used it before. The members' devices cannot count uses, and a
+change carries no time that they can trust. So a hosting server that
+works with a former member could let that account in again with the
+record it once joined with, or with the record a move carried, for as
+long as the record's maker is in the channel or on its staff. A ban is
+in the channel's signed rules, and holds whatever the server does.
+
+An Admin's or Owner's device can close this for an account it kicks:
+it sends `kick`, and then `move_channel` once none of the account's
+devices is in the group (**Kick and change key**, see `encryption.md`). No
+message is new. The move note is sealed for the members who are left,
+and the record the kicked account holds names the room the channel
+left, so it counts for nothing in the new one.
+
+A device judges a join as it applies the change that made it, and not
+later. A device that comes into the group afterward does not judge
+the joins before its own, and nothing a server could hand it would
+let it do that without taking out members who joined properly. The
+record and `accept` say who made the ticket and who joined with it.
+They do not say that the maker had a device in the group at that
+time, and the group as it is now does not say so either: the maker
+may have left since, may have new keys, or may have become a guest or
+a Listener. So a later device relies on the devices that were in the
+group at the time, which took out a newcomer whose ticket did not
+check out. It judges every join from its own on, which includes a
+new join by an account that was taken out. The same holds for a group
+that is made again: nobody judges the device that made it.
+
+#### Guest passes
+
+A ticket made with `guest` is a guest pass: whoever joins with it is a
+member for that many seconds from joining. A link to the channel says
+so, with `?guest=SECONDS` before the fragment, and the app says so
+as it joins. The guest's `accept` (above) names the seconds.
+
+`passes` (`room`,
+`guests`, `listeners`) goes to a connection after `opened` when the
+channel has guests or ticket Listeners, and to the room when that
+changes. Each guest has `address`, `until` (the end by the server's
+clock) and `accept`.
+
+When a pass ends the server puts the guest's connections out with
+`guest_ended` (`room`), forgets the membership, and sends the room
+`guests_ended` with `who`, the addresses, and `accepted`, what each of
+them signed. A member's device takes a guest out of the encrypted group
+only if all of this holds:
+
+- `accepted` has the guest's signature, and it checks out against the
+  guest's identity key as the device knows it.
+- By the device's own clock the pass is over, and has not been over for
+  more than a day.
+- The channel's signed rules do not list the account under `kept` with
+  a time at or after the signature's.
+- The account is not on the channel's staff, and is not the device's
+  own.
+
+The server's word alone takes nobody out of the group. A guest who
+left still holds the room's key, so the server sends `key_move_due`
+(`room`) to the channel's Admins and Owners in the room, no sooner than
+an hour after the key last moved, and one of their devices moves the
+channel to a new key with `move_channel`.
+
+`keep_guest` (`room`, `who`) makes a guest a member whose time does not
+end. It carries the `signature` of an Admin or Owner over `guest keep
+ADDRESS`, and is answered with `passes` to the room. The Admin's device
+also signs new rules that list the account under `kept` with the time,
+so the old signature for the pass takes the account out of nothing
+afterward, whatever a server says. An entry under `kept` stays for as
+long as the list has room: the rules hold at most 200 entries, and
+whoever signs the rules when the list is full leaves out the oldest.
+
+#### Listeners
+
+A Listener hears and reads in a channel, and does not talk, write or
+react. The channel's signed rules list them under `listeners`, at most
+1,000. Each entry is a mark of the address, not the address: the first
+16 bytes of the SHA-256 of the label `listener` and the address as
+servers compare addresses (`listener_mark`), base64url, 22 characters.
+A device and a server find out whether an address is listed by making
+its mark. A thousand marks take about 25 KiB of the 64 KiB a channel's
+rules may have (`MAX_POLICY_BYTES`). The server that hosts the channel
+refuses a Listener's `talk_start`, `message` and `nudge` with
+`listen_only` (`room`).
+
+Each member's device takes nothing new from a Listener: no audio, no
+message and no reaction, whether it comes live or a server kept it.
+What the device already has stays. No clock and no time in the content
+decides this, so a Listener's device that lies about the time, with a
+server that helps, gets nothing through: there is no kept content from
+a Listener that a device still takes. The cost is that a device that
+did not yet have what a Listener said before being listed does not get
+it while the Listener is listed. Someone on the channel's staff is
+never a Listener.
+
+A ticket made with `listener` is listen-only, and its link says so
+with `?listen=1`. The account's `accept` says so too, under the
+account's own signature. The server keeps it with the membership,
+sends it in `passes` under `listeners`, and refuses the account the
+floor and its messages as above. A member's device holds the account
+to it, as it does a Listener in the rules, when it has an `accept`
+that names this room and says `listener`, the signature checks out
+against the account's identity key, and the channel's signed rules do
+not list the account under `kept` with a time at or after the
+signature's. A device gets the `accept` with `passes` or with the
+change that brought the account into the group, and keeps it while
+the room is open: a server that later leaves the account out of
+`passes` frees nobody. The server's word alone makes nobody a
+Listener. An `accept` names its room, so it holds nobody in the room a
+channel moves to: the Admin's device that sends `move_channel` puts
+each account in the group that it holds to a listen-only ticket on the
+`listeners` of the rules it signs for the new room.
+
+`clear_listener` (`room`, `who`), signed by an Admin or Owner over
+`listener clear ADDRESS`, has the server forget that the account
+joined with a listen-only ticket, and is answered with `passes` to the
+room. The Admin's device also signs new rules that list the account
+under `kept` with the time, as for a guest it keeps. For an account on
+the `listeners` of an invite-only channel's rules, an Admin's device
+sends `clear_listener` as well as the rules without it: the account
+may have joined with a listen-only ticket before the channel moved,
+which the server still holds it to.
+
+A channel has only so many members: the accounts that opened it in the
+last 30 days. The most is the hosting server's number for its kind, 100
+for an invite-only channel and 1,000 for a public one as a server
+starts, or the channel's own number, which the server's Admins set with
+`set_channel_members` (`room`, and `most`: 0 for no limit, left out for
+the server's number again). When a channel has that many and an account
+that is not one of them opens it, `open` is answered with `channel_full`
+in place of `opened`, with the `room` and `members`, how many it has. An
+account that is counted already opens it as before. Accounts of other
+servers count like any other, and between servers the server that hosts
+the channel answers another server's `open` the same way, which that
+server passes on to the device. The staff's list of channels gives a
+channel's own number as `members_most`.
+
+An account may have made only so many invite-only channels on its
+server and still have them: the server's number, or the account's own,
+which the server's Admins set with `set_private_channels` (`name`, and
+`most`: 0 for no limit, left out for the server's number again).
+
+An Owner's device makes a pairing ticket and sends its hash with the
+`admin` request `pair_ticket` (`hash`, and `expires_in` in seconds if
+it is not to last 30 minutes, at most a day). The server keeps the
+hash and answers with `pair_ticket_created` (`hash`, `expires_at`), or
+with an `error` when federation is off. What the ticket does is in
+[Federation](federation.md#pairing-two-servers).
+
+A member's place is given up in three ways. `leave_channel` (`room`)
+says the account leaves the channel for good: the server forgets the
+membership and stops following the room for the connection, as `leave`
+does, and there is no answer. An invite-only channel then takes the
+account back only with a new join ticket. An app sends it when its
+user leaves the channel, and plain `leave` when it only closes the
+room or disconnects the channel. An account the channel's rules ban
+is no member from the moment the server takes the rules. And an
+account that this server's staff block from the channel does not
+count while it is blocked.
+
+The accounts of one other server hold at most half of a channel's
+places, rounded up, so that no one server can fill a channel. When a
+server has that many in a channel and another of its accounts opens
+it, `open` is answered with `channel_full` with `from_server` set,
+and `members` is then how many accounts of that server the channel
+has. A channel with no limit has no such share.
+
+A restricted account gets `restricted` in place of `opened` for a
+public channel, and for each public channel it has open when it is
+restricted. `restricted` carries the `room` and `server`, the domain of
+the server whose staff restricted it. The server also refuses to create
+a public channel for the account. Contacts and invite-only channels are
+not touched.
+
+- For an account of its own, a server keeps it out of every public
+  channel, wherever the channel is hosted: it does not pass the
+  account's `open` on to another server.
+- With the full address of an account on another server, such as
+  `kim@example.net`, a server keeps that account out of the public
+  channels it hosts itself. The account's own server is not told why.
+- The restriction is enforced by the server only. The account's
+  devices stay in a channel's encrypted group until one of the
+  channel's staff bans the account.
+
+A warning and a suspension's reason are written by staff and are not
+end-to-end encrypted: the server is their sender. Neither names a
+reporter, and neither holds anything from a report unless staff typed
+it. There is no request for appealing. Staff lift a suspension with
+`unsuspend` and a restriction with `unrestrict`.
 
 ## Versioning
 
 `PROTOCOL_VERSION` goes up whenever the wire format changes
 incompatibly. The app sends its version when it logs in, and the server
 refuses a different one, saying which to update. The apps also check the
-discovery document's `protocol` before connecting. Fields added without
-breaking older peers are optional (absent fields take defaults), so they
-do not need a new version. While Heimdall is unreleased, breaking
-changes may still be made within version 1.
+discovery document's `protocol` before connecting. A field that is added
+later is optional, and a field that is left out takes its default, so a
+new field does not need a new version.
 
 A change to the protocol is committed in this repository first. The
 server and client repositories then each commit the new submodule

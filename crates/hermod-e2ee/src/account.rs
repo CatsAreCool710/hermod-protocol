@@ -10,9 +10,9 @@ use chacha20poly1305::aead::{Aead, KeyInit, Payload};
 use chacha20poly1305::{XChaCha20Poly1305, XNonce};
 use crypto_box::{PublicKey as BoxPublic, SecretKey as BoxSecret};
 use ed25519_dalek::{Signer, SigningKey};
-use heimdall_proto::keys::{DeviceEntry, DeviceList, SignedDeviceList, signed};
-use heimdall_proto::moderation::{Policy, Roster, SignedPolicy, SignedRoster};
-use heimdall_proto::{DeviceCert, IdentityInfo, from_b64, to_b64};
+use hermod_proto::keys::{DeviceEntry, DeviceList, SignedDeviceList, signed};
+use hermod_proto::moderation::{Policy, Roster, SignedPolicy, SignedRoster};
+use hermod_proto::{DeviceCert, IdentityInfo, from_b64, to_b64};
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha512};
@@ -21,11 +21,11 @@ use zeroize::Zeroizing;
 
 use crate::profile::ProfileShare;
 
-/// A key derived from a secret ([`heimdall_proto::keys::derive_into`]),
+/// A key derived from a secret ([`hermod_proto::keys::derive_into`]),
 /// wiped from memory when dropped.
 pub(crate) fn derive(secret: &[u8], label: &str) -> Zeroizing<[u8; 32]> {
     let mut out = Zeroizing::new([0u8; 32]);
-    heimdall_proto::keys::derive_into(secret, label, &mut out);
+    hermod_proto::keys::derive_into(secret, label, &mut out);
     out
 }
 
@@ -40,7 +40,7 @@ fn secret_from(plain: Zeroizing<Vec<u8>>) -> anyhow::Result<AccountSecret> {
 
 /// 32 random bytes from the operating system.
 pub fn random32() -> [u8; 32] {
-    heimdall_proto::keys::random_challenge()
+    hermod_proto::keys::random_challenge()
 }
 
 /// Seals with XChaCha20-Poly1305 under a random nonce, which goes in front.
@@ -102,16 +102,16 @@ impl AccountSecret {
     }
 
     pub(crate) fn identity(&self) -> SigningKey {
-        SigningKey::from_bytes(&derive(&self.0, "heimdall identity key v1"))
+        SigningKey::from_bytes(&derive(&self.0, "hermod identity key v1"))
     }
 
     fn inbox(&self) -> BoxSecret {
         // crypto_box wipes its secret key when dropped.
-        BoxSecret::from_bytes(*derive(&self.0, "heimdall inbox key v1"))
+        BoxSecret::from_bytes(*derive(&self.0, "hermod inbox key v1"))
     }
 
     fn vault_key(&self) -> Zeroizing<[u8; 32]> {
-        derive(&self.0, "heimdall vault key v1")
+        derive(&self.0, "hermod vault key v1")
     }
 
     /// The public identity key.
@@ -172,17 +172,95 @@ impl AccountSecret {
     }
 
     /// As a channel admin, signs `action` on a connection whose challenge
-    /// is `challenge` ([`heimdall_proto::keys::channel_admin_message`]).
+    /// is `challenge` ([`hermod_proto::keys::channel_admin_message`]).
     pub fn sign_admin_action(&self, challenge: &[u8], room: &str, action: &str) -> Vec<u8> {
-        let message = heimdall_proto::keys::channel_admin_message(challenge, room, action);
+        let message = hermod_proto::keys::channel_admin_message(challenge, room, action);
         self.identity().sign(&message).to_bytes().to_vec()
+    }
+
+    /// As a channel admin, signs `action` in a room that the server of
+    /// `hub` hosts, at `at`, on a connection of this account's own
+    /// server whose challenge is `challenge`. Gives what goes in the
+    /// request where the signature does
+    /// ([`hermod_proto::keys::remote_admin_field`]).
+    pub fn sign_remote_admin_action(
+        &self,
+        challenge: &[u8],
+        room: &str,
+        (hub, address): (&str, &str),
+        at: u64,
+        action: &str,
+    ) -> Vec<u8> {
+        let message = hermod_proto::keys::remote_channel_admin_message(
+            challenge, room, hub, address, at, action,
+        );
+        let signature = self.identity().sign(&message).to_bytes();
+        hermod_proto::keys::remote_admin_field(at, &signature)
+    }
+
+    /// Signs for joining `room` with a join ticket
+    /// ([`hermod_proto::JoinAccept`]): this account, at `address`,
+    /// joins at `at` with `ticket`, as a guest for `seconds` if that is
+    /// not 0, and as a Listener if `listener`. The ticket signs too,
+    /// with the key that follows from it: proof that this device holds
+    /// it.
+    pub fn sign_join_accept(
+        &self,
+        room: &str,
+        address: &str,
+        ticket: &hermod_proto::JoinTicket,
+        seconds: u32,
+        listener: bool,
+        at: u64,
+    ) -> hermod_proto::JoinAccept {
+        use hermod_proto::JoinAccept;
+        let hash = ticket.hash();
+        let message = JoinAccept::signed_message(room, address, &hash, seconds, listener, at);
+        let proof = JoinAccept::proof_message(room, address, &hash, seconds, listener, at);
+        JoinAccept {
+            address: address.to_string(),
+            ticket: hash.to_vec(),
+            seconds,
+            listener,
+            at,
+            signature: self.identity().sign(&message).to_bytes().to_vec(),
+            proof: ticket.prove(&proof),
+        }
+    }
+
+    /// Signs a join ticket that this account, at `address`, makes for
+    /// `room` at `made`: the ticket's hash ([`hermod_proto::JoinTicket::hash`]),
+    /// its key ([`hermod_proto::JoinTicket::key`]) and every term
+    /// ([`hermod_proto::TicketRecord`]).
+    pub fn sign_ticket(
+        &self,
+        room: &str,
+        address: &str,
+        (hash, key): (&[u8], &[u8]),
+        terms: &hermod_proto::TicketTerms,
+        made: u64,
+    ) -> hermod_proto::TicketRecord {
+        let message =
+            hermod_proto::TicketRecord::signed_message(room, address, (hash, key), terms, made);
+        hermod_proto::TicketRecord {
+            hash: hash.to_vec(),
+            key: key.to_vec(),
+            label: terms.label.clone(),
+            expires_in: terms.expires_in,
+            uses: terms.uses,
+            guest: terms.guest,
+            listener: terms.listener,
+            by: address.to_string(),
+            made,
+            signature: self.identity().sign(&message).to_bytes().to_vec(),
+        }
     }
 
     /// As a channel admin, signs moving the channel from room `from` to
     /// room `to`, with `version` the version of its rules there, for
     /// members to check against the admins they know.
     pub fn sign_move(&self, from: &str, to: &str, version: u64) -> Vec<u8> {
-        let message = heimdall_proto::keys::channel_move_message(from, to, version);
+        let message = hermod_proto::keys::channel_move_message(from, to, version);
         self.identity().sign(&message).to_bytes().to_vec()
     }
 
@@ -220,13 +298,13 @@ impl AccountSecret {
     /// Seals this secret with a recovery key, for the server to keep for
     /// account `address`. Only the key opens it.
     pub fn seal_for_recovery(&self, address: &str, key: &str) -> anyhow::Result<Vec<u8>> {
-        let wrap = derive(&recovery_entropy(key)?, "heimdall recovery key v1");
+        let wrap = derive(&recovery_entropy(key)?, "hermod recovery key v1");
         Ok(seal(&wrap, &recovery_aad(address), &self.0))
     }
 
     /// Opens the server's sealed copy with the recovery key.
     pub fn recover(address: &str, key: &str, sealed: &[u8]) -> anyhow::Result<AccountSecret> {
-        let wrap = derive(&recovery_entropy(key)?, "heimdall recovery key v1");
+        let wrap = derive(&recovery_entropy(key)?, "hermod recovery key v1");
         let plain = open(&wrap, &recovery_aad(address), sealed)
             .map_err(|_| anyhow!("that recovery key does not open this account's keys"))?;
         secret_from(Zeroizing::new(plain))
@@ -234,26 +312,35 @@ impl AccountSecret {
 
     /// Seals the vault for the account's devices.
     pub fn seal_vault(&self, plaintext: &[u8]) -> Vec<u8> {
-        seal(&self.vault_key(), b"heimdall vault v1", plaintext)
+        seal(&self.vault_key(), b"hermod vault v1", plaintext)
     }
 
     pub fn open_vault(&self, sealed: &[u8]) -> anyhow::Result<Vec<u8>> {
-        open(&self.vault_key(), b"heimdall vault v1", sealed)
+        open(&self.vault_key(), b"hermod vault v1", sealed)
             .map_err(|_| anyhow!("the vault does not open with this account's key"))
     }
 
     /// Writes an invitation from this account (`from`) to `to`, whose keys
     /// are `their_keys`, to the room with key `room_key`, sealed so that only
-    /// `to`'s devices can read it and nobody can tell who sent it. With
-    /// `profile`, it also gives `to` this account's profile key.
+    /// `to`'s devices can read it and nobody can tell who sent it. `hub` is
+    /// the domain of the server that hosts the room: for a conversation
+    /// between two people, the server of whoever added first; for a
+    /// channel, the channel's. With `profile`, it also gives `to` this
+    /// account's profile key. `maker` is the address of the account that
+    /// made the channel, as this account knows it.
+    #[allow(clippy::too_many_arguments)]
     pub fn invite(
         &self,
         from: &str,
         to: &str,
         their_keys: &IdentityInfo,
         room_key: &[u8; 32],
+        hub: &str,
         channel: Option<&str>,
+        maker: Option<&str>,
         profile: Option<&ProfileShare>,
+        ticket: Option<&hermod_proto::JoinTicket>,
+        request: Option<&hermod_proto::RequestToken>,
     ) -> anyhow::Result<Vec<u8>> {
         if !their_keys.verify() {
             bail!("{to}'s published keys do not check out");
@@ -262,7 +349,7 @@ impl AccountSecret {
         let signature = self
             .identity()
             .sign(&Invite::signed_message(
-                from, to, time, room_key, channel, profile,
+                from, to, time, room_key, hub, channel, maker, profile, ticket, request,
             ))
             .to_bytes()
             .to_vec();
@@ -272,8 +359,12 @@ impl AccountSecret {
             time,
             identity: self.identity_info(),
             room_key: to_b64(room_key),
+            hub: hub.to_ascii_lowercase(),
             channel: channel.map(str::to_string),
+            maker: maker.map(str::to_string),
             profile: profile.cloned(),
+            ticket: ticket.cloned(),
+            request: request.cloned(),
             signature: to_b64(&signature),
         };
         let key =
@@ -282,11 +373,33 @@ impl AccountSecret {
             .map_err(|_| anyhow!("could not seal the invitation"))
     }
 
+    /// Opens a report to a channel's staff from the inbox
+    /// ([`seal_channel_report`]). `None` for a note that is not sealed to
+    /// this account or is not such a report. The report carries no
+    /// signature: what it says, and who it says sent it, are claims.
+    pub fn open_channel_report(
+        &self,
+        sealed: &[u8],
+    ) -> Option<hermod_proto::report::ChannelReport> {
+        let plain = Zeroizing::new(self.inbox().unseal(sealed).ok()?);
+        hermod_proto::report::ChannelReport::from_bytes(&plain)
+    }
+
+    /// Opens a note from the inbox that says a request to join a channel
+    /// was declined ([`seal_join_declined`]). `None` for a note that is
+    /// not sealed to this account or is not such a note. Nothing in it
+    /// is signed: the app takes it only for a request it still waits on.
+    pub fn open_join_declined(&self, sealed: &[u8]) -> Option<hermod_proto::JoinDeclined> {
+        let plain = Zeroizing::new(self.inbox().unseal(sealed).ok()?);
+        hermod_proto::JoinDeclined::from_bytes(&plain)
+    }
+
     /// Opens an invitation from the inbox, for this account (`me`). Checks
-    /// that it was meant for us and that the identity key it carries
-    /// signed it. Whether that key really is the sender's (`from`) is for
-    /// the caller to check, against the directory or the key it knows for
-    /// that contact.
+    /// that it was meant for us, that the identity key it carries signed
+    /// it, and that it names a hub: for a conversation between two
+    /// people, the server of one of the two. Whether that key really is the
+    /// sender's (`from`) is for the caller to check, against the directory
+    /// or the key it knows for that contact.
     pub fn open_invite(&self, me: &str, sealed: &[u8]) -> anyhow::Result<Invite> {
         let plain = Zeroizing::new(
             self.inbox()
@@ -294,26 +407,46 @@ impl AccountSecret {
                 .map_err(|_| anyhow!("not sealed to this account"))?,
         );
         let invite: Invite = serde_json::from_slice(&plain)?;
-        if !heimdall_proto::same_address(&invite.to, me) {
+        if !hermod_proto::same_address(&invite.to, me) {
             bail!("an invitation for someone else");
         }
         let room_key = Zeroizing::new(invite.room_key().ok_or_else(|| anyhow!("bad room key"))?);
         let signature = from_b64(&invite.signature).unwrap_or_default();
         if !invite.identity.verify()
-            || !heimdall_proto::keys::verify(
+            || !hermod_proto::keys::verify(
                 &invite.identity.identity_key,
                 &Invite::signed_message(
                     &invite.from,
                     &invite.to,
                     invite.time,
                     &*room_key,
+                    &invite.hub,
                     invite.channel.as_deref(),
+                    invite.maker.as_deref(),
                     invite.profile.as_ref(),
+                    invite.ticket.as_ref(),
+                    invite.request.as_ref(),
                 ),
                 &signature,
             )
         {
             bail!("an invitation whose signature does not check out");
+        }
+        // The hub is a domain as domains are written, so two devices never
+        // read one invitation as naming two servers.
+        if hermod_proto::validate_domain(&invite.hub).ok().as_deref() != Some(&*invite.hub) {
+            bail!("an invitation whose hub is not a domain");
+        }
+        // Whoever adds first hosts the conversation, so its hub is the
+        // server of one of the two: an invitation to talk cannot send its
+        // reader to a third server.
+        let (from, to) = (address_form(&invite.from), address_form(&invite.to));
+        let hub = Some(invite.hub.as_str());
+        if invite.channel.is_none()
+            && hermod_proto::split_address(&from).1 != hub
+            && hermod_proto::split_address(&to).1 != hub
+        {
+            bail!("an invitation to talk on a server that is neither person's");
         }
         Ok(invite)
     }
@@ -332,32 +465,67 @@ pub struct Invite {
     /// The sender's published keys, as they say.
     pub identity: IdentityInfo,
     room_key: String,
+    /// The domain of the server that hosts the room, its hub: for a
+    /// conversation between two people, the server of whoever added
+    /// first; for a channel, the channel's. Signed, so no server on the
+    /// way can point the reader at another.
+    pub hub: String,
     /// For an invite-only channel: its name. The room key is then the
     /// channel's; otherwise it is a contact conversation's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub channel: Option<String>,
+    /// For a channel: the address of the account that made it, as the
+    /// sender knows it. Signed by the sender with the rest, so it is the
+    /// sender's word; the channel's staff list says who did once the
+    /// channel is open.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub maker: Option<String>,
     /// The sender's profile key and the version of their profile, so
     /// `to` can read their display name and status message.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub profile: Option<ProfileShare>,
+    /// For an invite-only channel: a join ticket for `to`, which lets
+    /// one account in. For a contact request: a contact ticket of
+    /// `to`'s, from a contact link ([`hermod_proto::ContactLink`]),
+    /// which `to`'s device has its own server check. Signed with the
+    /// rest.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ticket: Option<hermod_proto::JoinTicket>,
+    /// For an invitation that answers `to`'s request to join the
+    /// channel ([`hermod_proto::RoomRequest::AskToJoin`]): the token
+    /// of that request, which the channel's admins were shown. `to`'s
+    /// device takes the invitation as the answer only with the token
+    /// it made. Signed with the rest.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request: Option<hermod_proto::RequestToken>,
     signature: String,
 }
 
 impl Invite {
+    #[allow(clippy::too_many_arguments)]
     fn signed_message(
         from: &str,
         to: &str,
         time: u64,
         room_key: &[u8],
+        hub: &str,
         channel: Option<&str>,
+        maker: Option<&str>,
         profile: Option<&ProfileShare>,
+        ticket: Option<&hermod_proto::JoinTicket>,
+        request: Option<&hermod_proto::RequestToken>,
     ) -> Vec<u8> {
         // Always the same fields, each with its length: an empty channel is
         // none (a channel's name is never empty), so an invitation to talk
         // is never taken for one to a channel; an empty profile is none.
         let (from, to) = (address_form(from), address_form(to));
         let time = time.to_be_bytes();
+        let hub = hub.to_ascii_lowercase();
         let profile = profile.map(ProfileShare::signed_bytes).unwrap_or_default();
+        // An empty ticket is none: a ticket is never empty.
+        let ticket = ticket.map(|t| t.to_text()).unwrap_or_default();
+        // And an empty request token is none.
+        let request = request.map(|t| t.to_text()).unwrap_or_default();
         signed(
             "invitation",
             &[
@@ -365,8 +533,13 @@ impl Invite {
                 to.as_bytes(),
                 &time,
                 room_key,
+                hub.as_bytes(),
                 channel.unwrap_or_default().as_bytes(),
                 &profile,
+                ticket.as_bytes(),
+                // An empty maker is none: an address is never empty.
+                maker.unwrap_or_default().as_bytes(),
+                request.as_bytes(),
             ],
         )
     }
@@ -383,10 +556,50 @@ impl std::fmt::Debug for Invite {
             .field("to", &self.to)
             .field("time", &self.time)
             .field("identity", &self.identity)
+            .field("hub", &self.hub)
             .field("channel", &self.channel)
+            .field("maker", &self.maker)
             .field("profile", &self.profile)
+            .field("ticket", &self.ticket.is_some())
+            .field("request", &self.request.is_some())
             .finish_non_exhaustive()
     }
+}
+
+/// Seals a report for one of a channel's staff, whose published keys
+/// are `their_keys`, so that only their devices can read it. It is
+/// sealed to their inbox key with a key made for this one note: nothing
+/// in it, or around it, is signed or names its sender.
+pub fn seal_channel_report(
+    their_keys: &IdentityInfo,
+    report: &hermod_proto::report::ChannelReport,
+) -> anyhow::Result<Vec<u8>> {
+    if !their_keys.verify() {
+        bail!("the staff member's published keys do not check out");
+    }
+    report.check().map_err(|problem| anyhow!(problem))?;
+    let bytes = report
+        .to_bytes()
+        .ok_or_else(|| anyhow!("the report is too large for one note"))?;
+    let key = BoxPublic::from_slice(&their_keys.inbox_key).map_err(|_| anyhow!("bad inbox key"))?;
+    key.seal(&mut rand::rngs::OsRng, &bytes)
+        .map_err(|_| anyhow!("could not seal the report"))
+}
+
+/// Seals the note that tells an account, whose published keys are
+/// `their_keys`, that its request to join a channel was declined. Only
+/// its devices can read it, and nothing in it or around it names who
+/// declined.
+pub fn seal_join_declined(
+    their_keys: &IdentityInfo,
+    note: &hermod_proto::JoinDeclined,
+) -> anyhow::Result<Vec<u8>> {
+    if !their_keys.verify() {
+        bail!("the account's published keys do not check out");
+    }
+    let key = BoxPublic::from_slice(&their_keys.inbox_key).map_err(|_| anyhow!("bad inbox key"))?;
+    key.seal(&mut rand::rngs::OsRng, &note.to_bytes())
+        .map_err(|_| anyhow!("could not seal the note"))
 }
 
 /// A new recovery key: twelve words (BIP39, 128 random bits), for the
@@ -428,13 +641,12 @@ pub const SAFETY_WORDS_EACH: usize = 12;
 /// An address as it is signed, hashed and compared: the name in its
 /// PRECIS comparison form, the domain in lower case.
 pub(crate) fn address_form(address: &str) -> String {
-    let (name, domain) = heimdall_proto::split_address(address);
-    heimdall_proto::address_key(name, domain.unwrap_or(""))
+    let (name, domain) = hermod_proto::split_address(address);
+    hermod_proto::address_key(name, domain.unwrap_or(""))
 }
 
-/// Times the hash is repeated for one person's safety words, as Signal
-/// does for its safety numbers: it makes searching for a key whose words
-/// look alike that much slower.
+/// Times the hash is repeated for one person's safety words: it makes
+/// searching for a key whose words look alike that much slower.
 const SAFETY_ROUNDS: usize = 5200;
 
 /// One person's half of the safety words two contacts compare.
@@ -448,7 +660,7 @@ pub struct SafetyWords {
 }
 
 /// One account's safety words: a fingerprint of its identity key and
-/// address, made the way Signal makes its safety numbers. The key and the
+/// address. The key and the
 /// address are hashed with SHA-512, again and again with the key, and the
 /// first 128 bits are written as twelve words by BIP39 (the `bip39`
 /// crate), as a recovery key's bits are.
@@ -510,7 +722,7 @@ impl Link {
     pub fn start(address: &str, code: &str) -> Link {
         let (state, message) = Spake2::<Ed25519Group>::start_symmetric(
             &Password::new(Zeroizing::new(clean_code(code)).as_bytes()),
-            &Identity::new(format!("heimdall link v1 {}", address_form(address)).as_bytes()),
+            &Identity::new(format!("hermod link v1 {}", address_form(address)).as_bytes()),
         );
         Link { state, message }
     }
@@ -521,21 +733,21 @@ impl Link {
                 .finish(theirs)
                 .map_err(|_| anyhow!("the other device's linking message is not valid"))?,
         );
-        Ok(derive(&shared, "heimdall link key v1"))
+        Ok(derive(&shared, "hermod link key v1"))
     }
 
     /// The device that has the secret: seals it for the new device.
     pub fn send(self, theirs: &[u8], secret: &AccountSecret) -> anyhow::Result<Vec<u8>> {
         Ok(seal(
             &*self.key(theirs)?,
-            b"heimdall link secret v1",
+            b"hermod link secret v1",
             &secret.0,
         ))
     }
 
     /// The new device: opens the secret. Fails if the codes did not match.
     pub fn receive(self, theirs: &[u8], sealed: &[u8]) -> anyhow::Result<AccountSecret> {
-        let plain = open(&*self.key(theirs)?, b"heimdall link secret v1", sealed)
+        let plain = open(&*self.key(theirs)?, b"hermod link secret v1", sealed)
             .map_err(|_| anyhow!("the code did not match"))?;
         secret_from(Zeroizing::new(plain))
     }
@@ -556,6 +768,10 @@ mod tests {
                 "sam@a.example",
                 &sam.identity_info(),
                 &room,
+                "a.example",
+                None,
+                None,
+                None,
                 None,
                 None,
             )
@@ -576,7 +792,11 @@ mod tests {
                 "sam@a.example",
                 &sam.identity_info(),
                 &room,
+                "a.example",
                 Some("Book club"),
+                None,
+                None,
+                None,
                 None,
             )
             .unwrap();
@@ -584,6 +804,67 @@ mod tests {
         assert_eq!(invite.channel.as_deref(), Some("Book club"));
         assert_eq!(invite.room_key(), Some(room));
         assert_eq!(invite.profile, None);
+        assert_eq!(invite.ticket, None);
+
+        // One to an invite-only channel carries a join ticket, signed,
+        // and no `Debug` shows it.
+        let ticket = hermod_proto::JoinTicket::random();
+        let sealed = kim
+            .invite(
+                "kim@a.example",
+                "sam@a.example",
+                &sam.identity_info(),
+                &room,
+                "a.example",
+                Some("Book club"),
+                None,
+                None,
+                Some(&ticket),
+                None,
+            )
+            .unwrap();
+        let invite = sam.open_invite("sam@a.example", &sealed).unwrap();
+        assert_eq!(invite.ticket, Some(ticket.clone()));
+        assert_eq!(invite.maker, None);
+        assert!(!format!("{invite:?}").contains(&ticket.to_text()));
+
+        // One to a channel may say who made the channel: Kim's word,
+        // signed with the rest.
+        let sealed = kim
+            .invite(
+                "kim@a.example",
+                "sam@a.example",
+                &sam.identity_info(),
+                &room,
+                "a.example",
+                Some("Book club"),
+                Some("ana@a.example"),
+                None,
+                None,
+                None,
+            )
+            .unwrap();
+        let invite = sam.open_invite("sam@a.example", &sealed).unwrap();
+        assert_eq!(invite.maker.as_deref(), Some("ana@a.example"));
+        let message = |maker| {
+            Invite::signed_message(
+                "kim@a.example",
+                "sam@a.example",
+                invite.time,
+                &room,
+                "a.example",
+                Some("Book club"),
+                maker,
+                None,
+                None,
+                None,
+            )
+        };
+        assert_ne!(
+            message(Some("ana@a.example")),
+            message(Some("bo@a.example"))
+        );
+        assert_ne!(message(Some("ana@a.example")), message(None));
 
         // One that gives Kim's profile key carries it, signed.
         let share = ProfileShare::generate(4);
@@ -593,14 +874,79 @@ mod tests {
                 "sam@a.example",
                 &sam.identity_info(),
                 &room,
+                "a.example",
+                None,
                 None,
                 Some(&share),
+                None,
+                None,
             )
             .unwrap();
         let invite = sam.open_invite("sam@a.example", &sealed).unwrap();
         assert_eq!(invite.profile, Some(share.clone()));
         let shown = format!("{invite:?}");
         assert!(shown.contains("version: 4"), "{shown}");
+    }
+
+    #[test]
+    fn an_invitation_names_the_server_that_hosts_the_room() {
+        let kim = AccountSecret::generate();
+        let sam = AccountSecret::generate();
+        let room = random32();
+        let invite = |to_talk: bool, hub: &str| {
+            kim.invite(
+                "Kim@A.example",
+                "sam@b.example",
+                &sam.identity_info(),
+                &room,
+                hub,
+                (!to_talk).then_some("Book club"),
+                None,
+                None,
+                None,
+                None,
+            )
+            .unwrap()
+        };
+        // To talk: whoever adds first hosts, so the hub is the sender's
+        // server, however the address is spelled.
+        let opened = sam.open_invite("sam@b.example", &invite(true, "A.Example"));
+        assert_eq!(opened.unwrap().hub, "a.example");
+        // Or the reader's, when the reader added first and this
+        // invitation only passes on a new profile key.
+        let opened = sam.open_invite("sam@b.example", &invite(true, "b.example"));
+        assert_eq!(opened.unwrap().hub, "b.example");
+        // Never a third server's.
+        let error = sam
+            .open_invite("sam@b.example", &invite(true, "c.example"))
+            .unwrap_err();
+        assert!(error.to_string().contains("neither person's"), "{error}");
+        // A channel is where it is, whoever invites to it.
+        let opened = sam.open_invite("sam@b.example", &invite(false, "c.example"));
+        assert_eq!(opened.unwrap().hub, "c.example");
+        // And a hub is a domain.
+        for bad in ["", "not a domain", "a.example/x"] {
+            assert!(
+                sam.open_invite("sam@b.example", &invite(false, bad))
+                    .is_err(),
+                "{bad}"
+            );
+        }
+
+        // The hub is signed: changed on the way, the invitation is void.
+        let mut changed: Invite =
+            serde_json::from_slice(&sam.inbox().unseal(&invite(false, "c.example")).unwrap())
+                .unwrap();
+        changed.hub = "d.example".into();
+        let sealed = BoxPublic::from_slice(&sam.identity_info().inbox_key)
+            .unwrap()
+            .seal(
+                &mut rand::rngs::OsRng,
+                &serde_json::to_vec(&changed).unwrap(),
+            )
+            .unwrap();
+        let error = sam.open_invite("sam@b.example", &sealed).unwrap_err();
+        assert!(error.to_string().contains("signature"), "{error}");
     }
 
     #[test]
@@ -614,8 +960,12 @@ mod tests {
                 "sam@a.example",
                 &sam.identity_info(),
                 &room,
+                "a.example",
+                None,
                 None,
                 Some(&ProfileShare::generate(1)),
+                None,
+                None,
             )
             .unwrap();
         let mut invite = sam.open_invite("sam@a.example", &sealed).unwrap();
@@ -644,6 +994,10 @@ mod tests {
                 "sam@a.example",
                 time,
                 &room,
+                "a.example",
+                None,
+                None,
+                None,
                 None,
                 None,
             ))
@@ -654,8 +1008,12 @@ mod tests {
             time,
             identity: kim.identity_info(),
             room_key: to_b64(&room),
+            hub: "a.example".into(),
             channel: Some("Lobby".into()),
+            maker: None,
             profile: None,
+            ticket: None,
+            request: None,
             signature: to_b64(&signature),
         };
         let sealed = BoxPublic::from_slice(&sam.identity_info().inbox_key)
@@ -755,12 +1113,12 @@ mod tests {
 
     #[test]
     fn admins_sign_with_their_identity_key() {
-        use heimdall_proto::moderation::{Admin, ChannelState, NextRoster};
+        use hermod_proto::moderation::{Admin, ChannelState, NextRoster};
         let (kim, bo) = (AccountSecret::generate(), AccountSecret::generate());
         let admin = |name: &str, s: &AccountSecret| Admin {
             address: format!("{name}@a.example"),
             key: s.identity_key(),
-            level: heimdall_proto::moderation::Level::Owner,
+            level: hermod_proto::moderation::Level::Owner,
         };
         let first = NextRoster::first("r").roster(vec![admin("kim", &kim)]);
         let mut state = ChannelState::start("r", kim.sign_roster(&first)).unwrap();
@@ -789,9 +1147,9 @@ mod tests {
         assert_eq!(state.rules_for("r", None), Some(rules));
         // What an admin signs on a connection checks out with their key.
         let action = kim.sign_admin_action(&[4; 32], "r", "talk");
-        assert!(heimdall_proto::keys::verify(
+        assert!(hermod_proto::keys::verify(
             &kim.identity_key(),
-            &heimdall_proto::keys::channel_admin_message(&[4; 32], "r", "talk"),
+            &hermod_proto::keys::channel_admin_message(&[4; 32], "r", "talk"),
             &action
         ));
         // A signed device list opens with the account's key only.
@@ -809,6 +1167,91 @@ mod tests {
                 .has("device01", &[3; 32])
         );
         assert!(list.open(&bo.identity_key()).is_none());
+    }
+
+    #[test]
+    fn a_report_to_channel_staff_opens_only_for_them_and_is_not_signed() {
+        use hermod_proto::report::{CHANNEL_REPORT, ChannelReport};
+        use hermod_proto::{ReportCategory, ReportedItem, ReportedKind};
+        let kim = AccountSecret::generate();
+        let sam = AccountSecret::generate();
+        let report = ChannelReport {
+            kind: CHANNEL_REPORT.into(),
+            id: "019b0f5e-7c3a-7abc-8def-0123456789ab".into(),
+            room: "r".repeat(43),
+            about: "bo@a.example".into(),
+            category: ReportCategory::Harassment,
+            note: "It has gone on for a week.".into(),
+            items: vec![ReportedItem {
+                seq: None,
+                from: "bo@a.example".into(),
+                at: 100,
+                kind: ReportedKind::Text {
+                    text: "get lost".into(),
+                },
+            }],
+            from: None,
+            at: 200,
+        };
+        let sealed = seal_channel_report(&sam.identity_info(), &report).unwrap();
+        assert!(sealed.len() <= hermod_proto::MAX_NOTE);
+        assert_eq!(sam.open_channel_report(&sealed), Some(report.clone()));
+        // A declined request to join is its own kind of note: only the
+        // one it is for opens it, and it reads as nothing else.
+        let declined = hermod_proto::JoinDeclined::new(
+            "a.example",
+            "General",
+            hermod_proto::RequestToken::random(),
+        );
+        let note = seal_join_declined(&sam.identity_info(), &declined).unwrap();
+        assert_eq!(sam.open_join_declined(&note), Some(declined.clone()));
+        assert_eq!(kim.open_join_declined(&note), None);
+        assert_eq!(sam.open_channel_report(&note), None);
+        assert!(sam.open_invite("sam@a.example", &note).is_err());
+        assert_eq!(sam.open_join_declined(&sealed), None);
+        // Nobody else opens it, and it does not read as an invitation.
+        assert_eq!(kim.open_channel_report(&sealed), None);
+        assert!(sam.open_invite("sam@a.example", &sealed).is_err());
+        // What is sealed is the report alone: no signature, no key of
+        // its sender, nothing that names who sealed it.
+        let plain = sam.inbox().unseal(&sealed).unwrap();
+        assert_eq!(plain, report.to_bytes().unwrap());
+        let json = String::from_utf8(plain).unwrap();
+        assert!(
+            !json.contains("signature") && !json.contains("identity"),
+            "{json}"
+        );
+        // The same report sealed twice gives different bytes, so the
+        // servers on the way cannot match the copies to each other.
+        let again = seal_channel_report(&sam.identity_info(), &report).unwrap();
+        assert_ne!(sealed, again);
+
+        // An invitation does not read as a report.
+        let invite = kim
+            .invite(
+                "kim@a.example",
+                "sam@a.example",
+                &sam.identity_info(),
+                &[7; 32],
+                "a.example",
+                None,
+                None,
+                None,
+                None,
+                None,
+            )
+            .unwrap();
+        assert_eq!(sam.open_channel_report(&invite), None);
+        // One that does not check out is not sealed.
+        let bad = ChannelReport {
+            about: "bo".into(),
+            ..report.clone()
+        };
+        assert!(seal_channel_report(&sam.identity_info(), &bad).is_err());
+        // Nor is one for keys that do not check out.
+        let mut forged = sam.identity_info();
+        forged.inbox_key = kim.identity_info().inbox_key;
+        assert!(seal_channel_report(&forged, &report).is_err());
     }
 
     #[test]

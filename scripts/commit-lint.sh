@@ -19,8 +19,8 @@ ok() {
 explain() {
     cat >&2 <<'END'
 Write the subject as TYPE(SCOPE): what changed, for example
-  feat(rooms): let channel admins take the floor
-  fix: keep the talk key working after reconnecting
+  feat(rooms): let channel Admins take the floor
+  fix: keep the push-to-talk key working after reconnecting
 Types: feat fix perf refactor docs test build ci chore style revert.
 A ! after the type or scope marks a breaking change: feat(proto)!: ...
 END

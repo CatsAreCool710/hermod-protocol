@@ -8,7 +8,7 @@ all-features = false
 [advisories]
 version = 2
 yanked = "deny"
-# Each exception says why it does not affect Heimdall and when to drop it.
+# Each exception says why it does not affect Hermod and when to drop it.
 ignore = [
     # curve25519-dalek 4: wrong results in the AVX-512 backend, which 4.x
     # only builds on nightly Rust. We build on stable (rust-toolchain.toml).
@@ -49,21 +49,9 @@ allow = [
     "Zlib",
 ]
 
-# Heimdall's protocol crates are MIT OR Apache-2.0 (LICENSE-MIT,
+# Hermod's protocol crates are MIT OR Apache-2.0 (LICENSE-MIT,
 # LICENSE-APACHE); they are not
 # published (publish = false), so cargo-deny does not check them.
-# speech-dispatcher writes the deprecated SPDX name "LGPL-2.1"; it is
-# offered under MIT or Apache-2.0 too.
-[[licenses.clarify]]
-crate = "speech-dispatcher"
-expression = "LGPL-2.1-only OR MIT OR Apache-2.0"
-license-files = []
-
-[[licenses.clarify]]
-crate = "speech-dispatcher-sys"
-expression = "LGPL-2.1-only OR MIT OR Apache-2.0"
-license-files = []
-
 [licenses.private]
 ignore = true
 

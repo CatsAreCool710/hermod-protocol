@@ -1,4 +1,4 @@
-//! Heimdall's password login: OPAQUE (RFC 9807), through the opaque-ke
+//! Hermod's password login: OPAQUE (RFC 9807), through the opaque-ke
 //! library, with one cipher suite for the server, the apps and the web
 //! pages (which run this crate compiled to WebAssembly).
 //!
@@ -33,7 +33,7 @@ use opaque_ke::{
 };
 use rand_core::OsRng;
 
-/// Heimdall's OPAQUE cipher suite.
+/// Hermod's OPAQUE cipher suite.
 pub struct Suite;
 
 impl CipherSuite for Suite {
@@ -51,7 +51,7 @@ pub const KSF_LANES: u32 = 1;
 
 /// Bound into every login, so a login made for something else (another
 /// protocol, a later version) cannot be passed off as one of these.
-pub const CONTEXT: &[u8] = b"Heimdall password login, version 1";
+pub const CONTEXT: &[u8] = b"Hermod password login, version 1";
 
 /// The shortest password allowed. The server never sees passwords, so
 /// every app checks this before setting one ([`check_new_password`]).
@@ -79,12 +79,12 @@ fn internal(e: impl std::fmt::Display) -> Error {
     Error::Internal(e.to_string())
 }
 
-/// The key stretching function with Heimdall's parameters, set here
+/// The key stretching function with Hermod's parameters, set here
 /// rather than left to the library's defaults, so an update cannot change
 /// them and lock everyone out.
 fn ksf() -> Argon2<'static> {
     let params = Params::new(KSF_MEMORY_KIB, KSF_PASSES, KSF_LANES, None)
-        .expect("Heimdall's Argon2 parameters are valid");
+        .expect("Hermod's Argon2 parameters are valid");
     Argon2::new(Algorithm::Argon2id, Version::V0x13, params)
 }
 
@@ -105,7 +105,7 @@ pub fn check_new_password(password: &str) -> Result<(), String> {
 }
 
 /// The credential identifier the server keys an account's OPRF by, from
-/// the name's comparison key (the server passes `heimdall_proto::user_key`
+/// the name's comparison key (the server passes `hermod_proto::user_key`
 /// of it, as its database compares names), so `Kim` and `kim` are the same
 /// account.
 pub fn credential_id(name: &str) -> Vec<u8> {
@@ -310,7 +310,7 @@ impl ServerLogin {
 }
 
 /// Sets a password with both sides in one process, for the server's own
-/// command line (`heimdall-server user add` and `passwd`), which runs on
+/// command line (`hermod-server user add` and `passwd`), which runs on
 /// the server with its key: the record to store. The password is used
 /// here and dropped; nothing but the record is kept.
 pub fn register_locally(

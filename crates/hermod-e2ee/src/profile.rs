@@ -5,7 +5,7 @@
 //!
 //! Each account has a **profile key** (32 random bytes), kept in its vault
 //! so all its devices have it. The profile is sealed with XChaCha20-Poly1305
-//! under a key derived from it (HKDF-SHA256, `"heimdall profile v1"`), bound
+//! under a key derived from it (HKDF-SHA256, `"hermod profile v1"`), bound
 //! to the account's address, and signed inside the seal by the account's
 //! identity key, so only someone given the key can read it and nobody who
 //! holds the key can pass off a profile of their own as the account's.
@@ -20,8 +20,8 @@
 
 use anyhow::{anyhow, bail};
 use ed25519_dalek::Signer;
-use heimdall_proto::keys::{signed, verify};
-use heimdall_proto::{MAX_DISPLAY_NAME, MAX_PROFILE, MAX_STATUS_MESSAGE, from_b64, to_b64};
+use hermod_proto::keys::{signed, verify};
+use hermod_proto::{MAX_DISPLAY_NAME, MAX_PROFILE, MAX_STATUS_MESSAGE, from_b64, to_b64};
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
@@ -121,7 +121,7 @@ impl ProfileShare {
         let key = self
             .key()
             .ok_or_else(|| anyhow!("a profile key of the wrong size"))?;
-        Ok(derive(&*key, "heimdall profile v1"))
+        Ok(derive(&*key, "hermod profile v1"))
     }
 }
 

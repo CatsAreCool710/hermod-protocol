@@ -1,24 +1,20 @@
-# How Heimdall encrypts talk
+# How Hermod encrypts talk
 
 All audio and text is end-to-end encrypted. It is sealed on the sender's
 device and opened only on the other members' devices. The server passes
 it on without being able to open it, and keeps the groups of devices in
 order without holding any key.
 
-The app side is in `crates/heimdall-e2ee`. The server side is in
-`crates/heimdall-server/src/rooms.rs` in the heimdall-server repository.
-The messages are in `crates/heimdall-proto` (protocol version 1, QUIC
-ALPN `heimdall/1`). The [privacy design](privacy.md) covers the rest:
+The app side is in `crates/hermod-e2ee`. The server side is in
+`crates/hermod-server/src/rooms.rs` in the hermod-server repository.
+The messages are in `crates/hermod-proto` (protocol version 1, QUIC
+ALPN `hermod/1`). The [privacy design](privacy.md) covers the rest:
 accounts, devices, rooms and what the server can see.
 
-Heimdall is not released yet, and nothing here is kept compatible with
-earlier builds. Key stores, history files and saved lists made by an
-older build are not read. A key store of an older layout is refused with
-a message saying so: delete it and link the device again.
-
-In this page, a voice message is what someone says between pressing and
-letting go of the push-to-talk key, live or stored. The code calls it a
-turn (`turn`), and its id a turn id.
+In this page, a voice message is what someone says in one go, live or
+stored: from pressing the push-to-talk key to letting go of it, or, with
+**Voice activity** on, from starting to speak to falling quiet. The code
+calls it a turn (`turn`), and its id a turn id.
 
 ## Pieces
 
@@ -44,15 +40,17 @@ turn (`turn`), and its id a turn id.
   header names the sender's place in the group, and the wrap keeps the
   server from reading it, live or from what it stores.
 - The MLS cipher suite is `MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519`.
-- Every voice quality is a constant bitrate (Opus, or Codec2 at the
-  lowest quality), so every sealed packet of a voice message is the same
-  size. With a variable bitrate, sizes can give away what is said, even
-  encrypted.
+- Every voice quality is a constant bitrate: Opus runs at a constant
+  bitrate, and Codec2, at the two lowest qualities, has frames of one
+  size. So the size of a sealed packet does not follow the speech in it,
+  and does not give away what is said. With a variable bitrate, sizes can
+  give away what is said, even encrypted. [Limits](#limits) says what the
+  sizes and times do tell.
 - **Signatures** outside MLS are Ed25519: device certificates, device
   lists, channel staff lists and rules, staff actions, invitations and
   room proofs. Each is made over a structure built like MLS's
   `SignWithLabel` (RFC 9420 section 5.1.2), encoded with `tls_codec`: a
-  label (`"Heimdall 1.0 "` and what is being signed), then the fields,
+  label (`"Hermod 1.0 "` and what is being signed), then the fields,
   each with its length in front (`keys::signed`). So a signature for one
   purpose never passes for another, and no two lists of fields give the
   same signed bytes.
@@ -69,7 +67,7 @@ There is one group per conversation, in the conversation's room (see
 [Rooms](privacy.md#rooms)): a channel, or two contacts who added each
 other. The room key, which only members have, also seals every commit
 and GroupInfo the server keeps or passes on (XChaCha20-Poly1305, under a
-wrapping key derived with `"heimdall room wrap v1"`).
+wrapping key derived with `"hermod room wrap v1"`).
 
 - For a contact room, whose key is random, the server cannot read the
   group's member list. It does know which accounts have the room open
@@ -132,6 +130,72 @@ the room key for the epoch the server names, for an epoch and group the
 device has not been past, and with at least one member whose certificate
 checks out. A GroupInfo that fails changes nothing.
 
+### Noticing a split group
+
+A hostile or broken server could give some members one change for an
+epoch and other members another. Each epoch's keys come from the one
+before, so the two halves stop understanding each other, and neither
+could tell that from a quiet room.
+
+To make it visible, each device tells the room which group it sees. It
+posts an *epoch mark* when it joins, when it answers someone who joined,
+and when its epoch changes:
+
+- the epoch;
+- a hash of that epoch's MLS epoch authenticator (RFC 9420, section
+  8.7), which two members share only if every change reached them in the
+  same order;
+- the time, and the device's signature over all of it and the room.
+
+The mark is sealed with the room's key, not the epoch's, because the
+members who must read it are the ones who no longer share an epoch's
+keys. It starts with the four bytes `HEM1`, which tell it from a sealed
+note. The server passes it on like any note.
+
+A device takes a mark only from a device in the group as it has it, not
+more than 5 minutes old. A mark for another epoch says nothing: one of
+the two has not caught up. A mark for the same epoch with another
+authenticator means the group split.
+
+A split is not believed the first time it is seen: a group that is
+being set up again can look like one for a moment. The device answers
+the first sighting with its own mark, to that member alone, and posts
+its mark to the room again 6 seconds later. A split seen again 4
+seconds or more after the first sighting, in the same epoch, is
+believed, if the mark that says so was also signed 4 seconds or more
+after the first one. A mark is good for 5 minutes and the server
+carries it, so the server could hold one back and give it twice, or
+give the marks of several devices from the one moment a group was set
+up again, one after the other. A mark that a device was given before,
+or an older one of the same device, counts for nothing. The app then
+warns the user once and sends nothing more to
+that conversation, text or voice, until its epoch changes or the
+members who saw another group say they see the same one again.
+
+A mark for another group is a claim that the reader cannot check: it
+is not in that group, and has none of its keys. So a member can post a
+mark for a group that does not exist, and the others are warned and
+stop sending. This cannot be told from a real split by any check on the
+mark, and it is not papered over: a warning that can be argued away
+would not be worth having. Two things limit it:
+
+- The warning names the members who see another group, so the
+  conversation's staff know whom to remove. Removing a member changes
+  the epoch, which ends the warning, and a ban keeps them out.
+- A device that posts a mark for another group and afterward sends a
+  text message that opens with the keys of the reader's epoch has shown
+  that it is in the reader's group. A text message is signed over the
+  group as its sender has it (RFC 9420, section 6.1), so nobody else
+  can make one in its name, in this group or from another. Its marks
+  count for nothing for the rest of the epoch. "Afterward" is by the
+  times the device itself signed, in the message and in the mark. Notes
+  and audio do not count: they are sealed with a key every member
+  holds, and their signature does not cover the group.
+
+A device that is invisible posts no marks, as it posts no presence: a
+mark is signed, and would show that the device is connected. It still
+reads the marks of others.
+
 ### Who belongs
 
 Once current, a device checks every member and takes out any that do not
@@ -162,6 +226,9 @@ Before applying any commit, a device checks it:
   certificate signed by the identity key it shows;
 - a member's commit may only take members out, or do nothing but renew
   its maker's own keys;
+- a member's commit leaves the credential and the signing key of its
+  maker's place as they were, and one that puts another device there is
+  refused;
 - a joining device's commit may only add that device itself.
 
 Nobody adds anyone else. A commit that fails is not applied. The device
@@ -172,7 +239,7 @@ members would accept.
 
 ### Who may take whom out
 
-MLS lets any member propose and commit a removal. Heimdall limits what
+MLS lets any member propose and commit a removal. Hermod limits what
 that achieves, without letting groups split:
 
 - Every device applies every commit the server ordered that passes the
@@ -191,12 +258,21 @@ that achieves, without letting groups split:
 - A removal that was not called for is reported to the user, naming who
   made it, once for each person who made one in each conversation. The
   device that was taken out joins again by itself (an external commit,
-  as any join), up to 30 times in each run of the app. A channel's staff
-  can ban someone who keeps doing it. In a room for two contacts, the
-  other person is the only one who could.
+  as any join), up to 30 times in each run of the app. A channel's Admins
+  and Owners can ban someone who keeps doing it. In a room for two
+  contacts, the other person is the only one who could.
 
-So an ordinary member cannot keep anyone out. All they can do is make
-them join again, and everyone is told who did it.
+So an ordinary member cannot keep anyone out of a public channel or a
+room for two contacts. All they can do is make them join again, and
+everyone is told who did it.
+
+In an invite-only channel, a device joins again only with a ticket that
+still checks out (see [Channels](#channels)). A member whose every
+device another member took out comes back by itself if the ticket it
+joined with was made by one of the staff, or by a member who is still
+in the group, or if the channel moved since it joined. Otherwise that
+member needs a new invite link, from anyone who may invite. Everyone is
+still told who took them out.
 
 ### Renewing keys
 
@@ -205,10 +281,10 @@ that changes nothing but the device's own place in the group (an MLS
 update path with no proposals). It does so a week after it last made a
 commit in the group or joined it, plus up to a day chosen at random by
 each device, so a room's devices do not all do it at once. It also does
-so after sending 100 messages or voice messages there. It never renews
-while it is talking. The device checks every ten minutes, so if another
-commit came first, it tries again at the next check. Someone who copied
-a device's keys once can read on only until that device's next commit.
+so after sending 100 text or voice messages there. It never renews while
+it is talking. The device checks every ten minutes, so if another commit
+came first, it tries again at the next check. Someone who copied a
+device's keys once can read on only until that device's next commit.
 The server orders these commits like any other.
 
 Audio and text go out, and incoming audio and text are taken, only when
@@ -226,10 +302,10 @@ encryption is still being set up.
 When someone starts talking, their app picks a turn id of 16 random
 bytes (`TURN_LEN`) and puts it in the signed talk note that asks for the
 floor. Every audio packet of that voice message is sealed with
-`"heimdall audio "` and the turn id as SFrame associated data (RFC 9605
+`"hermod audio "` and the turn id as SFrame associated data (RFC 9605
 section 4.4). The associated data is not sent. A listener takes the turn
 id from the note, and a packet sealed in any other voice message fails
-to open. Notes are sealed with `"heimdall note"` instead.
+to open. Notes are sealed with `"hermod note"` instead.
 
 So audio recorded in one voice message cannot be played as part of
 another, even to a device that never heard it. The voice message it
@@ -239,11 +315,13 @@ ignores a note that comes again.
 
 The sender then wraps each sealed SFrame packet (audio and notes) with
 AES-SIV, under a 32-byte key exported from the epoch with
-`"heimdall frame wrap v1"`. What goes to the server, and what it stores
+`"hermod frame wrap v1"`. What goes to the server, and what it stores
 of a voice message, is one byte, the lowest byte of the epoch number,
 followed by the wrapped packet. The wrapped packet is 16 bytes longer
-than the SFrame packet. Sealing adds about 41 to 44 bytes to each audio
-packet in all (`AUDIO_SEAL_BYTES`).
+than the SFrame packet. Sealing adds 41 to 45 bytes to each audio packet
+in all (`AUDIO_SEAL_LEAST` to `AUDIO_SEAL_BYTES`), by how many packets
+the device has sealed since it started and how often its key store has
+been opened, never by the sound.
 
 The byte tells a receiver which epoch's wrap key to try. The SFrame
 header inside, with the sender's place in the group and the packet
@@ -259,19 +337,29 @@ the device, so the server can only play back what was just recorded.
 Replays are refused:
 
 - **Audio and notes.** For each SFrame key, a device keeps which of the
-  last 128 counters it has opened (`REPLAY_WINDOW`), as SRTP does. So
-  packets that come out of order, as datagrams do, still play, once
-  each. Anything further back is dropped. The highest counter is also
-  kept in the key store, so it survives a restart. After a restart, or
-  once a key is dropped from memory, only counters above it open. A
-  replayed or late packet is told apart from one that does not open, so
-  the app drops it quietly.
+  last 128 counters it has opened (`REPLAY_WINDOW`). So packets that
+  come out of order, as datagrams do, still play, once each. Anything
+  further back is dropped. The highest counter is also kept in the key
+  store, so it survives a restart. After a restart, or once a key is
+  dropped from memory, only counters above it open. A replayed or late
+  packet is told apart from one that does not open, so the app drops it
+  quietly.
 - **Old epochs.** Packets from the two epochs before the current one can
   still be opened, for audio that was on its way when the group changed.
   The device still knows who was where in those epochs, so it can tell
   whose they are. A device that never heard a packet has no counter for
   its key. For it, binding audio to its voice message is what keeps old
   audio out (see [Limits](#limits)).
+- **Only accepted packets count.** A packet counts as heard only once
+  the app accepts its sender. Any member can work out any other member's
+  key, so a packet that opens proves only that a member made it. The app
+  accepts a note when the member whose place sealed it signed it, and
+  audio when that member is the one whose signed note started the voice
+  message. A packet that fails this is dropped and leaves no mark: it
+  does not move the window, and it is not kept in the key store. So a
+  member cannot seal one packet under another member's key, with a
+  counter far ahead, to make every device drop what that member really
+  sends.
 - **Order.** The counter is sealed with each packet, and a sender counts
   its audio packets one by one. Listeners put audio in order and notice
   lost packets by that counter, not by the server's frame number, which
@@ -291,6 +379,12 @@ Replays are refused:
 - **Invitations** carry a signed time. One older than the room already
   shared with that contact, or older than 30 days (as long as the inbox
   keeps notes), is ignored.
+- **Hubs.** Invitations name the conversation's hub, the domain of the
+  server that hosts its room, inside what is signed. So no server on the
+  way can point the reader at another. For a conversation between two
+  people, the hub is the server of whoever added the other first, so one
+  of the two people's own servers. An invitation that names a third
+  server is not opened. For a channel, the hub is the channel's server.
 - **Saved lists** carry a counter, and each device keeps its last copy.
   If the server hands back an older copy, or none, the device uses its
   own and saves it again.
@@ -320,7 +414,7 @@ through `openmls_sqlx_storage`: the account secret, the device key and
 the group secrets.
 
 - Only one app opens a database at a time (SQLite's exclusive locking).
-  A second is told the account is open in another Heimdall app.
+  A second is told the account is open in another Hermod app.
 - Deleted secrets (the account secret, groups that are left, and old
   epochs' secrets) are overwritten with zeros in the database
   (`secure_delete`). The write-ahead log, which still holds earlier
@@ -350,8 +444,8 @@ first time. SQLCipher is always built in, on every system.
   that holds both: they have the key too. Full disk encryption is what
   protects those.
 
-A key store or history made without encryption, by an older build, does
-not open: delete them and link the device again.
+A key store or history made without encryption does not open: delete
+them and link the device again.
 
 ## Messages, nudges and stored history
 
@@ -377,7 +471,7 @@ message.
 - A nudge is a note sealed like presence (SFrame, then wrapped), and is
   never stored.
 
-The server may store messages and the voice messages it relays, still
+The server may store the text and voice messages it relays, still
 sealed, for members who were away (see
 [Stored history](privacy.md#stored-history) for how long). To open them
 later:
@@ -400,15 +494,15 @@ later:
   that the keys are deleted, and overwritten as other old secrets are,
   so forward secrecy returns once the history is gone.
 - **Welcome messages and move notes** are sealed (XChaCha20-Poly1305)
-  with a notes key exported from the epoch (`"heimdall notes v1"`),
+  with a notes key exported from the epoch (`"hermod notes v1"`),
   bound to the room, the epoch and what they are. They are not MLS
   messages, because they must open more than once, and on devices that
   join later in the epoch. They name no sender: a welcome message is
-  pinned by its hash in the signed rules, and a move by a staff
-  member's signature. The notes key of past epochs is kept as long as
+  pinned by its hash in the signed rules, and a move by the signature of
+  an Admin or Owner. The notes key of past epochs is kept as long as
   text may be: at most 90 days.
 
-A stored message or voice message must be signed before its epoch ended
+A stored text or voice message must be signed before its epoch ended
 (as this device saw it, give or take five minutes), and recently enough
 that the server could still keep it. So someone who kept an epoch's keys
 after being removed cannot pass new messages off as sent back then. The
@@ -426,8 +520,8 @@ behind.
 
 ### Deleting stored items
 
-The server does not store who sent a stored message or voice message,
-and nothing in what it stores says so either. A message's sender is
+The server does not store who sent a stored text or voice message, and
+nothing in what it stores says so either. A message's sender is
 encrypted by MLS, and a voice message's note and packets are wrapped.
 The sending device gives the server the SHA-256 of a deletion token
 instead (`owner`): an HMAC of the room and the item's id, under a key
@@ -436,7 +530,7 @@ only that device holds.
 - Handing over the token deletes the server's copy (`remove` with
   `token`).
 - A channel's staff can delete any stored item, with a signature from
-  their identity key (`remove` with `admin`).
+  their own identity key (`remove` with `admin`).
 - Devices delete their own copies only on a message in the conversation
   saying so: from the item's sender, or from a device of one of the
   channel's staff. MLS says which member sent it, and the staff list
@@ -505,6 +599,37 @@ these is possible.
 Account and room keys, the keys derived from them, the linking key and
 the audio base keys are wiped from memory when no longer used.
 
+## Contact links
+
+An account chooses whose contact requests reach it: anyone, people on
+its own server, or nobody new. Its devices apply that, since the server
+cannot read a request. A **contact link** lets its holder past the
+choice: `hermod://contact/DOMAIN/NAME#TICKET`.
+
+The ticket is 16 random bytes that the account's device makes, as for a
+join ticket. The device tells its own server only the ticket's hash
+(`contact_tickets`, `create`), with how long the ticket lasts, how many
+people it lets send a request, and a label if the person gave one. The
+server keeps the hash with the account, and never the ticket. An account
+has at most 100 open contact tickets, lists them, and revokes one or all
+of them.
+
+Whoever follows the link puts the ticket in the contact request, inside
+the sealed and signed note. No server on the way sees it, the sender's
+included. When a request arrives that the account's choice would drop,
+and it holds a ticket, the receiving device asks its own server whether
+the ticket holds (`contact_tickets`, `use`, with the sender's address).
+The server hashes it, compares the hash in constant time with each one
+the account has, and counts one use for that sender: asking again about
+the same sender, from this device or another of the account's, counts
+nothing more. A ticket that has expired, has no use left or is not
+known is refused, and the device then drops the request as it would
+have. The sender is not told either way.
+
+A ticket gets nobody past a block. The server sees a ticket once, when
+it is checked, and never writes a ticket or its hash to a log or to its
+audit record.
+
 ## Safety words
 
 Two contacts can check that nobody sits between them by comparing safety
@@ -527,43 +652,252 @@ A channel's room key comes from its name, normalized (see
 name can join. The server can work out a channel's room id too. It
 refuses to let a channel's room be made deletable. The server's operator
 can start a broken or taken-over channel over, on the server's command
-line (`heimdall-server channel reset NAME`). Members make a new group the next time they connect.
+line (`hermod-server channel reset NAME`). Members make a new group the
+next time they connect.
 
 An **invite-only channel** has a random room key instead, so only those
 given it can join. Its creator's device makes the key, and tells the
 server only the room id and the channel's first staff list. The server
 keeps it as a channel (its staff lists, rules and bans) without its name,
-and lists it nowhere.
-
-Members invite others with a sealed inbox invitation carrying the key
-and the channel's name, signed, or share a link:
-`heimdall://channel/DOMAIN/NAME#KEY`, with the key in the fragment, which
-browsers and servers do not send on. Anyone holding the key can invite,
-as they could pass it on anyway. An invitation never adds a channel by
-itself. It waits for the user to join or decline it, unless they chose to
-join at once those from contacts they verified. The rules say whether the
+and lists it nowhere. An invitation never adds a channel by itself. It
+waits for the user to join or decline it, unless they chose to join at
+once those from contacts they verified. The rules say whether the
 channel is invite-only (`Policy.private`), and the server refuses rules
 that change that.
+
+An Owner can put an invite-only channel on its server's public list,
+with its name and a short description. That tells the server, and
+everyone who reads the list, those two things and nothing else. The key
+stays random and unknown to the server, and nobody joins by the name.
+Someone who finds the channel there asks to join. The channel's server
+shows the request to the channel's Admins and Owners. One of them lets
+the asker in with an ordinary sealed invitation, or declines with a
+sealed note that names nobody.
+
+The key alone lets nobody new in. A new member needs a **join ticket**
+as well: 16 random bytes that the inviting device makes and keeps to
+itself. The device tells the channel's server only the ticket's hash
+(SHA-256 over a label and the ticket) and the public half of the
+ticket's key (an Ed25519 key whose seed is a SHA-256 over another label
+and the ticket). It adds how long the ticket lasts, how many accounts it
+lets in, and a label if the person gave one. The server keeps the hash
+and the key with the room's id, who made the ticket, the label as
+written, the expiry and the uses left.
+
+Members invite others with a link,
+`hermod://channel/DOMAIN/NAME#KEY.TICKET`, with the key and the ticket
+both in the fragment, which browsers and servers do not send on. Or
+they send a sealed inbox invitation carrying the key, the channel's
+name and a ticket for one account, all signed.
+
+When an account that is not a member opens the room, its device signs
+for the ticket twice: with the account's identity key, and with the
+ticket's key. It sends that with its proof of the room's key, and never
+the ticket. The server finds the ticket by its hash, checks the second
+signature against the ticket's key, and counts one use, in one step, so
+that two accounts cannot both take the last use. A ticket that has
+expired, has no use left, or is not known is refused, and so is no
+ticket at all.
+
+- An account that is a member, which it stays for 365 days after it
+  last opened the channel, or is on its staff, opens it without a
+  ticket.
+- A ticket lets one account in once. An account that left or was kicked
+  does not come back with the ticket it joined with.
+- No server ever sees a ticket. The server that hosts the channel learns
+  only that the ticket with this hash was used to join a room it knows
+  by id. It never writes a ticket's hash or key to a log or to its
+  record of staff actions.
+
+Any member may make a ticket unless the channel's rules say that only
+its staff do (`no_member_invites`), which only the channel's Admins and
+Owners set. The maker's device signs the ticket with the account's
+identity key: its hash and every one of its terms (how long it lasts,
+how many it lets in, whether it is a guest pass and for how long,
+whether it is listen-only, and its label), with the room, the maker's
+address and the time. The server takes no ticket without a signature,
+and checks a staff member's against the signed staff list.
+
+The members' devices check every ticket's signature themselves, and take
+nobody into the group of an invite-only channel without one. A new
+member's device signs for the ticket it joins with (`accept` in `open`),
+gets the ticket's signed record from the server, and puts the record and
+what it signed into every change that brings it into the encrypted
+group, under its own signature and sealed with the room's key. A
+member's device that applies such a change keeps the newcomer without a
+ticket only if the account had a device in the group just before, or is
+on the signed staff list with the key in its credential. Anyone else
+stays only if all of these hold:
+
+- the record is for this room;
+- it was signed by an account that had a device in the group just
+  before, or is on the signed staff list, with the identity key the
+  device knows that account by;
+- that account may make such a ticket under the rules;
+- what the newcomer signed carries a signature by the ticket's own key.
+
+Otherwise the device takes the newcomer out of the group, as it does
+someone the rules ban. So the key alone gets nobody into the group,
+whatever the hosting server lets in. A server that passes a member's
+requests on cannot make a ticket in that member's name, staff or not,
+and cannot change a ticket's terms: the members' devices put out
+whoever joins with it. The hosting server has every ticket's record, and
+still lets nobody stay with one: only a device that holds the ticket
+itself can sign with the ticket's key. A member who was kicked, or who
+has no device left in the group, therefore needs a new invite link. The
+[protocol](protocol.md) has the rule in full, and what it leaves to the
+hosting server.
+
+The channel's Admins and Owners list the open tickets and revoke one or
+all of them. Revoking changes no key, bans nobody, and leaves the
+members where they are. A ticket is revoked when its maker leaves the
+channel, is kicked or banned from it, or is blocked from it by the
+server's staff. A channel that moves to a new key starts with no
+tickets: those of its old room do not open the new one. Its members come
+into the new room's group with a ticket that the move itself carries
+(see [Moving a channel to a new key](#moving-a-channel-to-a-new-key)).
+
+### Guest passes
+
+A join ticket can be a **guest pass**: its maker gives it a length, at
+most 30 days. Whoever joins with it is a member for that long, counted
+from the moment of joining. The server that hosts the channel keeps the
+end with the membership, and tells the room who is a guest until when
+(`passes`). At the end it puts the guest's connections out
+(`guest_ended`), forgets the membership, and tells the room
+(`guests_ended`). The account then opens the channel only with a new
+ticket. An Admin or Owner of the channel can make a guest a member whose
+time does not end, with a signature the server checks (`keep_guest`).
+
+A link to a guest pass says that it is one, and for how long
+(`?guest=SECONDS`), and the app says so as it joins. The guest's device
+signs for the pass with the account's identity key, as it does for any
+ticket (`accept` in `open`): this account joins this room as a guest for
+this many seconds from now, with the ticket of this hash. The server
+takes a guest only with that signature, and checks it against the key
+the account publishes. It keeps the signature with the membership, and
+hands it to the channel's members, with `passes` and again with
+`guests_ended`.
+
+Each member's device takes an ended guest out of the encrypted group, as
+it does someone the rules ban, so the guest's devices get no key for
+what is said afterward. It does so on the guest's own signature, not on
+the server's word:
+
+- The signature checks out against the guest's identity key as the
+  device knows it, from the directory or from the contact's pinned
+  keys.
+- By the device's own clock, the time signed for is over, and has not
+  been over for more than a day. After a day an old signature does
+  nothing: the account may have joined again with another ticket.
+- The channel's signed rules do not say that an Admin made the guest a
+  member since (`kept` in the rules). An Admin's device adds the account
+  there, with the time, when it keeps a guest. An entry stays for as
+  long as the list has room, at most 200 entries.
+- The account is not on the channel's staff.
+
+So a server that hosts a channel cannot put a member out of the group by
+saying a pass ended: it would need that member's signature for a pass.
+What stays the server's word is when it puts a guest's connections out
+of the room, which it can do to any account.
+
+The signature says that the account joined a room as a guest. It is kept
+by the server that hosts the channel, which knows that already, and it
+proves nothing of what anyone said. A guest whose device does not sign
+is not let in.
+
+A guest who left still holds the room's key. So the channel moves to a
+new key, as after a ban, but not once for each guest. The server tells
+the connections of the channel's Admins and Owners that a move is due
+(`key_move_due`), no sooner than an hour after the channel's key last
+moved, and one of their devices moves it. Guests whose passes end within
+the hour are covered by one move. Until an Admin's or Owner's device is
+connected, no move happens: the ended guests are out of the room and out
+of the group, and hold a key the server takes from nobody without a
+ticket.
+
+### Listeners
+
+A **Listener** is a member who hears and reads in a channel, and does
+not talk, write or react. A Listener is in the encrypted group as any
+member is, and counts among those who can hear.
+
+The channel's Admins and Owners make a member a Listener, or a full
+member again, in the signed rules (`listeners`, at most 1,000). The
+rules hold a short mark of each address, 16 bytes of a hash, so that a
+thousand Listeners fit in a channel's rules with room to spare. A device
+finds out whether an address is listed by making its mark. The server
+that hosts the channel refuses a Listener the floor, messages and nudges
+(`listen_only`). Rules are signed by an Admin or Owner under the newest
+staff list, so nobody else, the server included, can take a Listener off
+the list or put a member on it. Someone on the channel's staff is no
+Listener, whatever the list says.
+
+Each member's device takes nothing new from a listed Listener: no audio,
+no message, no reaction, whether it comes live or a server kept it. So a
+server that ignored the rules could not let one talk, and a Listener's
+device cannot get anything through by lying about when it was sent, with
+or without a server's help: no time in the content decides anything.
+What a device already has from the account stays. What it does not have
+yet, it does not take while the account is listed, also if the account
+said it before being listed. That is the price of not trusting any clock
+but the order in which a device itself got things. When an Admin makes
+the account a full member again, devices take what it sends from then
+on, and what a server kept from it.
+
+A join ticket can be **listen-only**: whoever joins with it is a
+Listener from the first moment, and the link says so (`?listen=1`). No
+Admin's device needs to be connected then to sign rules. The joining
+device's own signature for the ticket says that it is listen-only, and
+the ticket's maker signed that term. The server keeps the joiner's
+signature with the membership, holds the account to it, and hands it to
+the room (`passes`). Each member's device holds the account to it on
+that signature, which it checks against the account's identity key, and
+never on the server's word alone: a server cannot silence a member by
+naming them. A device keeps the signature while it has the room open,
+so a server that stops naming the account frees nobody on the devices
+that saw it. A device that never got the signature, from `passes` or
+with the change that brought the account into the group, does not hold
+the account to it. There, the hosting server's refusal is what stands.
+
+`clear_listener`, signed, has the server forget that the account joined
+with a listen-only ticket. The Admin's device then signs rules that list
+the account under `kept` with the time, and devices no longer hold the
+account to a signature from before that time.
+
+What the joiner signed names the room. When the channel moves to a new
+key (below), the signature says nothing of the new room. So the Admin's
+device that moves the channel puts every account in the group that it
+holds to a listen-only ticket on the list of Listeners in the rules it
+signs for the new room. From then on, the account is a Listener by the
+staff's signature, as one the staff listed, on every member's device. To
+make it a full member, an Admin's device takes it off the list and sends
+`clear_listener` too, since the server still has it as one who joined
+with a listen-only ticket. An Admin's device lists only the accounts
+whose signature it was handed (see [Limits](#limits)).
 
 ### Moving a channel to a new key
 
 A key handed around cannot be taken back, so a channel moves instead.
 That shuts out someone banned from an invite-only channel, who still
-holds its key, perhaps as a link, and could come back on another
-account. Moving also makes a channel invite-only or public. Only a
-channel's owners can move it.
+holds its key and may hold a join ticket for another account. It shuts
+out someone kicked with a change of key (see
+[Kick and change key](#kick-and-change-key)), and guests whose passes
+ended. Moving also makes a channel invite-only or public. An Admin or
+Owner can move a channel to a new key that leaves it as it is. Only an
+Owner can make it invite-only or public.
 
-1. An owner's device looks up whoever is in the group and waits until
-   everyone in it checks out, as for audio and text: nobody the rules
-   shut out, nobody whose keys or devices the directory does not list,
-   and no contact whose changed keys wait to be accepted.
+1. The Admin's or Owner's device looks up whoever is in the group and
+   waits until everyone in it checks out, as for audio and text: nobody
+   the rules shut out, nobody whose keys or devices the directory does
+   not list, and no contact whose changed keys wait to be accepted.
 2. It makes a new room key (for going public, the one the name gives)
    and a `MoveNote` with the new key. It seals the note with the old
    room's notes key of the current epoch, so only the members of the
    group at that moment can read it.
 3. It asks the server to move the channel (`move_channel`), with rules
-   signed for the new room and the owner's signature over the old room,
-   the new room and the rules' version.
+   signed for the new room and its account's signature over the old
+   room, the new room and the rules' version.
 
 The server moves the channel's staff lists, rules and bans to the new
 room. It keeps the old room for 90 days (`MOVED_ROOM_DAYS`) only to hand
@@ -575,10 +909,51 @@ old room gets a note they cannot open: with an old invitation, an old
 link, or the banned person's key on a new account. Stored history on the
 server stays behind and goes.
 
+The group does not move: the new room starts a new group, and each
+member's device joins it by itself, as it joins any room. In an
+invite-only channel a device joins a group only with a ticket, so the
+note carries one for the new room (`pass`), signed by the Admin who
+moves the channel. Every member who can open the note has it, shows it
+in the new room, and keeps it for as long as the channel is there. A device opens
+nothing that was sealed before it joined. So for the first seconds after
+a move, a device holds the text messages its user writes there until
+the accounts that were connected to the old room are in the new group,
+for 10 seconds at most, and then sends them. A member who was not
+connected when the channel moved joins when its device next connects,
+and cannot open what was sent in the new room before that: see Limits.
+
+#### Kick and change key
+
+A kick takes an account's devices out of the group and has the server
+forget the membership. The channel stays in its room, so the ticket
+the account once joined with still names that room and still carries a
+signature the members' devices take. The server refuses it, because it
+was used. The members' devices cannot tell that it was used. So after
+a kick alone, keeping the account out is left to the server that hosts
+the channel.
+
+An Admin or Owner of an invite-only channel can kick with a change of
+key instead: the device kicks the account, and at once moves the
+channel to a new key, as above. It makes the move only once none of
+the account's devices is in the group, and takes them out itself if
+they still are. The move note is sealed for the group as it is then,
+so the kicked account cannot open it and gets neither the new key nor
+the ticket the note carries. The ticket it joined with names the room
+the channel left, and the members' devices take nobody into the new
+room's group with it. Without a ticket for the new room they take
+nobody in at all. So the account comes back only with a new invite
+link that a member makes for the new room, whatever the hosting server
+does.
+
+A device refuses this for someone on the channel's staff, who come
+into the group with no ticket: they are taken off the staff first. It
+refuses it in a public channel, whose key comes from its name. A
+Moderator can kick, and cannot move a channel.
+
 ### Welcome messages
 
 A channel's welcome message is sealed for its members, not put in its
-rules. An admin or owner writes it as a `WelcomeNote`: the text, at most
+rules. An Admin or Owner writes it as a `WelcomeNote`: the text, at most
 2,000 characters, and a random nonce, so a short message cannot be
 guessed from its hash. The SHA-256 of that note goes in the signed rules
 (`Policy.welcome`). The note is sealed with the room's notes key of the
@@ -591,7 +966,7 @@ whenever one changes. When the group moves to a new epoch (someone joins
 or leaves), a member whose copy is older seals it again for the new
 epoch, once everyone in the group checks out. The server takes a copy
 for a newer epoch from any member, and a different message in the same
-epoch only with the signature of an admin or owner. A newcomer reads it
+epoch only with the signature of an Admin or Owner. A newcomer reads it
 once a member who has it has been online since they joined. Members take
 only a copy whose hash the signed rules pin, so the server cannot hand
 back an older or different one. They keep it on the device, sealed like
@@ -602,8 +977,9 @@ join and read it like anyone else. In an invite-only channel, it cannot.
 
 ## Channel staff
 
-A channel's staff are accounts. Each signs what they do as staff with
-their own account's **identity key**. There is no key that staff share.
+A channel's staff are accounts: its Owners, Admins and Moderators. Each
+signs what they do as staff with their own account's **identity key**.
+There is no key that staff share.
 
 Each staff member has a level (`moderation::Level`), and nobody acts on
 someone above them:
@@ -611,8 +987,8 @@ someone above them:
 | Level | What they may do |
 |-------|------------------|
 | Moderator | Put a connection out of the room, delete a stored message or voice message, take the floor from whoever is talking, and nudge the channel. |
-| Admin | That, and bans, the channel's settings (talk time limit, history, voice quality and welcome message), and choosing its moderators. |
-| Owner | Everything: choosing its admins and owners, moving it to a new key (to make it invite-only or public), and Delete channel. |
+| Admin | That, and bans, the channel's settings (talk time limit, history, voice quality, welcome message, Listeners and who may invite), choosing its Moderators, keeping guests, kicking with a change of key, and moving it to a new key that leaves it as it is. |
+| Owner | Everything: choosing its Admins and Owners, making it invite-only or public (a move to a new key), putting it on the server's public list, and **Delete channel**. |
 
 ### Staff lists
 
@@ -620,22 +996,22 @@ A channel's **staff lists** (`Roster`) say who its staff are: each one's
 address, identity key and level.
 
 - The channel's creator signs the first staff list, naming themselves as
-  an owner, when the channel is made.
-- Every later list is signed by a staff member of the one before. It
+  an Owner, when the channel is made.
+- Every later list is signed by an Admin or Owner of the one before. It
   carries its number in the chain, and the hash of the list before it.
   The first carries a value made from the id of the room the channel was
   made in.
-- An owner may sign any next list. An admin may sign one that adds,
-  takes off or changes only moderators. A moderator signs none.
-- Every list names at least one owner, has at most 64 staff
+- An Owner may sign any next list. An Admin may sign one that adds,
+  takes off or changes only Moderators. A Moderator signs none.
+- Every list names at least one Owner, has at most 64 staff
   (`MAX_ADMINS`), and names each key and address once.
 
 So the lists form one chain from the creator on. A list cannot be moved
-to another place or another channel, and nobody who is not staff can add
-to it. Making someone staff, or taking them off, is one more list. A
-staff member who was taken off holds nothing that still works, and
-nothing has to be handed to those who stay. The server keeps the newest
-128 lists (`MAX_ROSTERS`).
+to another place or another channel, and nobody who may not change the
+staff can add to it. Putting someone on the staff, or taking them off,
+is one more list. A staff member who was taken off holds nothing that
+still works, and nothing has to be handed to those who stay. The server
+keeps the newest 128 lists (`MAX_ROSTERS`).
 
 ### Rules
 
@@ -645,29 +1021,52 @@ The **rules** (`Policy`) are a signed document. They hold:
 - a version that only goes up, so they cannot be rolled back;
 - the number of the staff list they were signed under;
 - the talk time limit, in seconds (0 for the server's);
-- banned addresses;
+- banned addresses and servers (a server is written `@example.net`);
+- the only servers whose people may be in the channel, if its staff
+  list any;
 - how much history is kept, below the server's limits;
 - the welcome message's hash;
 - the least and most voice quality members send at, kept to by their
   apps, as the server cannot see the audio;
-- whether the channel is invite-only.
+- whether the channel is invite-only;
+- its Listeners, as a mark of each address;
+- the guests and ticket Listeners an Admin or Owner made full members,
+  each with the time (`kept`).
 
-Only rules signed by an admin or owner of the newest staff list, under
-that list, count. Rules never ban anyone above their signer. A staff
-member who was taken off cannot sign new rules. A new staff list always
-comes with the rules signed again under it.
+Only rules signed by an Admin or Owner of the newest staff list, under
+that list, count. Rules that keep out someone above their signer do not
+count (see [Who enforces what](#who-enforces-what)). A staff member who
+was taken off cannot sign new rules. A new staff list always comes with
+the rules signed again under it.
+
+Each device keeps the highest version it has seen for a channel in its
+vault, and takes no rules with a lower one. So a server cannot give a
+device back rules it has moved on from. The rules are not chained to the
+ones before, as staff lists are. A chain would not stop a server from
+holding new rules back from a device that has not seen them, which is
+the one thing the version does not stop either. Until such a device gets
+the new rules, it acts on the old ones. A device reads the rules without
+what their lists cannot hold, and takes none that are longer than
+64 KiB, whoever signed them.
 
 ### Staff actions
 
 Taking the floor (`talk`), putting a connection out (`kick SUB`),
 nudging the channel (`nudge`), setting the welcome message (`welcome`),
 deleting a stored item (`remove SEQ`), moving the channel (`move
-NEW_ROOM`) and Delete channel (`close`) are signed together with the
+NEW_ROOM`) and **Delete channel** (`close`) are signed together with the
 connection's challenge, the room and the action
 (`keys::channel_admin_message`). So they cannot be replayed on another
 connection. Every signature names its signer's key, or is checked
 against each staff member's key in turn, so what a staff member did can
 be traced to them.
+
+For a channel that another server hosts, the signer's own server passes
+the request on. So the signature also covers the hosting server's
+domain, the signer's address and the time. The hosting server takes it
+only from that account, within 2 minutes of its own clock, and once. The
+signer's own server cannot use it for anyone or anything else (see
+[A channel's staff on other servers](federation.md#a-channels-staff-on-other-servers)).
 
 ### Pinning the staff list
 
@@ -696,6 +1095,27 @@ out of the encrypted group, and holds audio and text while such a member
 is in it. So a server that ignored the rules still could not let a
 banned person listen.
 
+Nobody on the staff puts out or bans someone of their own rank or above,
+only those below. An Admin does not put out or ban another Admin or an
+Owner, and an Owner does not put out or ban another Owner.
+
+- The server that hosts the channel refuses a request to put out a
+  connection of such an account. A staff member's own other device is
+  theirs to put out.
+- It refuses rules that keep out such an account which the rules before
+  them let in, by a ban of the account, a ban of its server or a list of
+  servers. Rules are signed whole, so the server compares the new rules
+  with the ones before. Rules that go on keeping out someone who was
+  kept out before are signed again by whoever changes anything else, of
+  any rank that may sign rules.
+- A member who checks rules later has no earlier rules to compare. So it
+  holds them only to this: rules that keep out someone above their
+  signer do not count.
+
+To ban one of their own rank, an Owner first changes the staff list,
+which only an Owner can do. The change that takes someone off the staff,
+or moves them below the signer, can carry the ban.
+
 All of this is built to work across servers. Staff lists and rules name
 people by `name@domain` and identity key, and any server or member checks
 them by signature, not by trusting the server that holds them.
@@ -706,15 +1126,15 @@ conversations is not played or announced.
 ## Profiles
 
 An account's display name and status message are its **profile**
-(`heimdall_e2ee::profile`). The account keeps a random 32-byte **profile
+(`hermod_e2ee::profile`). The account keeps a random 32-byte **profile
 key** and a version number in its vault.
 
 To publish, a device signs the address, the version and the profile
-(JSON) with the account's identity key (`"Heimdall 1.0 profile"`). It
+(JSON) with the account's identity key (`"Hermod 1.0 profile"`). It
 pads the signed profile with spaces to a multiple of 512 bytes, so its
 size says little. It seals it with XChaCha20-Poly1305 under a key derived
-from the profile key (HKDF-SHA256, `"heimdall profile v1"`), bound to the
-address as associated data (`"Heimdall 1.0 profile seal"`). The server
+from the profile key (HKDF-SHA256, `"hermod profile v1"`), bound to the
+address as associated data (`"Hermod 1.0 profile seal"`). The server
 stores the sealed bytes, at most 2 KiB (`MAX_PROFILE`), and hands them
 out with the account's directory entry. The server forgets them when the
 account's keys change.
@@ -747,7 +1167,7 @@ again. Until then they see its address.
 ## Who can hear
 
 Each device counts a conversation's listeners from its own copy of the
-MLS group (`heimdall_e2ee::audience`): the distinct accounts, other than
+MLS group (`hermod_e2ee::audience`): the distinct accounts, other than
 its own, that have a device in the group whose credential passes the
 checks of [Who belongs](#who-belongs). That is everyone who gets the
 keys to what is said, online or not and invisible or not. The server's
@@ -779,15 +1199,50 @@ the app opens them.
   signed note with the request to talk. Text is signed message by message
   by the sending device, so it cannot be passed off as someone else's.
 - Text messages and notes (talking, presence, status and nudges) are not
-  deniable, as in other MLS apps. Anyone they were sent to can show a
-  third party, with the signatures, that your account's device sent
-  them. Voice is deniable: any member holds the keys that made it.
-  Heimdall adds nothing that proves authorship, and reports carry no
-  signatures.
+  deniable. Anyone they were sent to can show a third party, with the
+  signatures, that your account's device sent them. Voice is deniable:
+  any member holds the keys that made it. Hermod adds nothing that
+  proves authorship, and abuse reports carry no signatures.
   This is revisited if a deniability extension for MLS is standardized.
 - The server sees which accounts are in which room while connected, and
   when and for how long someone talks there (see
   [Privacy design](privacy.md)).
+- The server sees the size and the time of every voice packet. They
+  tell it the settings of the voice message and nothing of the words:
+  - **Sizes.** Every quality is a constant bitrate. Opus is set to a
+    hard constant bitrate (not variable, not constrained variable), and
+    Codec2 frames are 8 bytes each, or 6 at minimal quality. A packet's
+    sound is as many bytes as its quality and its length make, whatever
+    is said in it: 30 bytes for 10 ms at standard quality, 60 for 20 ms.
+    Where a packet carries the packet before it too (every quality below
+    standard), that copy is the same size, and the first packet of a
+    voice message carries itself twice. Sealing adds 41 to 45 bytes, by
+    how many packets the device has sealed since it started and how
+    often its key store has been opened. Two voice messages with the
+    same settings, one of speech and one of silence, give packets of the
+    same sizes. Tests hold this for the encoder and for sealing.
+  - **Silence.** The apps do not skip silence. Opus's own silence saving
+    (DTX) is off, and noise suppression makes gaps quiet but still sends
+    them. From the first packet of a voice message to the last, packets
+    leave at an even pace, so the server does not learn where the pauses
+    between words are.
+  - **Starts and ends.** The server learns when a voice message starts
+    and ends. With a push-to-talk key, that is when you hold the key.
+    With **Voice activity** on, the app starts a voice message when you
+    start to speak, and ends it when you have been quiet for the hang
+    time you set. So the server learns your pauses that are longer than
+    the hang time. Use a push-to-talk key where that matters.
+  - **Quality and packet length.** The size and pace of packets show
+    which quality and which packet length a voice message uses. Both are
+    settings. When you leave them to the app, it changes them only by
+    what it measures of the network: packets lost, the round trip and
+    how much it varies, and how fast the connection takes data. It never
+    looks at the sound to choose. So a change tells the server that your
+    connection got worse or better, which it mostly sees anyway, and
+    nothing of what you say. A change happens between two packets, and
+    every packet after it is again one size.
+  - **Length.** How many packets a voice message has says how long it
+    is, live and in stored history.
 - A member who leaves a channel deletes its keys but stays listed in the
   group until another member takes it out. They do that only once its
   account no longer checks out.
@@ -799,7 +1254,7 @@ the app opens them.
 - Someone who copies a device's keys from its key store can open
   everything in the current epoch, and everything after until that
   device next makes a commit: at most about a week and a day, or 100
-  messages or voice messages sent, while the device is running. A device
+  text or voice messages sent, while the device is running. A device
   that is switched off renews nothing until it is on again.
 - Text of the last 64 epochs can still be opened by a device that has
   not yet opened it. The message keys for those epochs stay in its key
@@ -820,17 +1275,76 @@ the app opens them.
 - A member who was away while a channel's staff changed, and comes back
   after the channel also moved to a new key, cannot check the move. The
   old room no longer has the staff lists that lead from the staff they
-  knew to the owner who signed it. The app says so and does not follow.
-  They need a new invitation.
+  knew to the Admin or Owner who signed it. The app says so and does not
+  follow. They need a new invitation.
 - A removal nobody called for cannot be refused (see
   [Who may take whom out](#who-may-take-whom-out)). It is reported, and
   the device joins again. Someone who keeps at it can keep a group busy
-  rejoining until the channel's staff ban them.
+  rejoining until an Admin or Owner bans them.
 - For five minutes after a voice message starts, the server could play
   the whole voice message, note and audio as they were, to a device of
   the room that did not hear it the first time (it was offline, or the
   device was just linked). It cannot change or reorder what was said,
   mix it into another voice message, or play it later than that.
+- A member can post an epoch mark that is false, so that the others are
+  warned of a split that is not there and stop sending. No check on the
+  mark tells it from a real split: the reader is not in the group the
+  mark claims. The warning names that member as the one who differs. It
+  ends when the conversation's staff take them out, or when the member
+  sends a text message that shows it is in the reader's group after all
+  (see [Noticing a split group](#noticing-a-split-group)).
+- When a channel moves to a new key, a member whose devices were not
+  connected at that moment cannot open what is sent in the channel
+  between the move and their device joining the new room. Nothing can
+  be sealed for a device before it joins, and devices join by
+  themselves, with no key packages kept for others to add them with.
+  Carrying the group itself over to the new room would close this. It
+  is not built: a group is bound to its room, which each member's
+  credential in the group names.
+- After a kick alone from an invite-only channel, the server that hosts
+  the channel is what keeps the kicked account out. A hosting server
+  that works with that account could let it in again with the ticket it
+  once joined with, or with the ticket a move carried, for as long as
+  the ticket's maker is in the channel or on its staff. The members'
+  devices cannot count a ticket's uses, and no time in it is one they
+  can trust. [Kick and change key](#kick-and-change-key) closes this for
+  the account that is kicked. It costs a move: every member's device
+  changes keys, and a member who was not connected misses what is sent
+  until their device joins. A ban holds without it.
+- In an invite-only channel, a member whose devices are all out of the
+  group comes back by itself only while the ticket it joined with still
+  checks out: its maker is on the staff, or still has a device in the
+  group. Say a plain member invited you and has left since. If another
+  member takes every device of yours out of the group, or the group is
+  made again, you need a new invite link. So here an ordinary member
+  can keep another out until someone invites them again. The devices
+  still say who did it.
+- A device judges a join when it applies the change that made it. A
+  device that comes into the group later does not judge the joins
+  before its own, and relies on the devices that were there. Nobody
+  judges the device that made a group, or made it again.
+- A device holds someone who joined with a listen-only ticket to
+  listening only when it has what that account signed. A device that
+  was in the group when the account joined has it from the change
+  itself. A device that joined later has it only if the hosting server
+  hands it over (`passes`). A hosting server that leaves it out frees
+  the account on those devices, where only the server's own refusal
+  stands. The same goes for a move: an Admin's device that was never
+  handed the signature does not list the account as a Listener in the
+  new room. To hold such an account on every device, whatever the
+  server does, an Admin makes it a Listener in the channel's rules.
+- On a desktop, a link to an invite-only channel or to a contact holds
+  a join ticket or the room's key. When you open such a link from
+  another program, the desktop starts the app with the link as an
+  argument, which other programs of the same user can read while that
+  copy runs. The copy hands the link to the running app and ends at
+  once, or starts the app again without it. The desktop builds that
+  command line before any code of the app runs, so the app cannot keep
+  the link off it. Pasting the link into the app avoids it. Android
+  hands links over without a command line.
+- The server can drop epoch marks, as it can drop any note. Members then
+  do not learn of a split from the marks, though they still stop
+  understanding each other.
 - The server can always claim a room has no group, so that the next
   device makes a new one, as starting a channel over does. Devices then
   take out anyone who should not be there, as for any group.
@@ -854,5 +1368,9 @@ the app opens them.
 
 - Announcing a contact's new devices, not only new keys.
 - Dropping the text keys of past epochs by age as well as by count.
-- MIMI, for conversations across servers. It builds on these same MLS
-  groups, with the server of the conversation's domain ordering commits.
+- MIMI, for conversations across servers. [Federation](federation.md)
+  is built on these same MLS groups in the way MIMI lays out, with the
+  conversation's hub ordering commits. The hub is the server that hosts
+  the conversation: for a channel, the server it was made on, and for two
+  contacts, the server of whoever added the other first. MIMI's own
+  message formats are not used: none of its documents is an RFC yet.

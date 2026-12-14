@@ -1,13 +1,13 @@
 # Logging in
 
-This page describes how people and apps prove who they are to a Heimdall
+This page describes how people and apps prove who they are to a Hermod
 server. A password is needed, and the rest is optional. Once a passkey
 or another logged-in device is set up, a login can skip the password.
 
 ## Passwords: OPAQUE
 
 Every password is checked with OPAQUE (RFC 9807), through the opaque-ke
-library, in `crates/heimdall-opaque`. The password never leaves the
+library, in `crates/hermod-opaque`. The password never leaves the
 device, not even when the account is made. The server keeps a
 registration record it cannot learn the password from, and a login
 proves the password without sending it.
@@ -17,16 +17,16 @@ proves the password without sending it.
   exchange, and Argon2id for key stretching: version 0x13, 19 MiB of
   memory, 2 passes and 1 lane (`KSF_MEMORY_KIB`, `KSF_PASSES`,
   `KSF_LANES`). The app runs Argon2id, never the server.
-- The context string is `Heimdall password login, version 1` (`CONTEXT`).
+- The context string is `Hermod password login, version 1` (`CONTEXT`).
 - The credential identifier is the account name's comparison key
-  (`user_key` in `heimdall-proto`, PRECIS `UsernameCaseMapped`), so every
+  (`user_key` in `hermod-proto`, PRECIS `UsernameCaseMapped`), so every
   spelling that finds the account reaches its record.
 - Passwords are 8 to 256 characters (`MIN_PASSWORD_CHARS`,
   `MAX_PASSWORD_CHARS`). The apps and the web pages check that. The
   server never sees the password, so it cannot.
 - The server has one OPAQUE key, made the first time it starts and kept
   in its database. Back the database up: no password works without that
-  key. `heimdall-server config check` shows the key's fingerprint.
+  key. `hermod-server config check` shows the key's fingerprint.
 
 Guessing a password needs the server's help for each guess, online and
 rate limited, or a stolen database together with the server's OPAQUE
@@ -34,7 +34,7 @@ key. Even then, every guess costs an Argon2id run.
 
 ### The steps
 
-These are account messages in `heimdall-proto`, on the QUIC or WebSocket
+These are account messages in `hermod-proto`, on the QUIC or WebSocket
 connection. OPAQUE messages are base64url.
 
 1. **Sign-up.** The app sends `signup_start` with the name, the OPAQUE
@@ -76,9 +76,6 @@ it with Subresource Integrity, under a Content-Security-Policy that
 allows only that script and only on those pages. Without JavaScript,
 the pages say so and offer logging in with the app instead.
 
-Accounts made before OPAQUE have no record. An admin sets their password
-again with `heimdall-server user passwd NAME`.
-
 ## Second factors
 
 Both are off until the person turns them on, on the account page or in
@@ -96,7 +93,7 @@ the apps (`security` requests).
   passkey through the browser (below).
 - **Backup codes**: ten, made when the first second factor is turned on,
   shown once and stored hashed. Each works once, in place of a code.
-  `new_backup_codes` replaces them. `heimdall-server user
+  `new_backup_codes` replaces them. `hermod-server user
   second-factor-off NAME` turns everything off for someone who lost it
   all.
 
@@ -134,7 +131,7 @@ in.
 An app can ask for a one-time login for another device of the account
 (`login_link`, answered by `login_token`). The token works once, within
 the seconds the answer gives. The app makes it a
-`heimdall://login?address=...&server=...&token=...` link, which a phone
+`hermod://login?address=...&server=...&token=...` link, which a phone
 can scan from the desktop. Anyone who has the link can log in as the
 account. Only the person's own
-Heimdall apps may ask for one, not other apps logged in through OAuth.
+Hermod apps may ask for one, not other apps logged in through OAuth.

@@ -1,4 +1,4 @@
-//! End-to-end encryption for Heimdall.
+//! End-to-end encryption for Hermod.
 //!
 //! * [`account`]: the account secret its devices share, and what comes
 //!   from it: the identity key that certifies devices, the inbox key that
@@ -58,12 +58,13 @@ use std::time::Duration;
 use account::random32;
 pub use account::{
     AccountSecret, Invite, Link, SafetyWords, link_code, recovery_key, safety_words,
+    seal_channel_report,
 };
 use aes_siv::KeyInit as _;
 use aes_siv::siv::Aes128Siv;
 use anyhow::{Context, anyhow, bail};
 use ed25519_dalek::{Signer, SigningKey};
-use heimdall_proto::DeviceCert;
+use hermod_proto::DeviceCert;
 use openmls::prelude::tls_codec::{Deserialize as _, Serialize as _};
 use openmls::prelude::*;
 use openmls_basic_credential::SignatureKeyPair;
@@ -73,7 +74,9 @@ pub use profile::{Profile, ProfileShare, open_profile};
 pub use room::RoomKey;
 use serde::{Deserialize, Serialize};
 use sframe::error::SframeError;
-use sframe::frame::validation::{ReplayAttackProtection, Tolerance};
+use sframe::frame::validation::{
+    FrameValidation, ReplayAttackProtection, Tolerance, UnvalidatedFrame,
+};
 use sframe::frame::{EncryptedFrame, MediaFrame, MonotonicCounter};
 use sframe::key::{DecryptionKey, EncryptionKey};
 use sframe::mls::{MlsExporter, MlsKeyId, MlsKeyIdBitRange};
@@ -91,12 +94,19 @@ const SFRAME: sframe::CipherSuite = sframe::CipherSuite::AesGcm128Sha256;
 const SFRAME_KEY_LEN: usize = 16;
 const SFRAME_LABEL: &str = "SFrame 1.0 Base Key";
 
-/// What sealing adds to an audio frame, in bytes: the epoch byte, the
-/// wrap's SIV tag, SFrame's header and its GCM tag. 41 at first; SFrame's
-/// counter takes a byte more past 256 frames and past 65,536, and only
-/// passes 16 million after some 90 hours of talk. For working out what
-/// each quality costs on the wire.
-pub const AUDIO_SEAL_BYTES: usize = 44;
+/// What sealing adds to an audio frame at most, in bytes: the epoch
+/// byte, the wrap's SIV tag, SFrame's header and its GCM tag. It adds
+/// [`AUDIO_SEAL_LEAST`] at first. SFrame's counter takes a byte more
+/// from the 8th frame a device seals in a run, from the 256th and from
+/// the 65,536th, and the key id a byte more once the key store has run
+/// 256 times. (A 16 millionth frame in one run would take one more
+/// still: some 46 hours of talk in the shortest packets.) What is
+/// added follows those counts only, never the sound. For working out
+/// what each quality costs on the wire.
+pub const AUDIO_SEAL_BYTES: usize = 45;
+
+/// The least that sealing adds to an audio frame, in bytes.
+pub const AUDIO_SEAL_LEAST: usize = 41;
 
 /// How long a turn's id is, in bytes.
 pub const TURN_LEN: usize = 16;
@@ -114,7 +124,7 @@ pub fn new_turn() -> Turn {
 }
 
 /// What a sealed note is bound to, so it cannot be taken for audio.
-const NOTE_BINDING: &[u8] = b"heimdall note";
+const NOTE_BINDING: &[u8] = b"hermod note";
 
 /// What a channel's sealed welcome message is bound to.
 const WELCOME_BINDING: &str = "welcome";
@@ -124,12 +134,12 @@ const MOVE_BINDING: &str = "move";
 /// The label the key for a channel's welcome and move notes is exported
 /// from each epoch with. These notes are kept by the server for anyone who
 /// was in the group then, so their key is kept as long as stored text is.
-const NOTES_LABEL: &str = "heimdall notes v1";
+const NOTES_LABEL: &str = "hermod notes v1";
 const NOTES_KEY_LEN: usize = 32;
 
 /// The label the key that wraps SFrame frames is exported from each epoch
 /// with: AES-SIV with AES-128 takes a key of 32 bytes.
-const WRAP_LABEL: &str = "heimdall frame wrap v1";
+const WRAP_LABEL: &str = "hermod frame wrap v1";
 const WRAP_KEY_LEN: usize = 32;
 
 /// Text messages are padded to a multiple of this many bytes (by MLS), so
@@ -154,7 +164,7 @@ const STORE_FORMAT: &str = "2";
 
 /// What an audio frame is bound to: its kind and its turn.
 fn audio_binding(turn: &Turn) -> Vec<u8> {
-    [b"heimdall audio ".as_slice(), turn].concat()
+    [b"hermod audio ".as_slice(), turn].concat()
 }
 
 /// How an SFrame key id is split (RFC 9605 section 5.2): the low 8 bits
@@ -206,7 +216,8 @@ impl Kind {
 
 /// A frame counter that has gone this far back from the newest one heard
 /// with its key is refused, even if it was never heard: datagrams can come
-/// out of order, but not by more than this many frames (2.56 s of audio).
+/// out of order, but not by more than this many frames (1.28 s of audio
+/// in the shortest packets).
 const REPLAY_WINDOW: usize = 128;
 
 /// Audio keys of earlier epochs are kept this long, counted in epochs, for
@@ -249,6 +260,29 @@ pub struct Removal {
     pub target: Member,
     /// Whose device made the commit.
     pub by: Member,
+}
+
+/// A device that came into a group by a commit of its own, for the app
+/// to look into ([`Device::take_joins`]): its credential checked out.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Joined {
+    pub room: String,
+    /// Who came in. Its place in the group is not known here, and reads
+    /// 0.
+    pub member: Member,
+    /// What the device said in its commit, in the part its signature
+    /// covers ([`Device::join`]): for the app to read.
+    pub note: Vec<u8>,
+    /// The members whose credentials checked out just before the commit:
+    /// the group as it was when the device came in.
+    pub before: Vec<Member>,
+}
+
+impl Joined {
+    /// Whether the account had a device in the group already.
+    pub fn had_place(&self) -> bool {
+        self.before.iter().any(|m| m.same_account(&self.member))
+    }
 }
 
 /// What became of a commit passed to [`Device::apply`].
@@ -316,17 +350,36 @@ impl Received {
 
     /// Opens a frame unless it was heard before. Returns it and whether
     /// its counter is the highest heard yet.
-    fn open(&mut self, frame: &EncryptedFrame) -> Result<(MediaFrame, bool), OpenError> {
+    ///
+    /// The frame counts as heard only once `accept` has said, of what
+    /// it holds, that its sender made it. Any member can work out any
+    /// other member's key, which is what makes voice deniable. So a
+    /// frame that opens proves only that a member made it, and one
+    /// made under another member's key with a counter far ahead would
+    /// otherwise move that member's window past everything they really
+    /// send, and nobody would hear them for the rest of the epoch.
+    fn open(
+        &mut self,
+        frame: &EncryptedFrame,
+        accept: impl FnOnce(&MediaFrame) -> bool,
+    ) -> Result<(MediaFrame, bool), OpenError> {
         let counter = frame.header().counter();
         if self.floor.is_some_and(|floor| counter <= floor) {
             return Err(OpenError::Replayed);
         }
-        let media = frame
-            .validated_decrypt(&self.key, &mut self.replay)
-            .map_err(|e| match e {
-                SframeError::FrameValidationFailed(_) => OpenError::Replayed,
-                other => OpenError::Failed(anyhow!("{other}")),
-            })?;
+        // Screened, opened, accepted, and only then recorded.
+        let token = self
+            .replay
+            .screen(UnvalidatedFrame::new(frame.header(), frame.meta_data()))
+            .map_err(|_| OpenError::Replayed)?;
+        let media = frame.decrypt(&self.key).map_err(|e| match e {
+            SframeError::FrameValidationFailed(_) => OpenError::Replayed,
+            other => OpenError::Failed(anyhow!("{other}")),
+        })?;
+        if !accept(&media) {
+            return Err(OpenError::NotTheirs);
+        }
+        self.replay.record(token);
         let newest = self.high.is_none_or(|high| counter > high);
         if newest {
             self.high = Some(counter);
@@ -345,9 +398,13 @@ struct Group {
     send_keys: [Option<(u64, EncryptionKey)>; 2],
     /// Keys of senders heard from, with the frame counters heard, so a
     /// frame cannot be played twice. The highest counter of each is also
-    /// kept in the key store (`heimdall_frames`), which is what counts
+    /// kept in the key store (`hermod_frames`), which is what counts
     /// after a restart or once a key is dropped from here.
     receive: HashMap<(u64, u64), Received>,
+    /// The members whose credentials check out, as of an epoch: who is
+    /// in a group changes only with its epoch, and checking a member
+    /// means checking two signatures.
+    checked: Option<(u64, Vec<Member>)>,
 }
 
 impl Group {
@@ -358,6 +415,7 @@ impl Group {
             epochs: VecDeque::new(),
             send_keys: [None, None],
             receive: HashMap::new(),
+            checked: None,
         };
         group.refresh_keys(room, crypto);
         group
@@ -428,7 +486,7 @@ impl Group {
 }
 
 async fn set(conn: &mut SqliteConnection, key: &str, value: &str) -> anyhow::Result<()> {
-    sqlx::query("INSERT INTO heimdall_device (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value")
+    sqlx::query("INSERT INTO hermod_device (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value")
         .bind(key)
         .bind(value)
         .execute(conn)
@@ -438,7 +496,7 @@ async fn set(conn: &mut SqliteConnection, key: &str, value: &str) -> anyhow::Res
 
 async fn get(conn: &mut SqliteConnection, key: &str) -> anyhow::Result<Option<String>> {
     Ok(
-        sqlx::query_scalar("SELECT value FROM heimdall_device WHERE key = ?")
+        sqlx::query_scalar("SELECT value FROM hermod_device WHERE key = ?")
             .bind(key)
             .fetch_optional(conn)
             .await?,
@@ -493,7 +551,7 @@ fn set_unconfirmed(conn: &mut SqliteConnection, room: &str, id: &GroupId) -> any
 
 fn clear_unconfirmed(conn: &mut SqliteConnection, room: &str) -> anyhow::Result<()> {
     block(
-        sqlx::query("DELETE FROM heimdall_device WHERE key = ?")
+        sqlx::query("DELETE FROM hermod_device WHERE key = ?")
             .bind(format!("pending:{room}"))
             .execute(conn),
     )?;
@@ -524,7 +582,7 @@ fn drop_unconfirmed(conn: &mut SqliteConnection, room: &str) {
 /// device's signing key in it, and the frame counters heard in it.
 fn delete_group(conn: &mut SqliteConnection, mls: &mut MlsGroup) {
     let _ = block(
-        sqlx::query("DELETE FROM heimdall_frames WHERE grp = ?")
+        sqlx::query("DELETE FROM hermod_frames WHERE grp = ?")
             .bind(base16ct::lower::encode_string(mls.group_id().as_slice()))
             .execute(&mut *conn),
     );
@@ -596,7 +654,7 @@ fn heard(
 ) -> anyhow::Result<Option<u64>> {
     let counter: Option<i64> = block(
         sqlx::query_scalar(
-            "SELECT counter FROM heimdall_frames WHERE grp = ? AND epoch = ? AND key_id = ?",
+            "SELECT counter FROM hermod_frames WHERE grp = ? AND epoch = ? AND key_id = ?",
         )
         .bind(group)
         .bind(epoch as i64)
@@ -615,7 +673,7 @@ fn keys_heard_from(
     leaf: u64,
 ) -> anyhow::Result<usize> {
     let ids: Vec<i64> = block(
-        sqlx::query_scalar("SELECT key_id FROM heimdall_frames WHERE grp = ? AND epoch = ?")
+        sqlx::query_scalar("SELECT key_id FROM hermod_frames WHERE grp = ? AND epoch = ?")
             .bind(group)
             .bind(epoch as i64)
             .fetch_all(conn),
@@ -638,7 +696,7 @@ fn keep_heard(
 ) -> anyhow::Result<()> {
     block(
         sqlx::query(
-            "INSERT INTO heimdall_frames (grp, epoch, key_id, counter) VALUES (?, ?, ?, ?) \
+            "INSERT INTO hermod_frames (grp, epoch, key_id, counter) VALUES (?, ?, ?, ?) \
              ON CONFLICT (grp, epoch, key_id) DO UPDATE SET counter = MAX(counter, excluded.counter)",
         )
         .bind(group)
@@ -657,7 +715,7 @@ fn prune_heard(conn: &mut SqliteConnection, g: &Group) {
         return;
     };
     let _ = block(
-        sqlx::query("DELETE FROM heimdall_frames WHERE grp = ? AND epoch < ?")
+        sqlx::query("DELETE FROM hermod_frames WHERE grp = ? AND epoch < ?")
             .bind(base16ct::lower::encode_string(g.mls.group_id().as_slice()))
             .bind(oldest as i64)
             .execute(conn),
@@ -700,7 +758,7 @@ fn unwrap_frame(key: &[u8], data: &[u8]) -> Option<Vec<u8>> {
 
 /// What a welcome or move note of `room` sealed in `epoch` is bound to.
 fn note_aad(binding: &str, room: &str, epoch: u64) -> Vec<u8> {
-    heimdall_proto::keys::signed(binding, &[room.as_bytes(), &epoch.to_be_bytes()])
+    hermod_proto::keys::signed(binding, &[room.as_bytes(), &epoch.to_be_bytes()])
 }
 
 /// Seconds since 1970, by this device's clock.
@@ -724,7 +782,7 @@ fn archive(conn: &mut SqliteConnection, room: &str, g: &Group) {
     };
     let kept = block(
         sqlx::query(
-            "INSERT OR IGNORE INTO heimdall_epochs (room, grp, epoch, text, voice, members) \
+            "INSERT OR IGNORE INTO hermod_epochs (room, grp, epoch, text, voice, members) \
              VALUES (?, ?, ?, ?, ?, ?)",
         )
         .bind(room)
@@ -738,7 +796,7 @@ fn archive(conn: &mut SqliteConnection, room: &str, g: &Group) {
     .and_then(|_| {
         block(
             sqlx::query(
-                "UPDATE heimdall_epochs SET ended = ? WHERE room = ? AND ended IS NULL \
+                "UPDATE hermod_epochs SET ended = ? WHERE room = ? AND ended IS NULL \
                  AND NOT (grp = ? AND epoch = ?)",
             )
             .bind(now_secs())
@@ -759,16 +817,14 @@ fn prune_archive(conn: &mut SqliteConnection, windows: (Duration, Duration)) {
     let text = now - windows.0.as_secs().min(i64::MAX as u64 / 2) as i64;
     let voice = now - windows.1.as_secs().min(i64::MAX as u64 / 2) as i64;
     let pruned = block(
-        sqlx::query(
-            "UPDATE heimdall_epochs SET text = NULL WHERE ended IS NOT NULL AND ended <= ?",
-        )
-        .bind(text)
-        .execute(&mut *conn),
+        sqlx::query("UPDATE hermod_epochs SET text = NULL WHERE ended IS NOT NULL AND ended <= ?")
+            .bind(text)
+            .execute(&mut *conn),
     )
     .and_then(|_| {
         block(
             sqlx::query(
-                "UPDATE heimdall_epochs SET voice = NULL WHERE ended IS NOT NULL AND ended <= ?",
+                "UPDATE hermod_epochs SET voice = NULL WHERE ended IS NOT NULL AND ended <= ?",
             )
             .bind(voice)
             .execute(&mut *conn),
@@ -779,9 +835,9 @@ fn prune_archive(conn: &mut SqliteConnection, windows: (Duration, Duration)) {
         // as many epochs back as text still opens: it says who sent what.
         block(
             sqlx::query(
-                "DELETE FROM heimdall_epochs WHERE text IS NULL AND voice IS NULL AND epoch + ? < \
-                 (SELECT MAX(e.epoch) FROM heimdall_epochs e \
-                  WHERE e.room = heimdall_epochs.room AND e.grp = heimdall_epochs.grp)",
+                "DELETE FROM hermod_epochs WHERE text IS NULL AND voice IS NULL AND epoch + ? < \
+                 (SELECT MAX(e.epoch) FROM hermod_epochs e \
+                  WHERE e.room = hermod_epochs.room AND e.grp = hermod_epochs.grp)",
             )
             .bind(TEXT_EPOCHS as i64)
             .execute(&mut *conn),
@@ -808,7 +864,7 @@ fn archived(conn: &mut SqliteConnection, room: &str, epoch: u64) -> Vec<Archived
     type Row = (Option<Vec<u8>>, Option<Vec<u8>>, String, Option<i64>);
     let rows: Vec<Row> = block(
         sqlx::query_as(
-            "SELECT text, voice, members, ended FROM heimdall_epochs WHERE room = ? AND epoch = ?",
+            "SELECT text, voice, members, ended FROM hermod_epochs WHERE room = ? AND epoch = ?",
         )
         .bind(room)
         .bind(epoch as i64)
@@ -835,7 +891,7 @@ fn archived_members(
 ) -> (Vec<Member>, Option<i64>) {
     let row: Option<(String, Option<i64>)> = block(
         sqlx::query_as(
-            "SELECT members, ended FROM heimdall_epochs WHERE room = ? AND grp = ? AND epoch = ?",
+            "SELECT members, ended FROM hermod_epochs WHERE room = ? AND grp = ? AND epoch = ?",
         )
         .bind(room)
         .bind(group)
@@ -911,10 +967,12 @@ fn external_join<P: OpenMlsProvider>(
     info: openmls::messages::group_info::VerifiableGroupInfo,
     credential: CredentialWithKey,
     signer: &SignatureKeyPair,
+    note: &[u8],
 ) -> anyhow::Result<(MlsGroup, CommitMessageBundle)> {
     // The storage's errors differ by provider: said with Debug.
     let (mut mls, bundle) = MlsGroup::external_commit_builder()
         .with_config(join_config())
+        .with_aad(note.to_vec())
         .skip_lifetime_validation()
         .build_group(provider, info, credential)
         .map_err(|e| anyhow!("the GroupInfo does not do: {e:?}"))?
@@ -1050,16 +1108,16 @@ fn text_ratchet() -> SenderRatchetConfiguration {
 /// membership's signing key in this one room.
 #[derive(Serialize, Deserialize)]
 struct Membership {
-    #[serde(with = "serde_with::As::<heimdall_proto::B64>")]
+    #[serde(with = "serde_with::As::<hermod_proto::B64>")]
     identity_key: Vec<u8>,
     cert: DeviceCert,
-    #[serde(with = "serde_with::As::<heimdall_proto::B64>")]
+    #[serde(with = "serde_with::As::<hermod_proto::B64>")]
     signature: Vec<u8>,
 }
 
 impl Membership {
     fn signed_message(room: &str, leaf_key: &[u8]) -> Vec<u8> {
-        heimdall_proto::keys::signed("group member", &[room.as_bytes(), leaf_key])
+        hermod_proto::keys::signed("group member", &[room.as_bytes(), leaf_key])
     }
 }
 
@@ -1072,10 +1130,10 @@ pub struct Member {
     /// `name@domain`, lower case.
     pub address: String,
     pub device: String,
-    #[serde(with = "serde_with::As::<heimdall_proto::B64>")]
+    #[serde(with = "serde_with::As::<hermod_proto::B64>")]
     pub identity_key: Vec<u8>,
     /// The device's own signing key, from its certificate.
-    #[serde(with = "serde_with::As::<heimdall_proto::B64>")]
+    #[serde(with = "serde_with::As::<hermod_proto::B64>")]
     pub device_key: Vec<u8>,
     /// Its place in the group.
     pub leaf: u32,
@@ -1091,7 +1149,7 @@ impl Member {
     /// Checks a note this member's device signed for `room` with
     /// [`Device::sign`].
     pub fn verify(&self, room: &str, message: &[u8], signature: &[u8]) -> bool {
-        heimdall_proto::keys::verify(&self.device_key, &signed_note(room, message), signature)
+        hermod_proto::keys::verify(&self.device_key, &signed_note(room, message), signature)
     }
 
     /// Reads and checks a group member. `None` if anything does not check out.
@@ -1116,7 +1174,7 @@ impl Member {
             serde_json::from_slice(credential.serialized_content()).ok()?;
         let cert = &membership.cert;
         if !cert.verify(&membership.identity_key)
-            || !heimdall_proto::keys::verify(
+            || !hermod_proto::keys::verify(
                 &cert.key,
                 &Membership::signed_message(room, leaf_key),
                 &membership.signature,
@@ -1151,7 +1209,7 @@ fn check_commit(
             (Proposal::Remove(_), Sender::Member(_))
             | (Proposal::ExternalInit(_), Sender::NewMemberCommit) => {}
             (other, _) => bail!(
-                "a commit with a {:?} proposal, which Heimdall devices never make",
+                "a commit with a {:?} proposal, which Hermod devices never make",
                 other.proposal_type()
             ),
         }
@@ -1161,6 +1219,18 @@ fn check_commit(
             let member = mls
                 .member_at(*leaf)
                 .ok_or_else(|| anyhow!("a commit from an empty place in the group"))?;
+            // A member's commit renews the keys of its maker's place.
+            // It never changes whose place that is: MLS lets a commit
+            // put another credential and signing key there, which
+            // would bring a device into the group that never joined,
+            // under any account, with no join for the members' devices
+            // to judge.
+            if let Some(after) = staged.update_path_leaf_node()
+                && (*after.credential() != member.credential
+                    || after.signature_key().as_slice() != member.signature_key.as_slice())
+            {
+                bail!("a commit that hands its maker's place in the group to another device");
+            }
             Some(Member::check(room, &member).ok_or_else(|| {
                 anyhow!("a commit from a member whose certificate does not check out")
             })?)
@@ -1202,7 +1272,60 @@ fn check_commit(
 }
 
 fn signed_note(room: &str, message: &[u8]) -> Vec<u8> {
-    heimdall_proto::keys::signed("note", &[room.as_bytes(), message])
+    hermod_proto::keys::signed("note", &[room.as_bytes(), message])
+}
+
+/// What an epoch mark starts with, before what the room's key seals
+/// ([`Device::seal_epoch_mark`]).
+const EPOCH_MARK: &[u8] = b"HEM1";
+
+/// How old an epoch mark may be, in seconds, either way.
+pub const EPOCH_MARK_SECONDS: u64 = 300;
+
+/// What a device sees of a room's group, as it tells the other members.
+#[derive(Serialize, Deserialize)]
+struct EpochMark {
+    epoch: u64,
+    /// A hash of the epoch's authenticator, not the authenticator: a
+    /// public channel's room key is known to its server.
+    #[serde(with = "serde_with::As::<hermod_proto::B64>")]
+    authenticator: Vec<u8>,
+    /// When it was made, seconds since 1970.
+    at: u64,
+    /// The signing key of the device that made it.
+    #[serde(with = "serde_with::As::<hermod_proto::B64>")]
+    device_key: Vec<u8>,
+    #[serde(with = "serde_with::As::<hermod_proto::B64>")]
+    signature: Vec<u8>,
+}
+
+impl EpochMark {
+    fn signed_message(room: &str, epoch: u64, authenticator: &[u8], at: u64) -> Vec<u8> {
+        hermod_proto::keys::signed(
+            "epoch mark",
+            &[
+                room.as_bytes(),
+                &epoch.to_be_bytes(),
+                authenticator,
+                &at.to_be_bytes(),
+            ],
+        )
+    }
+}
+
+/// What another member's epoch mark says, against this device's own
+/// group ([`Device::open_epoch_mark`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GroupView {
+    /// The same epoch and the same group.
+    Same,
+    /// The same epoch number, and another group: the two were given
+    /// different changes for it. Each epoch's keys come from the one
+    /// before, so they no longer understand each other.
+    Split,
+    /// Another epoch: one of the two has not caught up yet, which says
+    /// nothing.
+    OtherEpoch,
 }
 
 /// This app install's encryption state for one account.
@@ -1228,6 +1351,8 @@ pub struct Device {
     groups: HashMap<String, Group>,
     /// Removals by other accounts' devices, for the app to look into.
     removals: Vec<Removal>,
+    /// Devices that came into a group, for the app to look into.
+    joins: Vec<Joined>,
     /// How long keys of past epochs are kept for stored history: text,
     /// then voice ([`Device::keep_history_keys`]).
     windows: (Duration, Duration),
@@ -1240,7 +1365,7 @@ pub struct KeyStoreInUse;
 
 impl std::fmt::Display for KeyStoreInUse {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("this account is open in another Heimdall app")
+        f.write_str("this account is open in another Hermod app")
     }
 }
 
@@ -1325,6 +1450,11 @@ pub enum OpenError {
     /// A text message this device sent itself. MLS does not let a device
     /// open its own messages: it knows what it sent.
     Own,
+    /// A note or audio frame that opened, and that the app then said its
+    /// sender did not make: a note that the member whose place sealed it
+    /// did not sign, or audio from a member who is not the one talking.
+    /// Another member made it. It does not count as heard.
+    NotTheirs,
     /// It does not open: not for this room, turn or kind, from an epoch
     /// whose keys are gone, or tampered with.
     Failed(anyhow::Error),
@@ -1335,6 +1465,7 @@ impl std::fmt::Display for OpenError {
         match self {
             OpenError::Replayed => f.write_str("a frame that was already played, or came too late"),
             OpenError::Own => f.write_str("a message this device sent itself"),
+            OpenError::NotTheirs => f.write_str("a frame that its sender did not make"),
             OpenError::Failed(e) => write!(f, "{e:#}"),
         }
     }
@@ -1343,7 +1474,7 @@ impl std::fmt::Display for OpenError {
 impl std::error::Error for OpenError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
-            OpenError::Replayed | OpenError::Own => None,
+            OpenError::Replayed | OpenError::Own | OpenError::NotTheirs => None,
             OpenError::Failed(e) => Some(e.as_ref()),
         }
     }
@@ -1511,6 +1642,15 @@ impl Device {
                     options = options.pragma("key", cipher_pragma(key).to_string());
                 }
                 let opened = options
+                    // The key is a statement too, and sqlx logs
+                    // statements: each one at debug level, and one
+                    // that takes over a second as a warning. Opening a
+                    // store that another app holds takes two. The key
+                    // never goes into a log, so none of this
+                    // connection's statements do. (sqlx keeps the key
+                    // as text for as long as the options live: it
+                    // takes a pragma no other way.)
+                    .disable_statement_logging()
                     // One app at a time: the lock is taken at the first
                     // write below and held until the store is closed.
                     .locking_mode(SqliteLockingMode::Exclusive)
@@ -1539,7 +1679,7 @@ impl Device {
                     Err(e) if locked(&e) => return Err(KeyStoreInUse.into()),
                     other => other.with_context(|| {
                         format!(
-                            "the key store {} does not open with this device's key: it was made by an older Heimdall, or its key was lost",
+                            "the key store {} does not open with this device's key: it was made by an older Hermod, or its key was lost",
                             path.display()
                         )
                     })?,
@@ -1555,23 +1695,25 @@ impl Device {
         Storage::new(&mut conn)
             .run_migrations()
             .context("preparing the key store")?;
-        sqlx::query("CREATE TABLE IF NOT EXISTS heimdall_device (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
-            .execute(&mut conn)
-            .await?;
+        sqlx::query(
+            "CREATE TABLE IF NOT EXISTS hermod_device (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
+        )
+        .execute(&mut conn)
+        .await?;
         match get(&mut conn, "format").await? {
             Some(format) if format == STORE_FORMAT => {}
             None if get(&mut conn, "id").await?.is_none() => {
                 set(&mut conn, "format", STORE_FORMAT).await?;
             }
             _ => bail!(
-                "this key store was made by an older Heimdall and cannot be used: delete it and link this device again"
+                "this key store was made by an older Hermod and cannot be used: delete it and link this device again"
             ),
         }
         // The highest frame counter opened with each audio key, by group,
         // epoch and SFrame key id, so a frame never plays twice, not even
         // after a restart.
         sqlx::query(
-            "CREATE TABLE IF NOT EXISTS heimdall_frames (grp TEXT NOT NULL, epoch INTEGER NOT NULL, \
+            "CREATE TABLE IF NOT EXISTS hermod_frames (grp TEXT NOT NULL, epoch INTEGER NOT NULL, \
              key_id INTEGER NOT NULL, counter INTEGER NOT NULL, PRIMARY KEY (grp, epoch, key_id))",
         )
         .execute(&mut conn)
@@ -1583,7 +1725,7 @@ impl Device {
         // epoch ended. With the members of the epoch, to say who sealed
         // what. See [`Device::keep_history_keys`].
         sqlx::query(
-            "CREATE TABLE IF NOT EXISTS heimdall_epochs (room TEXT NOT NULL, grp TEXT NOT NULL, \
+            "CREATE TABLE IF NOT EXISTS hermod_epochs (room TEXT NOT NULL, grp TEXT NOT NULL, \
              epoch INTEGER NOT NULL, text BLOB, voice BLOB, members TEXT NOT NULL, \
              ended INTEGER, PRIMARY KEY (room, grp, epoch))",
         )
@@ -1663,6 +1805,7 @@ impl Device {
             counters: [MonotonicCounter::default(), MonotonicCounter::default()],
             groups: HashMap::new(),
             removals: Vec::new(),
+            joins: Vec::new(),
             windows,
         })
     }
@@ -1702,7 +1845,7 @@ impl Device {
     /// Forgets the account secret: the account started over elsewhere, so
     /// this device has to be linked again.
     pub async fn clear_secret(&mut self) -> anyhow::Result<()> {
-        sqlx::query("DELETE FROM heimdall_device WHERE key = 'secret'")
+        sqlx::query("DELETE FROM hermod_device WHERE key = 'secret'")
             .execute(&mut self.conn)
             .await?;
         sqlx::query("PRAGMA wal_checkpoint(TRUNCATE)")
@@ -1750,7 +1893,7 @@ impl Device {
     /// A value kept with [`Device::remember`].
     pub async fn recall(&mut self, key: &str) -> anyhow::Result<Option<String>> {
         Ok(
-            sqlx::query_scalar("SELECT value FROM heimdall_device WHERE key = ?")
+            sqlx::query_scalar("SELECT value FROM hermod_device WHERE key = ?")
                 .bind(format!("app:{key}"))
                 .fetch_optional(&mut self.conn)
                 .await?,
@@ -1851,15 +1994,118 @@ impl Device {
         self.group(room).is_some_and(|g| g.pending.is_some())
     }
 
-    /// The group's members whose credentials check out.
+    /// What this device sees of the room's group, for the other members
+    /// to compare with what they see: the epoch, and a hash of that
+    /// epoch's MLS epoch authenticator (RFC 9420, section 8.7), which
+    /// members share only if every change to the group reached them in
+    /// the same order. Signed by this device at `at` (seconds since
+    /// 1970) and sealed with the room's key, not the epoch's: members
+    /// whose groups went different ways no longer share an epoch's keys,
+    /// and they are the ones who must read it.
+    pub fn seal_epoch_mark(&mut self, key: &RoomKey, at: u64) -> Option<Vec<u8>> {
+        let room = key.id();
+        let (epoch, authenticator) = self.epoch_view(&room)?;
+        let signature = self
+            .device_key
+            .sign(&EpochMark::signed_message(&room, epoch, &authenticator, at))
+            .to_bytes()
+            .to_vec();
+        let mark = EpochMark {
+            epoch,
+            authenticator: authenticator.to_vec(),
+            at,
+            device_key: self.device_key(),
+            signature,
+        };
+        let mut sealed = EPOCH_MARK.to_vec();
+        sealed.extend(key.wrap(&serde_json::to_vec(&mark).ok()?));
+        Some(sealed)
+    }
+
+    /// Whether `data`, posted to a room, is shaped like an epoch mark
+    /// ([`Device::seal_epoch_mark`]) and not a sealed note.
+    pub fn is_epoch_mark(data: &[u8]) -> bool {
+        data.starts_with(EPOCH_MARK)
+    }
+
+    /// Opens another member's epoch mark, at `now` (seconds since 1970):
+    /// who made it, whether they see the same group as this device
+    /// does, and when they signed it, by their clock. `None` for one that
+    /// does not open, is not signed by a member of the group as this
+    /// device has it, or is older than [`EPOCH_MARK_SECONDS`].
+    ///
+    /// A mark for another group is a claim that this device cannot
+    /// check: it is not in that group. What it can check is the reverse.
+    /// A text message is signed over the group as its sender has it
+    /// (RFC 9420, section 6.1), so one that opens here with the keys of
+    /// this device's epoch, signed after the mark, shows that its sender
+    /// is in this group, and that the mark was false.
+    pub fn open_epoch_mark(
+        &mut self,
+        key: &RoomKey,
+        data: &[u8],
+        now: u64,
+    ) -> Option<(Member, GroupView, u64)> {
+        let room = key.id();
+        let mark: EpochMark =
+            serde_json::from_slice(&key.unwrap(data.strip_prefix(EPOCH_MARK)?).ok()?).ok()?;
+        if mark.at.abs_diff(now) > EPOCH_MARK_SECONDS {
+            return None;
+        }
+        let member = self
+            .members(&room)
+            .into_iter()
+            .find(|m| m.device_key == mark.device_key)?;
+        let message = EpochMark::signed_message(&room, mark.epoch, &mark.authenticator, mark.at);
+        if !hermod_proto::keys::verify(&member.device_key, &message, &mark.signature) {
+            return None;
+        }
+        let (epoch, authenticator) = self.epoch_view(&room)?;
+        let view = if mark.epoch != epoch {
+            GroupView::OtherEpoch
+        } else if mark.authenticator == authenticator {
+            GroupView::Same
+        } else {
+            GroupView::Split
+        };
+        Some((member, view, mark.at))
+    }
+
+    /// The epoch this device is in and the hash of its authenticator.
+    fn epoch_view(&mut self, room: &str) -> Option<(u64, [u8; 32])> {
+        let g = self.group(room).filter(|g| g.ready())?;
+        let epoch = g.mls.epoch().as_u64();
+        let authenticator = hermod_proto::keys::hashed(
+            "epoch authenticator",
+            &[
+                room.as_bytes(),
+                &epoch.to_be_bytes(),
+                g.mls.epoch_authenticator().as_slice(),
+            ],
+        );
+        Some((epoch, authenticator))
+    }
+
+    /// The group's members whose credentials check out. They are checked
+    /// once an epoch: an app asks at every talk who can hear it, and
+    /// must not keep the talk waiting while it checks a large channel's
+    /// members again.
     pub fn members(&mut self, room: &str) -> Vec<Member> {
-        match self.group(room) {
-            Some(g) if g.mls.is_active() => g
-                .mls
-                .members()
-                .filter_map(|m| Member::check(room, &m))
-                .collect(),
-            _ => Vec::new(),
+        let Some(g) = self.group(room).filter(|g| g.mls.is_active()) else {
+            return Vec::new();
+        };
+        let epoch = g.mls.epoch().as_u64();
+        match &g.checked {
+            Some((of, members)) if *of == epoch => members.clone(),
+            _ => {
+                let members: Vec<Member> = g
+                    .mls
+                    .members()
+                    .filter_map(|m| Member::check(room, &m))
+                    .collect();
+                g.checked = Some((epoch, members.clone()));
+                members
+            }
         }
     }
 
@@ -1884,7 +2130,7 @@ impl Device {
         // The room's last epochs end now: their kept keys go once their
         // windows are over, like any other's.
         let _ = block(
-            sqlx::query("UPDATE heimdall_epochs SET ended = ? WHERE room = ? AND ended IS NULL")
+            sqlx::query("UPDATE hermod_epochs SET ended = ? WHERE room = ? AND ended IS NULL")
                 .bind(now_secs())
                 .bind(room)
                 .execute(&mut self.conn),
@@ -1893,7 +2139,7 @@ impl Device {
         // Who was in its epochs is of no more use without the group.
         let _ = block(
             sqlx::query(
-                "DELETE FROM heimdall_epochs WHERE room = ? AND text IS NULL AND voice IS NULL",
+                "DELETE FROM hermod_epochs WHERE room = ? AND text IS NULL AND voice IS NULL",
             )
             .bind(room)
             .execute(&mut self.conn),
@@ -1994,11 +2240,17 @@ impl Device {
     /// Everything about the GroupInfo is checked before anything changes.
     /// Joining another group than the room's current one keeps the current
     /// one until [`Device::accepted`]; only then is it left behind.
+    ///
+    /// `note` goes into the commit as its authenticated data: this
+    /// device's signature on the commit covers it, and every member reads
+    /// it when it applies the commit ([`Device::take_joins`]). It is
+    /// sealed with the room key like the rest.
     pub fn join(
         &mut self,
         room: &RoomKey,
         epoch: u64,
         group_info: &[u8],
+        note: &[u8],
     ) -> anyhow::Result<Commit> {
         let id = room.id();
         let info = room
@@ -2034,13 +2286,13 @@ impl Device {
             // by one that works, so it is tried on a throwaway store first.
             let (signer, credential) = self.membership(&id)?;
             let scratch = openmls_rust_crypto::OpenMlsRustCrypto::default();
-            external_join(&id, &scratch, info.clone(), credential, &signer)?;
+            external_join(&id, &scratch, info.clone(), credential, &signer, note)?;
             self.forget(&id);
         }
         let (signer, credential) = self.new_signer(&id)?;
         set_unconfirmed(&mut self.conn, &id, &group)?;
         let provider = Provider::new(&mut self.conn, &self.crypto);
-        let (mls, bundle) = match external_join(&id, &provider, info, credential, &signer) {
+        let (mls, bundle) = match external_join(&id, &provider, info, credential, &signer, note) {
             Ok(done) => done,
             Err(e) => {
                 let _ = SignatureKeyPair::delete(
@@ -2194,6 +2446,16 @@ impl Device {
         std::mem::take(&mut self.removals)
     }
 
+    /// The devices that came into groups by the commits applied since
+    /// the last call, each with what it said in its commit and the
+    /// group as it was just before. Every member merges such a commit,
+    /// as with a removal; whether the device should be there (a join
+    /// ticket nobody made, say) is for the app to judge, and
+    /// [`Device::tidy`] takes out whom it turns down.
+    pub fn take_joins(&mut self) -> Vec<Joined> {
+        std::mem::take(&mut self.joins)
+    }
+
     /// The server took our change: the group is now in `epoch`. For a
     /// group we made or joined, it is now the room's group, and the one
     /// the room had before, if another, is left behind for good.
@@ -2267,7 +2529,7 @@ impl Device {
     /// Applies a sealed commit the server passed on, made in `epoch`.
     ///
     /// The commit is checked first, and refused with an error if it does
-    /// more than Heimdall devices ever do: a member's commit may only take
+    /// more than Hermod devices ever do: a member's commit may only take
     /// members out or renew its own keys, and a device joining (an
     /// external commit) may only add itself. Whoever made it must hold a credential that checks out
     /// ([`Member`]). Whether that member *should* be there is for the app to
@@ -2282,6 +2544,7 @@ impl Device {
             crypto,
             windows,
             removals,
+            joins,
             ..
         } = self;
         let Some(g) = Self::load(groups, conn, crypto, &id) else {
@@ -2311,12 +2574,32 @@ impl Device {
             .map_err(|e| anyhow!("not a group message: {e:?}"))?;
         let processed = g.mls.process_message(&provider, message)?;
         let sender = processed.sender().clone();
+        let note = processed.aad().to_vec();
         let ProcessedMessageContent::StagedCommitMessage(staged) = processed.into_content() else {
             bail!("expected a commit");
         };
         let removed = check_commit(&id, &g.mls, &sender, &staged)?;
+        // A device that comes in: who it is, what it said, and the group
+        // as it is before it does.
+        let joined = match (&sender, staged.update_path_leaf_node()) {
+            (Sender::NewMemberCommit, Some(leaf)) => {
+                Member::check_credential(&id, leaf.credential(), leaf.signature_key().as_slice(), 0)
+                    .map(|member| Joined {
+                        room: id.clone(),
+                        member,
+                        note,
+                        before: g
+                            .mls
+                            .members()
+                            .filter_map(|m| Member::check(&id, &m))
+                            .collect(),
+                    })
+            }
+            _ => None,
+        };
         g.mls.merge_staged_commit(&provider, *staged)?;
         removals.extend(removed);
+        joins.extend(joined);
         if g.mls.is_active() {
             g.refresh_keys(&id, crypto);
             archive(conn, &id, g);
@@ -2345,20 +2628,38 @@ impl Device {
         self.seal_frame(room, Kind::Audio, &audio_binding(turn), payload)
     }
 
-    /// Opens a note from the room.
-    pub fn decrypt(&mut self, room: &str, data: &[u8]) -> Result<Opened, OpenError> {
-        self.open_frame(room, Kind::Note, NOTE_BINDING, data)
+    /// Opens a note from the room, if `accept` says that the member
+    /// whose place sealed it made it: a note is signed, so that is a
+    /// check of its signature against [`Opened::sender`].
+    ///
+    /// Any member can seal a frame under another member's place. One
+    /// that `accept` turns down does not open
+    /// ([`OpenError::NotTheirs`]), and does not count as heard: it leaves
+    /// no trace in the replay window or in the key store, so the real
+    /// member's notes go on opening.
+    pub fn decrypt(
+        &mut self,
+        room: &str,
+        data: &[u8],
+        accept: impl FnOnce(&Opened) -> bool,
+    ) -> Result<Opened, OpenError> {
+        self.open_frame(room, Kind::Note, NOTE_BINDING, data, accept)
     }
 
     /// Opens one audio frame of a turn from the room. A frame from any
-    /// other turn does not open.
+    /// other turn does not open. Nor does one that `accept` turns down:
+    /// audio is not signed, so that is a check that
+    /// [`Opened::sender`] is the member whose signed note started the
+    /// turn. Such a frame does not count as heard
+    /// ([`Device::decrypt`]).
     pub fn decrypt_audio(
         &mut self,
         room: &str,
         turn: &Turn,
         data: &[u8],
+        accept: impl FnOnce(&Opened) -> bool,
     ) -> Result<Opened, OpenError> {
-        self.open_frame(room, Kind::Audio, &audio_binding(turn), data)
+        self.open_frame(room, Kind::Audio, &audio_binding(turn), data, accept)
     }
 
     /// Seals a text message for the room as an MLS application message
@@ -2458,7 +2759,7 @@ impl Device {
         })
     }
 
-    /// Seals a channel's welcome message ([`heimdall_proto::WelcomeNote`])
+    /// Seals a channel's welcome message ([`hermod_proto::WelcomeNote`])
     /// with the room's notes key of this epoch. Returns the epoch it is
     /// sealed in and the sealed bytes, which name no sender.
     pub fn seal_welcome(&mut self, room: &str, payload: &[u8]) -> anyhow::Result<(u64, Vec<u8>)> {
@@ -2472,7 +2773,7 @@ impl Device {
         self.open_kept_note(room, epoch, WELCOME_BINDING, data)
     }
 
-    /// Seals a channel's move note ([`heimdall_proto::MoveNote`]) with the
+    /// Seals a channel's move note ([`hermod_proto::MoveNote`]) with the
     /// room's notes key of this epoch, for the group as it is now. Returns
     /// the epoch and the sealed bytes.
     pub fn seal_move(&mut self, room: &str, payload: &[u8]) -> anyhow::Result<(u64, Vec<u8>)> {
@@ -2673,7 +2974,7 @@ impl Device {
     /// gone from this device.
     pub fn drop_history_keys(&mut self, room: &str) {
         let _ = block(
-            sqlx::query("DELETE FROM heimdall_epochs WHERE room = ?")
+            sqlx::query("DELETE FROM hermod_epochs WHERE room = ?")
                 .bind(room)
                 .execute(&mut self.conn),
         );
@@ -2733,6 +3034,7 @@ impl Device {
         kind: Kind,
         binding: &[u8],
         data: &[u8],
+        accept: impl FnOnce(&Opened) -> bool,
     ) -> Result<Opened, OpenError> {
         let Device {
             groups,
@@ -2762,10 +3064,39 @@ impl Device {
             return Err(anyhow!("a frame counter out of range").into());
         }
         let group = base16ct::lower::encode_string(g.mls.group_id().as_slice());
-        // A key is kept only once a frame opened with it, so frames with
-        // made-up key ids cannot fill the cache.
-        let (media, newest) = match g.receive.get_mut(&(epoch, key_id)) {
-            Some(known) => known.open(&frame)?,
+        // Who sent it, from its place in the group in the frame's epoch.
+        let sender = u32::try_from(mls_id.member_index())
+            .ok()
+            .and_then(|leaf| keys.members.get(&leaf))
+            .cloned();
+        // A frame of an epoch that is over is marked so, as stored ones
+        // are: whoever kept that epoch's keys could have sealed it since.
+        let ended = (epoch != g.mls.epoch().as_u64()).then(|| {
+            archived(conn, room, epoch)
+                .iter()
+                .filter_map(|a| a.ended)
+                .max()
+                .unwrap_or_else(now_secs)
+        });
+        // What the frame holds, once it opens: handed to `accept`
+        // before anything counts it as heard.
+        let mut opened = None;
+        let accept = |media: &MediaFrame| {
+            let frame = Opened {
+                payload: media.payload().to_vec(),
+                sender,
+                ended,
+                counter,
+            };
+            let accepted = accept(&frame);
+            opened = Some(frame);
+            accepted
+        };
+        // A key is kept only once a frame opened with it and was
+        // accepted, so frames with made-up key ids cannot fill the
+        // cache.
+        let (_, newest) = match g.receive.get_mut(&(epoch, key_id)) {
+            Some(known) => known.open(&frame, accept)?,
             None => {
                 // Not heard from in this run, or dropped from memory: the
                 // key store has the highest counter heard with this key
@@ -2784,7 +3115,7 @@ impl Device {
                     key_id,
                     floor,
                 );
-                let (media, newest) = known.open(&frame)?;
+                let (media, newest) = known.open(&frame, accept)?;
                 if g.receive.len() >= MAX_RECEIVE_KEYS {
                     // Drop the oldest epoch's first key from memory. Its
                     // highest counter stays in the key store, so its frames
@@ -2801,26 +3132,7 @@ impl Device {
         if newest {
             keep_heard(conn, &group, epoch, key_id, counter)?;
         }
-        // Who sent it, from its place in the group in the frame's epoch.
-        let sender = u32::try_from(mls_id.member_index())
-            .ok()
-            .and_then(|leaf| keys.members.get(&leaf))
-            .cloned();
-        // A frame of an epoch that is over is marked so, as stored ones
-        // are: whoever kept that epoch's keys could have sealed it since.
-        let ended = (epoch != g.mls.epoch().as_u64()).then(|| {
-            archived(conn, room, epoch)
-                .iter()
-                .filter_map(|a| a.ended)
-                .max()
-                .unwrap_or_else(now_secs)
-        });
-        Ok(Opened {
-            payload: media.payload().to_vec(),
-            sender,
-            ended,
-            counter,
-        })
+        opened.ok_or_else(|| anyhow!("a frame that opened was not looked at").into())
     }
 }
 

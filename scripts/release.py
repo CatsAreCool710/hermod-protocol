@@ -1,6 +1,6 @@
-# SPDX-License-Identifier: Apache-2.0
-# Copyright (C) 2026 Heimdall contributors
-"""Prepares a stable release of the Heimdall protocol on dev, as one tagged commit, ready to bring main up to:
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# Copyright 2026 Jeremiah Ticket and the Hermod contributors
+"""Prepares a stable release of the Hermod protocol on dev, as one tagged commit, ready to bring main up to:
 
     python scripts/release.py 0.1.0
     python scripts/release.py 0.1.0 --date 2026-12-20
@@ -17,7 +17,7 @@ notes on dev:
 
 The version is set with `cargo set-version` (cargo-edit) when it's installed, or else with tomlkit
 (pip install tomlkit), which keeps Cargo.toml's comments and layout; Cargo.lock follows with
-`cargo update --workspace`. As Heimdall for Android's tools/release.py.
+`cargo update --workspace`. As Hermod for Android's tools/release.py.
 """
 import argparse
 import datetime
@@ -34,7 +34,7 @@ LOCK = ROOT / "Cargo.lock"
 CHANGELOG = ROOT / "CHANGELOG.md"
 # Whether this script tags the release itself, and the tag's message. Here it does: no workflow
 # publishes the protocol's releases.
-TAG = "Heimdall protocol"
+TAG = "Hermod protocol"
 # The heading of the notes not released yet, on dev: "## [0.1.1] Unreleased", or "## [Unreleased]".
 UNRELEASED = r"^## \[(?:\d+\.\d+\.\d+\] Unreleased|Unreleased\])[ \t]*\n"
 
@@ -184,7 +184,7 @@ def release(version, date):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Prepare a stable release of the Heimdall protocol.")
+    parser = argparse.ArgumentParser(description="Prepare a stable release of the Hermod protocol.")
     parser.add_argument("version", nargs="?", help="the new version, such as 0.1.0")
     parser.add_argument("--next", action="store_true",
                         help="after a release, start the next version's notes on dev")

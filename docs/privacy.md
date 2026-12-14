@@ -1,57 +1,68 @@
 # Privacy design
 
-Heimdall is built so that the people running a server cannot hear what
+Hermod is built so that the people running a server cannot hear what
 is said or read what is kept for you. Audio, text, invitations, your
-lists and your keys are end-to-end encrypted. Like most chat servers,
-the server does know who has an account, which conversations they are
-in and when they talk. This page says what the server keeps and sees,
-and why. [How Heimdall encrypts talk](encryption.md) covers the
-encryption itself.
+lists and your keys are end-to-end encrypted. The server does know who
+has an account, which conversations they are in and when they talk.
+This page says what the server keeps and sees, and why. [How Hermod
+encrypts talk](encryption.md) covers the encryption itself.
 
 ## What the server keeps
 
 | Kept | Why |
 |---|---|
-| Accounts: the name, an OPAQUE record of the password, the server role (Owner, Admin or Moderator), whether it is disabled, and whether it is marked as a bot | To log in, and to know what each account may do. The record is not a hash the server could test guesses against on its own: see [Passwords](#passwords). |
-| A sign-up request's note, and a bot request's description of what the bot does | For the admins who approve them. |
+| Accounts: the name, an OPAQUE record of the password, the server role (Owner, Admin or Moderator) if it has one, and whether it is disabled, suspended, kept out of public channels, local to the server or marked as a bot | To log in, and to hold the account to what the server's staff decided. The record is not a hash the server could test guesses against on its own: see [Passwords](#passwords). |
+| A sign-up that waits for approval, and a request to be marked as a bot: what the person wrote for the staff, and when | For the staff who decide. |
 | Two-step verification, if turned on: the authenticator app's secret, passkeys' public keys and names, and hashes of unused backup codes | To ask for them at login. Off unless the person turns them on. |
 | Logins waiting to be approved with a short code: a hash of the waiting side's secret, the code and the app asking, for up to 15 minutes | So an app or a browser can be let in from another device. |
-| Each device that stays logged in: a hash of its token, the name it gave, when it logged in and when it was last used | So you can see your devices and log one out. |
+| Each device that stays logged in: a hash of its token, the name it gave, when it logged in and when it was last used, and its push endpoint if it asked for notifications about the inbox | So you can see your devices and log one out, and to wake a device for the inbox. |
 | Each account's public identity key, its devices' certificates and its signed device list | So others can find a person's devices and check them. The list is kept as the account signed it; the server cannot change it. |
-| Each account's vault: one encrypted blob | Contacts, channels, verification, status, display name, profile key, and each conversation's Mute notifications, Mute voice, volume, pin and read-aloud settings. Only the account's own devices can read it. |
+| Each account's vault: one encrypted blob | Contacts, channels, the keys and join tickets of invite-only channels, verification, status, display name, profile key, and each conversation's **Mute notifications**, **Mute voice**, volume, pin and read-aloud settings. It also holds whom your devices turned down in each invite-only channel: the accounts whose join they refused, each by address and identity key, up to 256 for a channel, until the account is out of the channel's encrypted group. So a refused account stays out after a device reconnects. Only the account's own devices can read the vault. |
 | Each account's profile: one sealed blob | The display name and status message, sealed with the account's profile key, which only its contacts and the members of its conversations get. The server hands it out with the account's keys but cannot open it. It sees when it changes, and its size, rounded up to 512 bytes. |
 | Each account's recovery copy: the account secret sealed with the recovery key | To get back in without another device. The server cannot open it. |
-| Each account's inbox: sealed notes, for up to 30 days | Contact requests and channel invitations. The server sees who sent them, not what they say. |
-| Channels: public channels' names, who made each channel, and each channel's signed staff lists (addresses, identity keys and levels) and signed rules | The public channel directory, the owners' limit on channels per account, and channel moderation. The rules list banned addresses. The staff lists say who has which level, and which staff member signed each change. |
-| Accounts that opened each channel in the last 30 days, with the last time only | For the owners' limit on members per channel, and for the staff's list of channels. Older ones are forgotten. |
-| Accounts the server's moderators keep out of a channel, and blocked channel names | Server moderation. |
-| Reports to the server's moderators: who sent each, whom it is about, the room, the channel's name if public, the reason and any copy of what was said, at most the newest 1,000, until a moderator dismisses them | So the server's staff can act. The copy is plain text, not the signed message, so it proves nothing. |
-| In memory only, while connected: which accounts have which rooms open | To pass conversations on, and to keep banned accounts out of channels. Never stored or logged, and gone when they disconnect. |
-| Rooms: an id, an encrypted MLS group, its encrypted commits (for 30 days), and whether it can be closed | A conversation. Stored without its members' names. |
+| Each account's inbox: sealed notes, for up to 30 days | Contact requests and channel invitations. The server sees who sent them, not what they say. For a note from another server, it keeps that server's domain with the note, so the notes can go when its operator blocks that server. |
+| Each account's block list: addresses and domains | The people and servers the account takes no notes from. The server drops their notes. They are not told. |
+| Where federation is on: what other servers publish of the accounts looked up on them | The identity key, device certificates, signed device list and sealed profile of each account on another server that someone here looked up, so an older device list is never handed out. Not who looked. Deleted 30 days after the last lookup. |
+| Channel names, and for each channel: the signed lists of its staff (Owners, Admins and Moderators: their addresses and identity keys) and the signed rules | The public channel directory and its moderation. The rules list banned addresses. The staff lists say who has which role, and which staff member signed each change. |
+| For each channel: the accounts that opened it, each with the last time, and the account that made it | To hold a channel to its number of members and an account to its number of channels, and to know who needs a join ticket for an invite-only channel. An account counts for 30 days after it last opened a channel, and stays a member of an invite-only channel for 365 days. It is deleted when the account leaves the channel for good. An account on another server is kept by its address. |
+| Accounts the server's staff keep out of each channel, and blocked channel names | Server moderation. |
+| Reports: who reported whom or which channel, in which conversation, what kind of thing happened, the note and the items the reporter chose, at most the newest 1,000 with their contents | For the server's staff. A report's contents are kept for a limited time after it is resolved, and deleted at once if it is withdrawn. A summary without them is kept longer. |
+| Staff actions: who did what to which account or channel, when, and the reason | The server's record of what its staff did. Kept as long as the operator set. |
+| Warnings not yet given, suspensions and restrictions of accounts, and suspensions of channels | To enforce them. A warning is deleted once one of the account's apps has it. |
+| In memory only, while connected: which accounts have which rooms open | To pass conversations on, and to keep banned accounts out of channels. Never logged. For a room of two contacts, it is never stored either, and it is gone when they disconnect. |
+| Rooms: an id, an encrypted MLS group, its encrypted commits (for 30 days), and whether it can be closed | A conversation. The room itself is stored without its members' names. For a channel, the row above on who opened it says who its members are. |
 | Room watches: a random name and a push endpoint | To wake a phone when someone talks. Stored without the account. |
 | Stored history: each room's sealed text and voice messages, with when, how long, how big, the epoch, and the hash of a deletion token | So devices that were away can catch up. The server cannot open them, does not store who sent them, and cannot work it out from what it stores (see [Stored history](#stored-history)). Kept only as long as the server's, the conversation's and, for contacts, both people's settings allow, then deleted. |
 | How long each person wants contact conversations kept, if they chose: the account, the room and the setting | The shorter of the two people's choices counts. Stored only for someone who changed it, and it links them to that room. |
 | Each account's own history setting, and the last announcement it was shown | What it is given of stored history, and which announcements it has not been shown yet. |
-| Announcements and the message of the day | From the server's admins to everyone. Announcements are kept 7 days by default. |
+| Announcements and the message of the day | From the server's Admins to everyone. Announcements are kept 7 days by default. |
 | Server invitations: a hash of each code, who made it, uses left and when it expires | To let someone sign up when sign-ups are closed. The code itself is not stored, and nothing records who signed up with which invitation. |
+| Join tickets of invite-only channels: a hash of each ticket, the public half of its key, the record its maker signed, who made it, its label, when it ends and its uses | To let a new member in. The server never has the ticket itself. |
+| For each member who joined with a ticket: the ticket's signed record and what the member's device signed to join | So the channel's members can check both. For a guest, also when the pass ends. For one who joined with a listen-only ticket, that it did. |
+| Invite-only channels on the public list: the name and the description the Owner gave | To show the list. |
+| Requests to join a listed channel: the asker's address, the time and the request's token | To show them to the channel's Admins and Owners. Kept until one of them deals with the request, 30 days at most, and then for a day more that it was dealt with. |
+| Contact tickets: a hash of each, its label, when it ends, its uses, and which senders used it | To check a contact link when the account's device asks. |
+| Where federation is on: this server's signing keys, the servers it talks to or blocks, the rooms it follows on other servers, the servers that follow its rooms, and what waits to be delivered to each server | To talk to other servers. |
+| Apps registered to log in for people: each app's name, website and redirect addresses, and a hash of its secret if it has one | For logging in through the browser (see [Logging in](login.md)). |
 
-The server does not store contact lists, which channels an account
-follows beyond the last 30 days of opening them, or who said what. Your
-lists live in your sealed vault, and stored history does not name its
-senders. While you are connected, the server knows which rooms you have
-open, and so who you talk with.
+The server does not store contact lists or who said what. Your lists
+live in your sealed vault, and stored history does not name its
+senders. The server does keep which accounts are members of which
+channel, and which account made a channel (see the table). While you
+are connected, the server also knows which rooms you have open, and so
+who you talk with.
 
 Logs hold logins and errors, never conversations. By default
 (`[logging] addresses = "failures"`) a client's IP address is logged only
 for failed logins, for tools that block repeated failures. `"none"` drops
-even that, and `"all"` logs every login's address. Rooms are never
-logged, and the server's sample reverse proxy configuration turns off
-its access log for the WebSocket.
+even that, and `"all"` logs the address of every login and sign-up. Rooms
+are never logged, and the server's sample reverse proxy configuration
+turns off its access log for the WebSocket.
 
 Each app keeps its own diagnostic log on the device only, never with
-keys, passwords or audio. In the desktop app it is set in File, Settings,
-Diagnostics: Off, Normal, Detailed, or Everything until Heimdall next
-starts.
+keys, passwords or audio. In the desktop app, you set it in **File** >
+**Settings** > **Diagnostics**: **Off**, **Normal**, **Detailed**, or
+**Everything until Hermod next starts**.
 
 ## Passwords
 
@@ -79,14 +90,6 @@ group changes, presence, talking and audio. Rooms open on it by proving
 the room's key (see [Rooms](#rooms)), and the server knows whose
 connection it is.
 
-Earlier versions kept conversations on a second, anonymous connection,
-let in with blind one-time passes, so the server could not tell who
-talks to whom. That was dropped. It made bans and abuse handling nearly
-impossible. It protected little for public channels, which anyone can
-join, the operator included. And it still leaked through IP addresses
-and timing without an anonymizing relay. What is said stays end-to-end
-encrypted either way.
-
 ## Identity and devices
 
 - Each account has an **account secret** (32 random bytes) made by its
@@ -106,24 +109,25 @@ encrypted either way.
   conversations or bring one back. Apps remember the newest version they
   saw for each contact and refuse an older list.
 - **Adding a device**: log in on the new device. It shows an 8-digit
-  code. On a device you already use, choose File, Link a device, and type
-  the code. The two run SPAKE2 over the server with that code, and the
-  old device sends the account secret encrypted with the key they agree
-  on. The server only passes the messages on. Without the code it gets
-  one guess at most, and a wrong guess shows as a failed link.
+  code. On a device you already use, choose **File** > **Link a
+  device**, and type the code. The two devices run SPAKE2 over the
+  server with that code, and the old device sends the account secret
+  encrypted with the key they agree on. The server only passes the
+  messages on. Without the code it gets one guess at most, and a wrong
+  guess shows as a failed link.
 - **Recovery key**: twelve words, shown once when the account is made,
-  and again whenever you create a new one (File, Account, Keys and
-  devices, Create a new recovery key). Typed on a new device, they
-  restore the account secret from a sealed copy the server keeps but
-  cannot open. Keep them private: they do the same for anyone.
-- **Lost or stolen device**: on a device you still have, choose File,
-  Account, Keys and devices, Change keys and unlink other devices. A new
-  account secret is made, and your lists are kept, sealed with it. Every
-  other device and browser is logged out and must be linked again. A new
-  recovery key is made, since the old one may be with the lost device.
-  Contacts are told your keys changed.
-- **No other device and no recovery key**: choose Start over with new
-  keys, on the same page. A new account secret is made. Contacts and
+  and again whenever you create a new one (**File** > **Account** >
+  **Keys and devices** > **Create a new recovery key**). Typed on a new
+  device, they restore the account secret from a sealed copy the server
+  keeps but cannot open. Keep them private: they do the same for anyone.
+- **Lost or stolen device**: on a device you still have, choose
+  **File** > **Account** > **Keys and devices** > **Change keys and
+  unlink other devices**. A new account secret is made, and your lists
+  are kept, sealed with it. Every other device and browser is logged out
+  and must be linked again. A new recovery key is made, since the old
+  one may be with the lost device. Contacts are told your keys changed.
+- **No other device and no recovery key**: choose **Start over with new
+  keys**, on the same page. A new account secret is made. Contacts and
   channels in the old vault are gone, and your contacts are told your
   keys changed, so your safety words change.
 - **Logging out** for good deletes the device's keys, its history and
@@ -145,6 +149,14 @@ encrypted either way.
 - The invitation is sealed to their inbox key (a `crypto_box` sealed box)
   and signed with your identity key. The server sees who left a note for
   whom, not what it says.
+- A contact may be on another server, where both servers have federation
+  on. Your server asks theirs for their keys, without saying who asks,
+  and passes your invitation on with your address. Their server sees
+  that you left a note for them, as yours does. The invitation names the
+  server that hosts the conversation, the server of whoever added first,
+  inside what you sign.
+- You can block a person, or everyone on another server. Your server
+  then drops their notes. It keeps the list to do so. They are not told.
 - When they add you back, they join the room. Once both have, you can
   talk. If both of you add each other at the same moment, the room with
   the smaller id wins on both sides.
@@ -178,7 +190,7 @@ encrypted either way.
   the members of each conversation inside the presence notes sealed for
   its group. So the server knows only the address, and contacts and
   fellow members see the name and message. A device keeps the profiles
-  it opened, so a name still shows while its owner is offline.
+  it opened, so a name still shows while the person is offline.
 - Names and messages are shown as plain text on one line, cut to 64 and
   100 characters, with control characters taken out, as with other text
   that others send.
@@ -210,11 +222,10 @@ A room is one conversation: a channel, or two contacts.
 
 - A **room key** (32 bytes) belongs to each room. For two contacts it is
   random, made by whoever adds first, and passed in the invitation. For
-  a public channel it comes from the channel's name and the server's
-  domain, so anyone with an account can join. Names are normalized first
-  (PRECIS, RFC 8264: case, spacing, and the different ways of writing the
-  same letter), for accounts too, so a name that looks the same is the
-  same.
+  a public channel it comes from the channel's name and domain, so
+  anyone with an account can join. Names are normalized first (PRECIS,
+  RFC 8264: case, spacing, and the different ways of writing the same
+  letter), for accounts too, so a name that looks the same is the same.
 - From the room key come a **room auth key** (Ed25519) that proves
   knowledge of the key; the **room id** the server knows it by; and the
   **wrapping key** (XChaCha20-Poly1305) that seals every MLS message and
@@ -290,7 +301,7 @@ server can do its job with:
 That is about what is **stored**. While a text or voice message is being
 sent, the server knows which connection it comes from, as it must to pass
 it on (see [What the server sees](#what-the-server-sees)). A server that
-set out to write that down could. Heimdall's server does not, and what
+set out to write that down could. Hermod's server does not, and what
 it stores cannot be used to work it out later.
 
 ## Push notifications
@@ -306,15 +317,19 @@ account's own.
 
 ## Reports
 
-A report is a participant choosing to tell the server's moderators about
-someone. It carries the address of the person reported, the room it
-happened in if any, the reporter's reason, and, if they chose, a copy of
-what was said, typed or copied out as plain text. It is never the signed
-message, so it proves nothing about who said what, to the server or to
-anyone else. The server shows reports to its staff (moderators, admins
-and owners) and keeps them until one dismisses them, at most the newest
-1,000. The person reported is not told. Reports are not end-to-end
-encrypted: the reporter is showing them to the server's staff.
+A report is a participant choosing to tell the server's staff about
+someone or a channel. It carries whom or which channel it is about, the
+conversation it happened in if any, what kind of thing happened, the
+reporter's note, and the items the reporter chose to copy in, as plain
+text or plain audio. It is never the signed message, so it proves
+nothing about who said what, to the server or to anyone else. The server
+shows reports to its staff (Moderators, Admins and Owners). It keeps at
+most the newest 1,000 with their contents, and keeps the contents only
+for a limited time after a report is resolved. The person reported is
+not told. Reports are not end-to-end encrypted: the reporter is showing
+them to the server's staff. [What the server sees](#what-the-server-sees)
+says what else the server keeps, and what another server learns when a
+report is passed on.
 
 ## What the server sees
 
@@ -324,16 +339,89 @@ encrypted: the reporter is showing them to the server's staff.
   when a passkey was last used. Not their password.
 - Who is in which conversation while connected, so who talks with whom,
   and when and for how long someone talks. Who leaves an invitation or
-  contact request for whom.
-- Public channels' names, rules and staff (their addresses, identity keys
-  and levels, and which staff member signed each change of rules or
+  contact request for whom, on this server or from another. Whom each
+  account blocks.
+- Where federation is on: which accounts on other servers its own people
+  look up, and which of its accounts and public channels each other
+  server asks about, but not who there asked.
+- For a conversation with people on other servers: the server that hosts
+  it knows which accounts on which servers have it open, and when each
+  one sends something, as it does for its own accounts. Each other
+  server knows the same of its own people, and that the conversation is
+  hosted there. Every server keeps the stored messages for its own
+  people, sealed. The hosting server holds sealed messages for a server
+  it cannot reach for up to 24 hours, then deletes them. Push
+  subscriptions never leave a device's own server.
+- Warnings, suspensions and restrictions: the text of a warning until
+  the account has it, a suspension's time and reason, and whether an
+  account is kept out of public channels. The server's staff write
+  these. They are not end-to-end encrypted. The server's record of
+  staff actions keeps who did what to which account and when, and the
+  reason, for as long as the operator set.
+- Reports to a channel's staff: the reporter's server and each staff
+  member's server see that a sealed note went from the reporter's
+  account to that staff member's account, and when. They do not see
+  what it says, and cannot tell it from an invitation. The note is not
+  signed. It names the reporter only if the reporter chose that.
+- Reports: who reported whom or which channel, in which conversation,
+  what kind of thing happened, the reporter's note, and the items the
+  reporter chose to copy in: words as plain text, and voice messages as
+  plain audio files where the reporter included the recording. The
+  server's staff see those items and nothing else of the conversation. A
+  report never holds a signed message, a signature or a key, so it
+  proves nothing about who said what. The server keeps what a report
+  held for a limited time after it is resolved, and deletes it at once
+  if the report is withdrawn. It keeps a summary without the contents
+  for longer, to weigh later reports.
+  Where federation is on, a staff member may pass a report on to the
+  server of the reported account or channel, or to the server that
+  hosts the conversation, only if its reporter allowed that. That
+  server then learns whom the report is about, what kind of thing
+  happened, the chosen items, and that the report came from this
+  server. It learns the reporter's address only if the reporter chose
+  that, the note only if the reporter chose that, and the conversation
+  only if it hosts it. It never learns anyone else's address: other
+  people's items read "Another member".
+- Which state of a conversation's encryption each connected device has:
+  devices tell the room so, to notice a split group (see
+  [Noticing a split group](encryption.md#noticing-a-split-group)). For
+  a public channel, the server can read that. It says nothing the
+  server does not know from passing the changes on.
+- Public channels' names, rules and staff (their addresses, identity
+  keys and roles, and which staff member signed each change of rules or
   staff), and who is in them.
-- That an invite-only channel exists, its staff and rules, and who is in
-  it while connected, but not its name. Invitations to it are sealed.
+- That an invite-only channel exists, its staff and rules, and who its
+  members are, but not its name. Invitations to it are sealed.
+  For each join ticket it keeps a hash of the ticket and the public
+  half of the ticket's key, who made it, its label as written, when it
+  ends and how many uses it has left. It never sees the ticket. It
+  learns that a ticket was used to join the room, and by which account,
+  when that account joins. For a guest it also keeps what the guest's
+  device signed to join, until the pass is over: that the account
+  joined the room as a guest, for how long and from when. It hands that
+  to the channel's members, whose devices check it. For a Listener the
+  channel's rules hold a mark made from the account's address, which
+  the server can make for any address it knows. For an account that
+  joined with a listen-only ticket, the server keeps what the account's
+  device signed to join.
   When a channel moves to a new key, the server knows which room it came
   from and went to, so it can tell the two are the same channel.
-- Who made each channel, and which accounts opened each channel in the
-  last 30 days.
+  It learns when an account leaves a channel for good, and then forgets
+  that the account was a member.
+- Who made each channel, and which accounts opened each channel and
+  when, for as long as [What the server keeps](#what-the-server-keeps)
+  says.
+- For an invite-only channel that its Owner put on the public list: the
+  name and the description the Owner gave, which it shows to every
+  account that asks for the list, on this server and on servers it
+  talks to. The channel's key, what is said and written in it, and its
+  welcome message stay unknown to the server. For each request to join
+  it keeps the asker's address and the time, until one of the channel's
+  Admins deals with it or 30 days pass, and then for a day more that a
+  request was dealt with, so the same account does not ask at once
+  again. It is not told whether the asker was let in or declined. It
+  learns of a join when the account opens the channel with its ticket.
+  The asker is not told who the channel's Admins are.
 - When a conversation's stored text and voice messages were sent and how
   big they are, for as long as they are kept (see
   [Stored history](#stored-history)). Live, as with talking, it sees who
