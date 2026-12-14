@@ -3014,7 +3014,7 @@ impl Device {
             .iter()
             .filter_map(|json| serde_json::from_str(json).ok())
             .collect();
-        leaves.sort_by(|a, b| b.at.cmp(&a.at));
+        leaves.sort_by_key(|l| std::cmp::Reverse(l.at));
         for old in leaves.split_off(leaves.len().min(MOST_LEAVES_KEPT)) {
             self.leave_sent(&old.room);
         }
