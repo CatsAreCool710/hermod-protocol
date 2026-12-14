@@ -7,24 +7,24 @@ passkey or another logged-in device is set up.
 ## Passwords: OPAQUE
 
 Every password is checked with OPAQUE (RFC 9807), through the opaque-ke
-library, in `crates/heimdall-opaque`:
+library, in `crates/hermod-opaque`:
 
 - Ciphersuite: ristretto255 for the OPRF and the key exchange, Triple-DH
   with SHA-512, and Argon2id as the key-stretching function, with 19 MiB
   of memory, 2 passes and 1 lane (Argon2 version 0x13). The context string
   is `Heimdall password login, version 1`; the credential identifier is the
   account name's comparison key (PRECIS UsernameCaseMapped, `user_key` in
-  `heimdall-proto`), so every spelling that finds the account reaches its
+  `hermod-proto`), so every spelling that finds the account reaches its
   record.
 - Passwords are 8 to 256 characters. The apps and the web pages check
   that; the server never sees the password to check it.
 - The server has one OPAQUE key, made the first time it starts and kept in
   its database (setting `opaque_server_key`). Back the database up: no
-  password works without that key. `heimdall-server config check` shows
+  password works without that key. `hermod-server config check` shows
   its fingerprint.
 
 The steps, on the WebSocket or QUIC connection (the account messages in
-`heimdall-proto`; OPAQUE messages are base64url):
+`hermod-proto`; OPAQUE messages are base64url):
 
 1. Sign-up: the app sends `signup_start` (name, OPAQUE registration
    request, invitation and note); the server checks the name and the
@@ -69,7 +69,7 @@ the apps.
   with a passkey through the browser (below).
 - **Backup codes**: ten, made when the first second factor is turned on,
   shown once and stored hashed. Each works once, in place of a code.
-  `heimdall-server user second-factor-off NAME` turns everything off for
+  `hermod-server user second-factor-off NAME` turns everything off for
   someone who lost it all.
 
 ## Letting an app in through the browser

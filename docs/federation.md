@@ -2,7 +2,7 @@
 
 How the servers of two domains talk, so that `sam@example.org` and
 `kim@example.net` can be contacts and share channels. The types are in
-`crates/heimdall-proto/src/federation.rs`; this page is a map of them.
+`crates/hermod-proto/src/federation.rs`; this page is a map of them.
 
 Federation is off unless a server's operator turns it on. It has not
 been independently reviewed.
@@ -318,7 +318,7 @@ request says whether those staff may pass it on: `forward`,
 hosts the conversation it happened in, if that is another.
 
 A staff member who decides to pass it on sends `forward_report` with the
-report's `id`, or the operator runs `heimdall-server report forward ID`.
+report's `id`, or the operator runs `hermod-server report forward ID`.
 The server refuses unless the report is open and its reporter set
 `forward`, and passes a report on once. It goes to the server the
 person or channel it is about is on. If that is the reporter's own

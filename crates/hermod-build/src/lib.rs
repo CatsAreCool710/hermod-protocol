@@ -4,7 +4,7 @@
 //! ```text
 //! // build.rs
 //! fn main() {
-//!     heimdall_build::stamp();
+//!     hermod_build::stamp();
 //! }
 //! ```
 //!

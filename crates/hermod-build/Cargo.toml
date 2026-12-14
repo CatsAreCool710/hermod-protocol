@@ -1,5 +1,5 @@
 [package]
-name = "heimdall-build"
+name = "hermod-build"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

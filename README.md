@@ -17,13 +17,13 @@ AI help; see [How Heimdall is made](#how-heimdall-is-made).
 
 ## Layout
 
-- `crates/heimdall-proto`: the wire protocol: messages on the account and
+- `crates/hermod-proto`: the wire protocol: messages on the account and
   rooms, keys and signatures, channel moderation.
-- `crates/heimdall-opaque`: password logins with OPAQUE (RFC 9807), both
+- `crates/hermod-opaque`: password logins with OPAQUE (RFC 9807), both
   sides: the apps and the web pages run the client, the server the rest.
-- `crates/heimdall-build`: names the build a server or app is made from
+- `crates/hermod-build`: names the build a server or app is made from
   (version, commit, protocol commit), for their build scripts.
-- `crates/heimdall-e2ee`: end-to-end encryption for clients: account
+- `crates/hermod-e2ee`: end-to-end encryption for clients: account
   secrets and device linking, MLS groups (RFC 9420), SFrame audio
   (RFC 9605), invites, recovery keys, safety words, sealed profiles
   (display names and status messages) and counting who can hear a

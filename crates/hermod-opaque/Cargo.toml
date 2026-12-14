@@ -1,5 +1,5 @@
 [package]
-name = "heimdall-opaque"
+name = "hermod-opaque"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

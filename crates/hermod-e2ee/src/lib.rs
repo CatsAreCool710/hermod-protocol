@@ -64,7 +64,7 @@ use aes_siv::KeyInit as _;
 use aes_siv::siv::Aes128Siv;
 use anyhow::{Context, anyhow, bail};
 use ed25519_dalek::{Signer, SigningKey};
-use heimdall_proto::DeviceCert;
+use hermod_proto::DeviceCert;
 use openmls::prelude::tls_codec::{Deserialize as _, Serialize as _};
 use openmls::prelude::*;
 use openmls_basic_credential::SignatureKeyPair;
@@ -758,7 +758,7 @@ fn unwrap_frame(key: &[u8], data: &[u8]) -> Option<Vec<u8>> {
 
 /// What a welcome or move note of `room` sealed in `epoch` is bound to.
 fn note_aad(binding: &str, room: &str, epoch: u64) -> Vec<u8> {
-    heimdall_proto::keys::signed(binding, &[room.as_bytes(), &epoch.to_be_bytes()])
+    hermod_proto::keys::signed(binding, &[room.as_bytes(), &epoch.to_be_bytes()])
 }
 
 /// Seconds since 1970, by this device's clock.
@@ -1110,16 +1110,16 @@ fn text_ratchet() -> SenderRatchetConfiguration {
 /// membership's signing key in this one room.
 #[derive(Serialize, Deserialize)]
 struct Membership {
-    #[serde(with = "serde_with::As::<heimdall_proto::B64>")]
+    #[serde(with = "serde_with::As::<hermod_proto::B64>")]
     identity_key: Vec<u8>,
     cert: DeviceCert,
-    #[serde(with = "serde_with::As::<heimdall_proto::B64>")]
+    #[serde(with = "serde_with::As::<hermod_proto::B64>")]
     signature: Vec<u8>,
 }
 
 impl Membership {
     fn signed_message(room: &str, leaf_key: &[u8]) -> Vec<u8> {
-        heimdall_proto::keys::signed("group member", &[room.as_bytes(), leaf_key])
+        hermod_proto::keys::signed("group member", &[room.as_bytes(), leaf_key])
     }
 }
 
@@ -1132,10 +1132,10 @@ pub struct Member {
     /// `name@domain`, lower case.
     pub address: String,
     pub device: String,
-    #[serde(with = "serde_with::As::<heimdall_proto::B64>")]
+    #[serde(with = "serde_with::As::<hermod_proto::B64>")]
     pub identity_key: Vec<u8>,
     /// The device's own signing key, from its certificate.
-    #[serde(with = "serde_with::As::<heimdall_proto::B64>")]
+    #[serde(with = "serde_with::As::<hermod_proto::B64>")]
     pub device_key: Vec<u8>,
     /// Its place in the group.
     pub leaf: u32,
@@ -1151,7 +1151,7 @@ impl Member {
     /// Checks a note this member's device signed for `room` with
     /// [`Device::sign`].
     pub fn verify(&self, room: &str, message: &[u8], signature: &[u8]) -> bool {
-        heimdall_proto::keys::verify(&self.device_key, &signed_note(room, message), signature)
+        hermod_proto::keys::verify(&self.device_key, &signed_note(room, message), signature)
     }
 
     /// Reads and checks a group member. `None` if anything does not check out.
@@ -1176,7 +1176,7 @@ impl Member {
             serde_json::from_slice(credential.serialized_content()).ok()?;
         let cert = &membership.cert;
         if !cert.verify(&membership.identity_key)
-            || !heimdall_proto::keys::verify(
+            || !hermod_proto::keys::verify(
                 &cert.key,
                 &Membership::signed_message(room, leaf_key),
                 &membership.signature,
@@ -1274,7 +1274,7 @@ fn check_commit(
 }
 
 fn signed_note(room: &str, message: &[u8]) -> Vec<u8> {
-    heimdall_proto::keys::signed("note", &[room.as_bytes(), message])
+    hermod_proto::keys::signed("note", &[room.as_bytes(), message])
 }
 
 /// What an epoch mark starts with, before what the room's key seals
@@ -1290,20 +1290,20 @@ struct EpochMark {
     epoch: u64,
     /// A hash of the epoch's authenticator, not the authenticator: a
     /// public channel's room key is known to its server.
-    #[serde(with = "serde_with::As::<heimdall_proto::B64>")]
+    #[serde(with = "serde_with::As::<hermod_proto::B64>")]
     authenticator: Vec<u8>,
     /// When it was made, seconds since 1970.
     at: u64,
     /// The signing key of the device that made it.
-    #[serde(with = "serde_with::As::<heimdall_proto::B64>")]
+    #[serde(with = "serde_with::As::<hermod_proto::B64>")]
     device_key: Vec<u8>,
-    #[serde(with = "serde_with::As::<heimdall_proto::B64>")]
+    #[serde(with = "serde_with::As::<hermod_proto::B64>")]
     signature: Vec<u8>,
 }
 
 impl EpochMark {
     fn signed_message(room: &str, epoch: u64, authenticator: &[u8], at: u64) -> Vec<u8> {
-        heimdall_proto::keys::signed(
+        hermod_proto::keys::signed(
             "epoch mark",
             &[
                 room.as_bytes(),
@@ -2057,7 +2057,7 @@ impl Device {
             .into_iter()
             .find(|m| m.device_key == mark.device_key)?;
         let message = EpochMark::signed_message(&room, mark.epoch, &mark.authenticator, mark.at);
-        if !heimdall_proto::keys::verify(&member.device_key, &message, &mark.signature) {
+        if !hermod_proto::keys::verify(&member.device_key, &message, &mark.signature) {
             return None;
         }
         let (epoch, authenticator) = self.epoch_view(&room)?;
@@ -2075,7 +2075,7 @@ impl Device {
     fn epoch_view(&mut self, room: &str) -> Option<(u64, [u8; 32])> {
         let g = self.group(room).filter(|g| g.ready())?;
         let epoch = g.mls.epoch().as_u64();
-        let authenticator = heimdall_proto::keys::hashed(
+        let authenticator = hermod_proto::keys::hashed(
             "epoch authenticator",
             &[
                 room.as_bytes(),
@@ -2759,7 +2759,7 @@ impl Device {
         })
     }
 
-    /// Seals a channel's welcome message ([`heimdall_proto::WelcomeNote`])
+    /// Seals a channel's welcome message ([`hermod_proto::WelcomeNote`])
     /// with the room's notes key of this epoch. Returns the epoch it is
     /// sealed in and the sealed bytes, which name no sender.
     pub fn seal_welcome(&mut self, room: &str, payload: &[u8]) -> anyhow::Result<(u64, Vec<u8>)> {
@@ -2773,7 +2773,7 @@ impl Device {
         self.open_kept_note(room, epoch, WELCOME_BINDING, data)
     }
 
-    /// Seals a channel's move note ([`heimdall_proto::MoveNote`]) with the
+    /// Seals a channel's move note ([`hermod_proto::MoveNote`]) with the
     /// room's notes key of this epoch, for the group as it is now. Returns
     /// the epoch and the sealed bytes.
     pub fn seal_move(&mut self, room: &str, payload: &[u8]) -> anyhow::Result<(u64, Vec<u8>)> {

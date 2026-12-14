@@ -1,5 +1,5 @@
 [package]
-name = "heimdall-e2ee"
+name = "hermod-e2ee"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -18,7 +18,7 @@ sframe = { version = "2.1.0", default-features = false, features = ["rust-crypto
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 anyhow = "1.0.105"
-heimdall-proto = { path = "../heimdall-proto" }
+hermod-proto = { path = "../hermod-proto" }
 ed25519-dalek = { version = "2.2.0", features = ["rand_core"] }
 crypto_box = { version = "0.9.1", features = ["seal"] }
 chacha20poly1305 = "0.10.1"

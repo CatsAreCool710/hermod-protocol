@@ -6,17 +6,17 @@ end-to-end encrypted push-to-talk system, and very experimental.
 
 ## Layout
 
-- `crates/heimdall-proto`: the messages between apps and servers (serde
+- `crates/hermod-proto`: the messages between apps and servers (serde
   JSON), keys, signed structures (`keys::signed`, tls_codec), channel
   rules and staff (`moderation.rs`).
-- `crates/heimdall-e2ee`: end-to-end encryption on OpenMLS and SFrame:
+- `crates/hermod-e2ee`: end-to-end encryption on OpenMLS and SFrame:
   accounts, devices, rooms, profiles, who can hear.
-- `crates/heimdall-opaque`: OPAQUE password logins (opaque-ke).
-- `crates/heimdall-build`: build-script stamp (vergen-gitcl): HEIMDALL_VERSION,
+- `crates/hermod-opaque`: OPAQUE password logins (opaque-ke).
+- `crates/hermod-build`: build-script stamp (vergen-gitcl): HEIMDALL_VERSION,
   HEIMDALL_BUILD_INFO etc.; dev builds unless HEIMDALL_RELEASE=1.
 - `docs/`: the protocol reference, `encryption.md` and `privacy.md`.
 
-heimdall-server and heimdall-client include this repository as a submodule
+hermod-server and heimdall-client include this repository as a submodule
 at `protocol/`. A change here lands here first, then each of them moves its
 pin; keep the three building together.
 

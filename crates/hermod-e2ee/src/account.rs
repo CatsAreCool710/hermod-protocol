@@ -10,9 +10,9 @@ use chacha20poly1305::aead::{Aead, KeyInit, Payload};
 use chacha20poly1305::{XChaCha20Poly1305, XNonce};
 use crypto_box::{PublicKey as BoxPublic, SecretKey as BoxSecret};
 use ed25519_dalek::{Signer, SigningKey};
-use heimdall_proto::keys::{DeviceEntry, DeviceList, SignedDeviceList, signed};
-use heimdall_proto::moderation::{Policy, Roster, SignedPolicy, SignedRoster};
-use heimdall_proto::{DeviceCert, IdentityInfo, from_b64, to_b64};
+use hermod_proto::keys::{DeviceEntry, DeviceList, SignedDeviceList, signed};
+use hermod_proto::moderation::{Policy, Roster, SignedPolicy, SignedRoster};
+use hermod_proto::{DeviceCert, IdentityInfo, from_b64, to_b64};
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha512};
@@ -21,11 +21,11 @@ use zeroize::Zeroizing;
 
 use crate::profile::ProfileShare;
 
-/// A key derived from a secret ([`heimdall_proto::keys::derive_into`]),
+/// A key derived from a secret ([`hermod_proto::keys::derive_into`]),
 /// wiped from memory when dropped.
 pub(crate) fn derive(secret: &[u8], label: &str) -> Zeroizing<[u8; 32]> {
     let mut out = Zeroizing::new([0u8; 32]);
-    heimdall_proto::keys::derive_into(secret, label, &mut out);
+    hermod_proto::keys::derive_into(secret, label, &mut out);
     out
 }
 
@@ -40,7 +40,7 @@ fn secret_from(plain: Zeroizing<Vec<u8>>) -> anyhow::Result<AccountSecret> {
 
 /// 32 random bytes from the operating system.
 pub fn random32() -> [u8; 32] {
-    heimdall_proto::keys::random_challenge()
+    hermod_proto::keys::random_challenge()
 }
 
 /// Seals with XChaCha20-Poly1305 under a random nonce, which goes in front.
@@ -172,9 +172,9 @@ impl AccountSecret {
     }
 
     /// As a channel admin, signs `action` on a connection whose challenge
-    /// is `challenge` ([`heimdall_proto::keys::channel_admin_message`]).
+    /// is `challenge` ([`hermod_proto::keys::channel_admin_message`]).
     pub fn sign_admin_action(&self, challenge: &[u8], room: &str, action: &str) -> Vec<u8> {
-        let message = heimdall_proto::keys::channel_admin_message(challenge, room, action);
+        let message = hermod_proto::keys::channel_admin_message(challenge, room, action);
         self.identity().sign(&message).to_bytes().to_vec()
     }
 
@@ -182,7 +182,7 @@ impl AccountSecret {
     /// `hub` hosts, at `at`, on a connection of this account's own
     /// server whose challenge is `challenge`. Gives what goes in the
     /// request where the signature does
-    /// ([`heimdall_proto::keys::remote_admin_field`]).
+    /// ([`hermod_proto::keys::remote_admin_field`]).
     pub fn sign_remote_admin_action(
         &self,
         challenge: &[u8],
@@ -191,15 +191,15 @@ impl AccountSecret {
         at: u64,
         action: &str,
     ) -> Vec<u8> {
-        let message = heimdall_proto::keys::remote_channel_admin_message(
+        let message = hermod_proto::keys::remote_channel_admin_message(
             challenge, room, hub, address, at, action,
         );
         let signature = self.identity().sign(&message).to_bytes();
-        heimdall_proto::keys::remote_admin_field(at, &signature)
+        hermod_proto::keys::remote_admin_field(at, &signature)
     }
 
     /// Signs for joining `room` with a join ticket
-    /// ([`heimdall_proto::JoinAccept`]): this account, at `address`,
+    /// ([`hermod_proto::JoinAccept`]): this account, at `address`,
     /// joins at `at` with `ticket`, as a guest for `seconds` if that is
     /// not 0, and as a Listener if `listener`. The ticket signs too,
     /// with the key that follows from it: proof that this device holds
@@ -208,12 +208,12 @@ impl AccountSecret {
         &self,
         room: &str,
         address: &str,
-        ticket: &heimdall_proto::JoinTicket,
+        ticket: &hermod_proto::JoinTicket,
         seconds: u32,
         listener: bool,
         at: u64,
-    ) -> heimdall_proto::JoinAccept {
-        use heimdall_proto::JoinAccept;
+    ) -> hermod_proto::JoinAccept {
+        use hermod_proto::JoinAccept;
         let hash = ticket.hash();
         let message = JoinAccept::signed_message(room, address, &hash, seconds, listener, at);
         let proof = JoinAccept::proof_message(room, address, &hash, seconds, listener, at);
@@ -229,20 +229,20 @@ impl AccountSecret {
     }
 
     /// Signs a join ticket that this account, at `address`, makes for
-    /// `room` at `made`: the ticket's hash ([`heimdall_proto::JoinTicket::hash`]),
-    /// its key ([`heimdall_proto::JoinTicket::key`]) and every term
-    /// ([`heimdall_proto::TicketRecord`]).
+    /// `room` at `made`: the ticket's hash ([`hermod_proto::JoinTicket::hash`]),
+    /// its key ([`hermod_proto::JoinTicket::key`]) and every term
+    /// ([`hermod_proto::TicketRecord`]).
     pub fn sign_ticket(
         &self,
         room: &str,
         address: &str,
         (hash, key): (&[u8], &[u8]),
-        terms: &heimdall_proto::TicketTerms,
+        terms: &hermod_proto::TicketTerms,
         made: u64,
-    ) -> heimdall_proto::TicketRecord {
+    ) -> hermod_proto::TicketRecord {
         let message =
-            heimdall_proto::TicketRecord::signed_message(room, address, (hash, key), terms, made);
-        heimdall_proto::TicketRecord {
+            hermod_proto::TicketRecord::signed_message(room, address, (hash, key), terms, made);
+        hermod_proto::TicketRecord {
             hash: hash.to_vec(),
             key: key.to_vec(),
             label: terms.label.clone(),
@@ -260,7 +260,7 @@ impl AccountSecret {
     /// room `to`, with `version` the version of its rules there, for
     /// members to check against the admins they know.
     pub fn sign_move(&self, from: &str, to: &str, version: u64) -> Vec<u8> {
-        let message = heimdall_proto::keys::channel_move_message(from, to, version);
+        let message = hermod_proto::keys::channel_move_message(from, to, version);
         self.identity().sign(&message).to_bytes().to_vec()
     }
 
@@ -339,8 +339,8 @@ impl AccountSecret {
         channel: Option<&str>,
         maker: Option<&str>,
         profile: Option<&ProfileShare>,
-        ticket: Option<&heimdall_proto::JoinTicket>,
-        request: Option<&heimdall_proto::RequestToken>,
+        ticket: Option<&hermod_proto::JoinTicket>,
+        request: Option<&hermod_proto::RequestToken>,
     ) -> anyhow::Result<Vec<u8>> {
         if !their_keys.verify() {
             bail!("{to}'s published keys do not check out");
@@ -380,18 +380,18 @@ impl AccountSecret {
     pub fn open_channel_report(
         &self,
         sealed: &[u8],
-    ) -> Option<heimdall_proto::report::ChannelReport> {
+    ) -> Option<hermod_proto::report::ChannelReport> {
         let plain = Zeroizing::new(self.inbox().unseal(sealed).ok()?);
-        heimdall_proto::report::ChannelReport::from_bytes(&plain)
+        hermod_proto::report::ChannelReport::from_bytes(&plain)
     }
 
     /// Opens a note from the inbox that says a request to join a channel
     /// was declined ([`seal_join_declined`]). `None` for a note that is
     /// not sealed to this account or is not such a note. Nothing in it
     /// is signed: the app takes it only for a request it still waits on.
-    pub fn open_join_declined(&self, sealed: &[u8]) -> Option<heimdall_proto::JoinDeclined> {
+    pub fn open_join_declined(&self, sealed: &[u8]) -> Option<hermod_proto::JoinDeclined> {
         let plain = Zeroizing::new(self.inbox().unseal(sealed).ok()?);
-        heimdall_proto::JoinDeclined::from_bytes(&plain)
+        hermod_proto::JoinDeclined::from_bytes(&plain)
     }
 
     /// Opens an invitation from the inbox, for this account (`me`). Checks
@@ -407,13 +407,13 @@ impl AccountSecret {
                 .map_err(|_| anyhow!("not sealed to this account"))?,
         );
         let invite: Invite = serde_json::from_slice(&plain)?;
-        if !heimdall_proto::same_address(&invite.to, me) {
+        if !hermod_proto::same_address(&invite.to, me) {
             bail!("an invitation for someone else");
         }
         let room_key = Zeroizing::new(invite.room_key().ok_or_else(|| anyhow!("bad room key"))?);
         let signature = from_b64(&invite.signature).unwrap_or_default();
         if !invite.identity.verify()
-            || !heimdall_proto::keys::verify(
+            || !hermod_proto::keys::verify(
                 &invite.identity.identity_key,
                 &Invite::signed_message(
                     &invite.from,
@@ -434,7 +434,7 @@ impl AccountSecret {
         }
         // The hub is a domain as domains are written, so two devices never
         // read one invitation as naming two servers.
-        if heimdall_proto::validate_domain(&invite.hub).ok().as_deref() != Some(&*invite.hub) {
+        if hermod_proto::validate_domain(&invite.hub).ok().as_deref() != Some(&*invite.hub) {
             bail!("an invitation whose hub is not a domain");
         }
         // Whoever adds first hosts the conversation, so its hub is the
@@ -443,8 +443,8 @@ impl AccountSecret {
         let (from, to) = (address_form(&invite.from), address_form(&invite.to));
         let hub = Some(invite.hub.as_str());
         if invite.channel.is_none()
-            && heimdall_proto::split_address(&from).1 != hub
-            && heimdall_proto::split_address(&to).1 != hub
+            && hermod_proto::split_address(&from).1 != hub
+            && hermod_proto::split_address(&to).1 != hub
         {
             bail!("an invitation to talk on a server that is neither person's");
         }
@@ -486,18 +486,18 @@ pub struct Invite {
     pub profile: Option<ProfileShare>,
     /// For an invite-only channel: a join ticket for `to`, which lets
     /// one account in. For a contact request: a contact ticket of
-    /// `to`'s, from a contact link ([`heimdall_proto::ContactLink`]),
+    /// `to`'s, from a contact link ([`hermod_proto::ContactLink`]),
     /// which `to`'s device has its own server check. Signed with the
     /// rest.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub ticket: Option<heimdall_proto::JoinTicket>,
+    pub ticket: Option<hermod_proto::JoinTicket>,
     /// For an invitation that answers `to`'s request to join the
-    /// channel ([`heimdall_proto::RoomRequest::AskToJoin`]): the token
+    /// channel ([`hermod_proto::RoomRequest::AskToJoin`]): the token
     /// of that request, which the channel's admins were shown. `to`'s
     /// device takes the invitation as the answer only with the token
     /// it made. Signed with the rest.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub request: Option<heimdall_proto::RequestToken>,
+    pub request: Option<hermod_proto::RequestToken>,
     signature: String,
 }
 
@@ -512,8 +512,8 @@ impl Invite {
         channel: Option<&str>,
         maker: Option<&str>,
         profile: Option<&ProfileShare>,
-        ticket: Option<&heimdall_proto::JoinTicket>,
-        request: Option<&heimdall_proto::RequestToken>,
+        ticket: Option<&hermod_proto::JoinTicket>,
+        request: Option<&hermod_proto::RequestToken>,
     ) -> Vec<u8> {
         // Always the same fields, each with its length: an empty channel is
         // none (a channel's name is never empty), so an invitation to talk
@@ -572,7 +572,7 @@ impl std::fmt::Debug for Invite {
 /// in it, or around it, is signed or names its sender.
 pub fn seal_channel_report(
     their_keys: &IdentityInfo,
-    report: &heimdall_proto::report::ChannelReport,
+    report: &hermod_proto::report::ChannelReport,
 ) -> anyhow::Result<Vec<u8>> {
     if !their_keys.verify() {
         bail!("the staff member's published keys do not check out");
@@ -592,7 +592,7 @@ pub fn seal_channel_report(
 /// declined.
 pub fn seal_join_declined(
     their_keys: &IdentityInfo,
-    note: &heimdall_proto::JoinDeclined,
+    note: &hermod_proto::JoinDeclined,
 ) -> anyhow::Result<Vec<u8>> {
     if !their_keys.verify() {
         bail!("the account's published keys do not check out");
@@ -641,8 +641,8 @@ pub const SAFETY_WORDS_EACH: usize = 12;
 /// An address as it is signed, hashed and compared: the name in its
 /// PRECIS comparison form, the domain in lower case.
 pub(crate) fn address_form(address: &str) -> String {
-    let (name, domain) = heimdall_proto::split_address(address);
-    heimdall_proto::address_key(name, domain.unwrap_or(""))
+    let (name, domain) = hermod_proto::split_address(address);
+    hermod_proto::address_key(name, domain.unwrap_or(""))
 }
 
 /// Times the hash is repeated for one person's safety words: it makes
@@ -808,7 +808,7 @@ mod tests {
 
         // One to an invite-only channel carries a join ticket, signed,
         // and no `Debug` shows it.
-        let ticket = heimdall_proto::JoinTicket::random();
+        let ticket = hermod_proto::JoinTicket::random();
         let sealed = kim
             .invite(
                 "kim@a.example",
@@ -1113,12 +1113,12 @@ mod tests {
 
     #[test]
     fn admins_sign_with_their_identity_key() {
-        use heimdall_proto::moderation::{Admin, ChannelState, NextRoster};
+        use hermod_proto::moderation::{Admin, ChannelState, NextRoster};
         let (kim, bo) = (AccountSecret::generate(), AccountSecret::generate());
         let admin = |name: &str, s: &AccountSecret| Admin {
             address: format!("{name}@a.example"),
             key: s.identity_key(),
-            level: heimdall_proto::moderation::Level::Owner,
+            level: hermod_proto::moderation::Level::Owner,
         };
         let first = NextRoster::first("r").roster(vec![admin("kim", &kim)]);
         let mut state = ChannelState::start("r", kim.sign_roster(&first)).unwrap();
@@ -1147,9 +1147,9 @@ mod tests {
         assert_eq!(state.rules_for("r", None), Some(rules));
         // What an admin signs on a connection checks out with their key.
         let action = kim.sign_admin_action(&[4; 32], "r", "talk");
-        assert!(heimdall_proto::keys::verify(
+        assert!(hermod_proto::keys::verify(
             &kim.identity_key(),
-            &heimdall_proto::keys::channel_admin_message(&[4; 32], "r", "talk"),
+            &hermod_proto::keys::channel_admin_message(&[4; 32], "r", "talk"),
             &action
         ));
         // A signed device list opens with the account's key only.
@@ -1171,8 +1171,8 @@ mod tests {
 
     #[test]
     fn a_report_to_channel_staff_opens_only_for_them_and_is_not_signed() {
-        use heimdall_proto::report::{CHANNEL_REPORT, ChannelReport};
-        use heimdall_proto::{ReportCategory, ReportedItem, ReportedKind};
+        use hermod_proto::report::{CHANNEL_REPORT, ChannelReport};
+        use hermod_proto::{ReportCategory, ReportedItem, ReportedKind};
         let kim = AccountSecret::generate();
         let sam = AccountSecret::generate();
         let report = ChannelReport {
@@ -1194,14 +1194,14 @@ mod tests {
             at: 200,
         };
         let sealed = seal_channel_report(&sam.identity_info(), &report).unwrap();
-        assert!(sealed.len() <= heimdall_proto::MAX_NOTE);
+        assert!(sealed.len() <= hermod_proto::MAX_NOTE);
         assert_eq!(sam.open_channel_report(&sealed), Some(report.clone()));
         // A declined request to join is its own kind of note: only the
         // one it is for opens it, and it reads as nothing else.
-        let declined = heimdall_proto::JoinDeclined::new(
+        let declined = hermod_proto::JoinDeclined::new(
             "a.example",
             "General",
-            heimdall_proto::RequestToken::random(),
+            hermod_proto::RequestToken::random(),
         );
         let note = seal_join_declined(&sam.identity_info(), &declined).unwrap();
         assert_eq!(sam.open_join_declined(&note), Some(declined.clone()));

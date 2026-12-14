@@ -1,7 +1,7 @@
 //! Room keys: what a conversation's members share and the server does not.
 
 use ed25519_dalek::{Signer, SigningKey};
-use heimdall_proto::keys::{remote_room_proof_message, room_proof_message};
+use hermod_proto::keys::{remote_room_proof_message, room_proof_message};
 use zeroize::Zeroizing;
 
 use crate::account::{derive, open, random32, seal};
@@ -37,8 +37,8 @@ impl RoomKey {
     /// A public channel's room key: anyone who knows the name can work it out.
     /// A channel on one server only and one that other servers can reach
     /// have different keys for the same name.
-    pub fn for_channel(name: &str, domain: &str, reach: heimdall_proto::Reach) -> RoomKey {
-        RoomKey(heimdall_proto::channel_room_key(name, domain, reach))
+    pub fn for_channel(name: &str, domain: &str, reach: hermod_proto::Reach) -> RoomKey {
+        RoomKey(hermod_proto::channel_room_key(name, domain, reach))
     }
 
     fn part(&self, label: &str) -> Zeroizing<[u8; 32]> {
@@ -47,7 +47,7 @@ impl RoomKey {
 
     /// The id the server knows the room by: a hash of its auth key.
     pub fn id(&self) -> String {
-        heimdall_proto::room_id(&self.auth_key())
+        hermod_proto::room_id(&self.auth_key())
     }
 
     fn auth(&self) -> SigningKey {
@@ -102,7 +102,7 @@ impl RoomKey {
     }
 
     fn info_aad(&self, epoch: u64) -> Vec<u8> {
-        heimdall_proto::keys::signed("group info", &[self.id().as_bytes(), &epoch.to_be_bytes()])
+        hermod_proto::keys::signed("group info", &[self.id().as_bytes(), &epoch.to_be_bytes()])
     }
 
     pub fn unwrap(&self, sealed: &[u8]) -> anyhow::Result<Vec<u8>> {
@@ -116,7 +116,7 @@ mod tests {
 
     #[test]
     fn a_proof_for_a_room_on_another_server_is_bound_to_everything_it_names() {
-        use heimdall_proto::verify_remote_room_proof as verify;
+        use hermod_proto::verify_remote_room_proof as verify;
         let key = RoomKey::random();
         let (auth, id) = (key.auth_key(), key.id());
         let challenge = [7u8; 32];
@@ -180,7 +180,7 @@ mod tests {
         ));
         // Nor is it a proof for the device's own server, or the other
         // way around.
-        assert!(!heimdall_proto::verify_room_proof(
+        assert!(!hermod_proto::verify_room_proof(
             &auth, &challenge, &id, &proof
         ));
         assert!(!verify(
@@ -196,7 +196,7 @@ mod tests {
 
     #[test]
     fn room_keys() {
-        use heimdall_proto::Reach;
+        use hermod_proto::Reach;
         let general = RoomKey::for_channel(" General ", "Example.org", Reach::Local);
         assert_eq!(
             general,
@@ -213,27 +213,27 @@ mod tests {
         // The server works the id out the same way.
         assert_eq!(
             general.id(),
-            heimdall_proto::channel_room_id("General", "example.org", Reach::Local)
+            hermod_proto::channel_room_id("General", "example.org", Reach::Local)
         );
         assert_eq!(
             open.id(),
-            heimdall_proto::channel_room_id("General", "example.org", Reach::Federated)
+            hermod_proto::channel_room_id("General", "example.org", Reach::Federated)
         );
         assert_eq!(
             general.auth_key(),
-            heimdall_proto::keys::room_auth_key(&general.to_bytes())
+            hermod_proto::keys::room_auth_key(&general.to_bytes())
         );
-        assert!(heimdall_proto::valid_room(&general.id()));
-        assert_eq!(general.id(), heimdall_proto::room_id(&general.auth_key()));
+        assert!(hermod_proto::valid_room(&general.id()));
+        assert_eq!(general.id(), hermod_proto::room_id(&general.auth_key()));
         let challenge = [4; 32];
-        assert!(heimdall_proto::verify_room_proof(
+        assert!(hermod_proto::verify_room_proof(
             &general.auth_key(),
             &challenge,
             &general.id(),
             &general.prove(&challenge)
         ));
         let other = RoomKey::random();
-        assert!(!heimdall_proto::verify_room_proof(
+        assert!(!hermod_proto::verify_room_proof(
             &general.auth_key(),
             &challenge,
             &general.id(),

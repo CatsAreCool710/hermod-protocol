@@ -1,5 +1,5 @@
 //! Public keys the server keeps and passes on, and the signatures that tie
-//! them together. Making them is for clients (`heimdall-e2ee`); checking
+//! them together. Making them is for clients (`hermod-e2ee`); checking
 //! them is here so the server can refuse what does not check out.
 //!
 //! # What is signed

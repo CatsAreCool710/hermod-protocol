@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use super::*;
 
 fn lobby() -> RoomKey {
-    RoomKey::for_channel("Lobby", "example.org", heimdall_proto::Reach::Local)
+    RoomKey::for_channel("Lobby", "example.org", hermod_proto::Reach::Local)
 }
 
 /// What the server keeps for a room, and the order it accepts things in.
@@ -581,7 +581,7 @@ async fn an_older_group_is_not_joined_again() {
     server.catch_up(&mut kim);
     hears(&mut kim, &mut bo);
 
-    // The room is started over (`heimdall-server channel reset`): a new
+    // The room is started over (`hermod-server channel reset`): a new
     // group, at a lower epoch, is joined all the same...
     let (left_epoch, left_info) = (server.epoch.unwrap(), server.group_info.clone());
     let mut reset = Server::default();
@@ -1612,9 +1612,9 @@ fn a_move_signature_covers_its_rooms_and_version() {
     let admin = AccountSecret::generate();
     let signature = admin.sign_move("old", "new", 7);
     let check = |from: &str, to: &str, version: u64| {
-        heimdall_proto::keys::verify(
+        hermod_proto::keys::verify(
             &admin.identity_key(),
-            &heimdall_proto::keys::channel_move_message(from, to, version),
+            &hermod_proto::keys::channel_move_message(from, to, version),
             &signature,
         )
     };
@@ -1732,11 +1732,11 @@ async fn sealing_adds_at_most_audio_seal_bytes() {
     // What a server counts on when it holds a talk to a quality.
     assert_eq!(
         crate::AUDIO_SEAL_BYTES,
-        heimdall_proto::moderation::AUDIO_SEAL_ROOM as usize
+        hermod_proto::moderation::AUDIO_SEAL_ROOM as usize
     );
     assert_eq!(
         crate::AUDIO_SEAL_LEAST,
-        heimdall_proto::moderation::AUDIO_SEAL_LEAST as usize
+        hermod_proto::moderation::AUDIO_SEAL_LEAST as usize
     );
 }
 
@@ -1969,12 +1969,12 @@ async fn a_device_that_comes_in_says_what_it_joined_with() {
 #[test]
 fn an_account_signs_tickets_and_joins() {
     let kim = AccountSecret::generate();
-    let terms = heimdall_proto::TicketTerms {
+    let terms = hermod_proto::TicketTerms {
         guest: Some(3600),
         listener: true,
         ..Default::default()
     };
-    let ticket = heimdall_proto::JoinTicket::random();
+    let ticket = hermod_proto::JoinTicket::random();
     let record = kim.sign_ticket(
         "r",
         "kim@example.org",
@@ -1995,13 +1995,13 @@ fn an_account_signs_tickets_and_joins() {
     assert!(record.taken_with("r", &accept));
     // Signed for another ticket, it is not taken with this one, though
     // the terms are the same.
-    let other = heimdall_proto::JoinTicket::random();
+    let other = hermod_proto::JoinTicket::random();
     let wrong = sam.sign_join_accept("r", "sam@example.net", &other, 3600, true, 9);
     assert!(wrong.holds("r", &sam.identity_key()));
     assert!(!record.taken_with("r", &wrong));
     // Nor is one that names this ticket and was proved with another:
     // what a server that knows the hash could put together.
-    let forged = heimdall_proto::JoinAccept {
+    let forged = hermod_proto::JoinAccept {
         ticket: record.hash.clone(),
         ..wrong
     };

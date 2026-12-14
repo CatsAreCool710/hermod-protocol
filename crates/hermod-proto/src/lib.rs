@@ -1921,7 +1921,7 @@ pub struct InboxItem {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ClientMessage {
     /// Log in with a password: the first step of an OPAQUE login (RFC
-    /// 9807, through the `heimdall-opaque` crate), so the password itself
+    /// 9807, through the `hermod-opaque` crate), so the password itself
     /// never leaves the device. `request` is the client's first OPAQUE
     /// message. This, `TokenLogin` or `SignupStart` must be the first
     /// message on a connection, only over TLS (`wss://`). Answered with
@@ -5193,7 +5193,7 @@ pub struct AudioDown {
     pub stream: u32,
     /// The server's frame number. Not authenticated: the server, or anyone
     /// on the way, can change it. Order frames and find gaps by the sealed
-    /// frame's own counter instead (`heimdall_e2ee::Opened::counter`).
+    /// frame's own counter instead (`hermod_e2ee::Opened::counter`).
     pub seq: u32,
     pub payload: Vec<u8>,
 }

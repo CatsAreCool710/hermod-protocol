@@ -105,7 +105,7 @@ pub fn check_new_password(password: &str) -> Result<(), String> {
 }
 
 /// The credential identifier the server keys an account's OPRF by, from
-/// the name's comparison key (the server passes `heimdall_proto::user_key`
+/// the name's comparison key (the server passes `hermod_proto::user_key`
 /// of it, as its database compares names), so `Kim` and `kim` are the same
 /// account.
 pub fn credential_id(name: &str) -> Vec<u8> {
@@ -310,7 +310,7 @@ impl ServerLogin {
 }
 
 /// Sets a password with both sides in one process, for the server's own
-/// command line (`heimdall-server user add` and `passwd`), which runs on
+/// command line (`hermod-server user add` and `passwd`), which runs on
 /// the server with its key: the record to store. The password is used
 /// here and dropped; nothing but the record is kept.
 pub fn register_locally(

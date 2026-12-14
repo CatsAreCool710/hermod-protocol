@@ -6,7 +6,7 @@
 use std::io::Write;
 use std::sync::{Arc, Mutex};
 
-use heimdall_e2ee::{Device, KeyStoreInUse};
+use hermod_e2ee::{Device, KeyStoreInUse};
 
 /// Where every log line of the process goes.
 #[derive(Clone, Default)]

@@ -20,8 +20,8 @@
 
 use anyhow::{anyhow, bail};
 use ed25519_dalek::Signer;
-use heimdall_proto::keys::{signed, verify};
-use heimdall_proto::{MAX_DISPLAY_NAME, MAX_PROFILE, MAX_STATUS_MESSAGE, from_b64, to_b64};
+use hermod_proto::keys::{signed, verify};
+use hermod_proto::{MAX_DISPLAY_NAME, MAX_PROFILE, MAX_STATUS_MESSAGE, from_b64, to_b64};
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 

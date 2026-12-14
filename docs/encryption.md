@@ -5,10 +5,10 @@ and opened only on the other members' devices. The server passes it on
 without being able to open it, and keeps the groups of devices in order
 without holding any key.
 
-The client side is in `crates/heimdall-e2ee`, the server side in
-`crates/heimdall-server/src/rooms.rs` in the heimdall-server repository,
+The client side is in `crates/hermod-e2ee`, the server side in
+`crates/hermod-server/src/rooms.rs` in the hermod-server repository,
 and the messages in
-`crates/heimdall-proto` (protocol version 1, QUIC ALPN `heimdall/1`). `docs/privacy.md` covers the
+`crates/hermod-proto` (protocol version 1, QUIC ALPN `heimdall/1`). `docs/privacy.md` covers the
 rest: accounts, devices, rooms and what the server can see.
 
 ## Pieces
@@ -394,7 +394,7 @@ first time:
   your files, or a backup that holds both: they have the key too. Full
   disk encryption is what protects those.
 - SQLCipher is always built in on Linux and macOS. On Windows it is built
-  only with the `sqlcipher` feature of `heimdall-core`, because it needs
+  only with the `sqlcipher` feature of `hermod-core`, because it needs
   OpenSSL built from source there (Perl and NASM at build time). A Windows
   build without it keeps both files unencrypted, protected only by the
   user profile's file permissions, and says so in its log at start.
@@ -583,7 +583,7 @@ A channel's room key comes from its name (normalized, see Pieces) and the
 server's domain, so anyone who knows the name can join. The server can
 work out a channel's room id too: it refuses to let a channel's room be
 made deletable, and an Admin can start a broken or taken-over channel over
-(`heimdall-server channel reset NAME`). Members make a new group the next
+(`hermod-server channel reset NAME`). Members make a new group the next
 time they connect.
 
 An **invite-only channel** has a random room key instead, so only those
@@ -995,7 +995,7 @@ conversations are not played or announced.
 ## Profiles
 
 An account's display name and status message are its **profile**
-(`heimdall_e2ee::profile`). The account keeps a random 32-byte **profile
+(`hermod_e2ee::profile`). The account keeps a random 32-byte **profile
 key** and a version number in its vault. To publish, a device signs the
 address, the version and the profile (JSON) with the account's identity key
 (`"Heimdall 1.0 profile"`), pads the signed profile with spaces to a
@@ -1030,7 +1030,7 @@ again; until then they see its address.
 ## Who can hear
 
 Each device counts a conversation's listeners from its own copy of the MLS
-group (`heimdall_e2ee::audience`): the distinct accounts, other than its
+group (`hermod_e2ee::audience`): the distinct accounts, other than its
 own, that have a device in the group whose credential passes the checks of
 Who belongs. That is everyone who gets the keys to what is said, online or
 not and invisible or not; the server's word plays no part. The online

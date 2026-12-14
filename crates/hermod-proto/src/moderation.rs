@@ -149,12 +149,12 @@ pub struct Listed {
 }
 
 /// Bytes that sealing adds to one packet of sound, at most
-/// (`heimdall_e2ee::AUDIO_SEAL_BYTES`, which a test there holds to
+/// (`hermod_e2ee::AUDIO_SEAL_BYTES`, which a test there holds to
 /// this).
 pub const AUDIO_SEAL_ROOM: u32 = 45;
 
 /// Bytes that sealing adds to one packet of sound, at least
-/// (`heimdall_e2ee::AUDIO_SEAL_LEAST`).
+/// (`hermod_e2ee::AUDIO_SEAL_LEAST`).
 pub const AUDIO_SEAL_LEAST: u32 = 41;
 
 /// The sound in a sealed packet of `sealed` bytes, as a server counts

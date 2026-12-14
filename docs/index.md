@@ -32,10 +32,10 @@ See the [README](../README.md#very-experimental).
 
 ## The code
 
-- `crates/heimdall-proto`: the wire protocol's types, keys and signatures,
+- `crates/hermod-proto`: the wire protocol's types, keys and signatures,
   and channel moderation.
-- `crates/heimdall-opaque`: password logins with OPAQUE (RFC 9807), both
+- `crates/hermod-opaque`: password logins with OPAQUE (RFC 9807), both
   sides.
-- `crates/heimdall-build`: names the build a server or app is made from,
+- `crates/hermod-build`: names the build a server or app is made from,
   for their build scripts.
-- `crates/heimdall-e2ee`: end-to-end encryption for the apps.
+- `crates/hermod-e2ee`: end-to-end encryption for the apps.

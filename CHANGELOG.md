@@ -16,7 +16,7 @@ Start each server with an empty database and log in again from each app, so that
 - A field is optional only where a sender may leave it out. Every other field is required, and a message without it does not decode: among them `welcome`'s `history`, `keep`, `devices` and `now`, a staff member's `level`, the token of `ask_to_join`, of a `JoinRequest` and of `/ask`, and what a guest signed (`GuestInfo::accept`).
 - One logged-in connection per device carries the account and its conversations, over QUIC first with the WebSocket as the fallback. The server knows who is in which channel, so it can keep banned accounts out; what is said stays end-to-end encrypted.
 - The server's `welcome` carries the server's time. The server sends announcements and tells every connection of a restart planned ahead.
-- heimdall-build names each server or app build by its version, commit and protocol.
+- hermod-build names each server or app build by its version, commit and protocol.
 
 ### Accounts and logging in
 
@@ -35,7 +35,7 @@ Start each server with an empty database and log in again from each app, so that
 - A channel's address is written `#Name@domain`, as in `#General@example.org`. `channel_find`, its answer, and a report about a public channel carry it that way; `Name@domain` without the `#` is not a channel.
 - A channel that lives on one server only is written `&General`, with no domain. A link to one starts `heimdall://local-channel/`.
 - Account names and channel names cannot start with `#`, `&` or `-`, and cannot be `.` or `..`: in a link the name is a path segment, and those two mean the path itself and the one above it. A wide or small form of `@`, `#` or `&`, which normal form turns into the sign, is refused in a name where the sign is.
-- `heimdall_proto::address`: `channel_address`, `split_channel`, and `typed_channel`, `typed_person` and `typed_address` for what a person types. `typed_channel` gives a `TypedChannel`. A person's address may be typed with `@` in front (`@kim@example.org`). A channel typed where a person is asked for, a person typed where a channel is asked for, and a channel's address without its `#` each get a message that says what to type.
+- `hermod_proto::address`: `channel_address`, `split_channel`, and `typed_channel`, `typed_person` and `typed_address` for what a person types. `typed_channel` gives a `TypedChannel`. A person's address may be typed with `@` in front (`@kim@example.org`). A channel typed where a person is asked for, a person typed where a channel is asked for, and a channel's address without its `#` each get a message that says what to type.
 - `typed_channel` refuses a sign with no name after it (`#`, `&`, `#@example.org`) and an `@` with no server after it (`#General@`).
 - No new account or channel is named `admin`, `administrator`, `owner`, `moderator`, `mod`, `support`, `staff`, `system`, `root`, `hermod`, `heimdall` or `server` (`RESERVED_NAMES`, `reserved_name`), in any letter case, compared as names are compared and by skeleton.
 - `validate_domain` takes a port written one way only: no sign, no leading zero, and not 0.

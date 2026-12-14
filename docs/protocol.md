@@ -2,7 +2,7 @@
 
 How a Heimdall app talks to its server: how it finds the server, the two
 transports, how messages are framed, and the families of messages it
-sends and receives. The Rust types in `crates/heimdall-proto`, which the
+sends and receives. The Rust types in `crates/hermod-proto`, which the
 server and the apps both use, define them. The
 [message reference](messages.md) lists every message with every field.
 
@@ -424,7 +424,7 @@ all this is in the [privacy design](privacy.md).
 A report shows the staff of the reporter's own server a person or
 a channel, and whatever was said that the reporter chose to copy out.
 The staff are the server's Owners, Admins and
-Moderators. The types are in `crates/heimdall-proto/src/report.rs`.
+Moderators. The types are in `crates/hermod-proto/src/report.rs`.
 
 ```json
 { "type": "report", "report": {

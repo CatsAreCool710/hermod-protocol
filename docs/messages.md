@@ -2,7 +2,7 @@
 
 Every message that a Heimdall app and a server send each other, and
 that two servers send each other, with every field. The Rust types in
-`crates/heimdall-proto` define them, and each section names its type.
+`crates/hermod-proto` define them, and each section names its type.
 [The wire protocol](protocol.md) and [Federation](federation.md) say
 how the messages are used.
 

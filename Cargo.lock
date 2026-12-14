@@ -1248,14 +1248,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea"
 
 [[package]]
-name = "heimdall-build"
+name = "hermod-build"
 version = "0.1.0"
 dependencies = [
  "vergen-gitcl",
 ]
 
 [[package]]
-name = "heimdall-e2ee"
+name = "hermod-e2ee"
 version = "0.1.0"
 dependencies = [
  "aes-siv",
@@ -1265,7 +1265,7 @@ dependencies = [
  "chacha20poly1305",
  "crypto_box",
  "ed25519-dalek",
- "heimdall-proto",
+ "hermod-proto",
  "openmls",
  "openmls_basic_credential",
  "openmls_rust_crypto",
@@ -1286,7 +1286,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "heimdall-opaque"
+name = "hermod-opaque"
 version = "0.1.0"
 dependencies = [
  "argon2",
@@ -1298,7 +1298,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "heimdall-proto"
+name = "hermod-proto"
 version = "0.1.0"
 dependencies = [
  "base16ct",
