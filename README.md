@@ -82,7 +82,7 @@ hard feelings.
 
 ## Getting help
 
-[Report problems on GitHub](https://github.com/CatsAreCool710/heimdall-protocol/issues).
+[Report problems on GitHub](https://github.com/CatsAreCool710/hermod-protocol/issues).
 
 ## License
 
