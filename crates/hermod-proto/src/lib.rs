@@ -615,26 +615,38 @@ pub const MAX_HISTORY_BYTES: usize = 512 * 1024;
 /// second to spare, at the highest quality in the shortest packets, so a
 /// talk that the limit allows is always kept whole. About 6 MiB. Frames
 /// past it are relayed live but not kept. A stored talk travels in parts
-/// of at most [`MAX_TURN_PART`] bytes ([`RoomEvent::Turn`]).
+/// that each fit one frame of the connection ([`turn_parts`]).
 pub const MAX_STORED_TURN: usize = (MOST_TALK_SECONDS as usize + 1)
     * moderation::VoiceQuality::High.bytes_a_second(moderation::PacketLength::Ms10) as usize;
 
-/// Most bytes of sealed frames in one part of a stored talk
-/// ([`RoomEvent::Turn`], [`federation::DeliveryItem::Turn`]), so that a
-/// part, in base64 with its talk note, fits one frame of the connection.
-pub const MAX_TURN_PART: usize = 512 * 1024;
+/// Most bytes the frames of one part of a stored talk take as sent
+/// ([`RoomEvent::Turn`], [`federation::DeliveryItem::Turn`]): in base64,
+/// with the quotes and comma around each ([`turn_part_bytes`]). A part
+/// with its talk note fits one frame of the connection.
+pub const MAX_TURN_PART: usize = 768 * 1024;
+
+/// What a frame of a stored talk takes in a part as sent: its base64,
+/// with padding, and the quotes and comma around it.
+pub const fn turn_part_bytes(frame: usize) -> usize {
+    frame.div_ceil(3) * 4 + 3
+}
 
 /// The parts of a stored talk's `frames`, in order: each starts at the
-/// index of its first frame and holds at most [`MAX_TURN_PART`] bytes,
-/// but always one frame. A talk with no frames is one empty part.
+/// index of its first frame, and its frames take at most
+/// [`MAX_TURN_PART`] bytes as sent, but it always has one. A talk with no
+/// frames is one empty part.
 pub fn turn_parts(frames: &[Vec<u8>]) -> Vec<(u32, &[Vec<u8>])> {
     let mut parts = Vec::new();
     let mut start = 0;
     while start < frames.len() || parts.is_empty() {
         let mut end = start;
         let mut bytes = 0;
-        while end < frames.len() && (end == start || bytes + frames[end].len() <= MAX_TURN_PART) {
-            bytes += frames[end].len();
+        while end < frames.len() {
+            let more = turn_part_bytes(frames[end].len());
+            if end > start && bytes + more > MAX_TURN_PART {
+                break;
+            }
+            bytes += more;
             end += 1;
         }
         parts.push((start as u32, &frames[start..end]));
@@ -5688,7 +5700,7 @@ mod tests {
         let mut whole: Vec<Vec<u8>> = Vec::new();
         for (n, (from, part)) in parts.iter().enumerate() {
             assert_eq!(*from as usize, whole.len());
-            assert!(part.iter().map(Vec::len).sum::<usize>() <= MAX_TURN_PART);
+            assert!(part.iter().map(|f| turn_part_bytes(f.len())).sum::<usize>() <= MAX_TURN_PART);
             let event = ServerMessage::Room {
                 event: RoomEvent::Turn {
                     room: "r".repeat(43),
@@ -5705,9 +5717,27 @@ mod tests {
             whole.extend(part.iter().cloned());
         }
         assert_eq!(whole, frames);
+        // Tiny frames, which base64 makes several times larger, still
+        // fit.
+        let tiny = vec![vec![7]; MAX_TURN_PART];
+        for (from, part) in turn_parts(&tiny) {
+            let event = ServerMessage::Room {
+                event: RoomEvent::Turn {
+                    room: "r".repeat(43),
+                    seq: u64::MAX,
+                    at: i64::MAX,
+                    epoch: u64::MAX,
+                    note: vec![0xff; MAX_NOTE],
+                    from,
+                    frames: part.to_vec(),
+                    more: true,
+                },
+            };
+            assert!(serde_json::to_vec(&event).unwrap().len() <= MAX_FRAME);
+        }
         // A frame larger than a part still goes, alone; no frames is one
         // empty part.
-        let big = vec![vec![1; MAX_TURN_PART + 1], vec![2; 3]];
+        let big = vec![vec![1; MAX_TURN_PART], vec![2; 3]];
         let parts = turn_parts(&big);
         assert_eq!(parts.len(), 2);
         assert_eq!((parts[1].0, parts[1].1.len()), (1, 1));

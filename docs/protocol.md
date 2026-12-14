@@ -408,7 +408,7 @@ turn.
   items, and each conversation's history setting. A server keeps a voice
   message whole up to about 6 MiB: a talk as long as the longest talk
   time limit, ten minutes, at the highest quality in 10 ms packets. A
-  stored voice message is downloaded in parts of at most 512 KiB.
+  stored voice message is downloaded in parts that each fit one frame of the connection.
 - **Channels.** The directory of public channels, creating channels
   (public or invite-only, with their first signed rules so they start
   with them), signed rules and staff lists, kicks, bans,
