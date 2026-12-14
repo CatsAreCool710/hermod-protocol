@@ -2094,3 +2094,443 @@ fn an_account_signs_tickets_and_joins() {
     };
     assert!(record.fits(&forged) && !record.taken_with("r", &forged));
 }
+
+/// A newcomer from `address` joins, and Kim's and Bo's devices catch up.
+async fn newcomer(
+    accounts: &mut Accounts,
+    server: &mut Server,
+    (kim, bo): (&mut Device, &mut Device),
+    address: &str,
+) -> Device {
+    let mut device = accounts.device(address).await;
+    join(server, &mut device);
+    server.catch_up(kim);
+    server.catch_up(bo);
+    device
+}
+
+/// `device`'s place in the group as `seen_by` has it.
+fn leaf_of(seen_by: &mut Device, device: &Device) -> u32 {
+    seen_by
+        .members(&room())
+        .into_iter()
+        .find(|m| m.device == device.id())
+        .expect("in the group")
+        .leaf
+}
+
+/// Kim's device takes the place `leaf` out with `backing`, or with none
+/// at all; Bo's device merges the commit and says how it judged it.
+fn taken_out(
+    server: &mut Server,
+    (kim, bo): (&mut Device, &mut Device),
+    leaf: u32,
+    backing: Option<Backing>,
+) -> Removal {
+    let commit = match backing {
+        Some(backing) => kim.remove(
+            &lobby(),
+            &CommitBacking {
+                dues: vec![hermod_proto::due::Removal { leaf, backing }],
+                refresh: false,
+            },
+        ),
+        None => kim.tidy(&lobby(), &|m: &Member| m.leaf != leaf),
+    }
+    .unwrap()
+    .expect("a commit");
+    let epoch = server.commit(&commit).expect("accepted");
+    kim.accepted(&room(), epoch).unwrap();
+    assert_eq!(
+        bo.apply(&lobby(), commit.epoch, &commit.commit).unwrap(),
+        Applied::Merged
+    );
+    let mut reported = bo.take_removals();
+    assert_eq!(reported.len(), 1, "every removal is reported");
+    reported.remove(0)
+}
+
+fn group_of(device: &mut Device) -> (Vec<u8>, u64) {
+    let g = device.group(&room()).unwrap();
+    (g.mls.group_id().as_slice().to_vec(), g.mls.epoch().as_u64())
+}
+
+/// Every removal is judged by what the commit says backs it: some by the
+/// device alone, others as far as signatures go, for the app to finish;
+/// with no backing, or a wrong one, it is not called for.
+#[tokio::test(flavor = "multi_thread")]
+async fn each_removal_is_judged_by_what_backs_it() {
+    use hermod_proto::due::{ActionKind, ClosureKind, ServerAccountClosure};
+    let (mut accounts, mut server) = (Accounts::default(), Server::default());
+    let mut kim = started(&mut accounts, &mut server, "kim@example.org").await;
+    let mut bo = accounts.device("bo@example.org").await;
+    join(&mut server, &mut bo);
+    server.catch_up(&mut kim);
+    let now = now_secs() as u64;
+
+    // Nothing at all backs it.
+    let sam = newcomer(
+        &mut accounts,
+        &mut server,
+        (&mut kim, &mut bo),
+        "sam1@example.org",
+    )
+    .await;
+    let leaf = leaf_of(&mut bo, &sam);
+    let r = taken_out(&mut server, (&mut kim, &mut bo), leaf, None);
+    assert_eq!(
+        (r.backing, r.verdict),
+        (None, Verdict::Uncalled(Uncalled::NoBacking))
+    );
+    assert_eq!(
+        (r.target.address.as_str(), r.by.address.as_str()),
+        ("sam1@example.org", "kim@example.org")
+    );
+
+    // The device's own leave is enough on its own; another's is not.
+    let mut sam = newcomer(
+        &mut accounts,
+        &mut server,
+        (&mut kim, &mut bo),
+        "sam2@example.org",
+    )
+    .await;
+    let leave = sam.sign_leave(&room()).expect("in the group");
+    let leaf = leaf_of(&mut bo, &sam);
+    assert_eq!(leave.leaf, leaf);
+    let others = bo.sign_leave(&room()).unwrap();
+    let wrong = SignedLeave { leaf, ..others };
+    let r = taken_out(
+        &mut server,
+        (&mut kim, &mut bo),
+        leaf,
+        Some(Backing::Left { leave: wrong }),
+    );
+    assert_eq!(r.verdict, Verdict::Uncalled(Uncalled::BadBacking));
+    let sam = newcomer(
+        &mut accounts,
+        &mut server,
+        (&mut kim, &mut bo),
+        "sam3@example.org",
+    )
+    .await;
+    let mut sam = sam;
+    let leave = sam.sign_leave(&room()).unwrap();
+    let leaf = leaf_of(&mut bo, &sam);
+    let r = taken_out(
+        &mut server,
+        (&mut kim, &mut bo),
+        leaf,
+        Some(Backing::Left { leave }),
+    );
+    assert_eq!(r.verdict, Verdict::Called);
+
+    // A kick signed for this group, at an epoch the place was there in.
+    let sam = newcomer(
+        &mut accounts,
+        &mut server,
+        (&mut kim, &mut bo),
+        "sam4@example.org",
+    )
+    .await;
+    let staff = accounts.secret("kim@example.org");
+    let kick = |group: (&[u8], u64), who: &str| Backing::Kick {
+        action: Box::new(staff.sign_channel_action(&room(), group, who, ActionKind::Kick, now)),
+    };
+    let (group, epoch) = group_of(&mut kim);
+    let leaf = leaf_of(&mut bo, &sam);
+    let r = taken_out(
+        &mut server,
+        (&mut kim, &mut bo),
+        leaf,
+        Some(kick((&group, epoch), "sam4@example.org")),
+    );
+    assert_eq!(r.verdict, Verdict::Check);
+    // One for another account, or another group, is no backing.
+    let sam = newcomer(
+        &mut accounts,
+        &mut server,
+        (&mut kim, &mut bo),
+        "sam5@example.org",
+    )
+    .await;
+    let (group, epoch) = group_of(&mut kim);
+    let leaf = leaf_of(&mut bo, &sam);
+    let r = taken_out(
+        &mut server,
+        (&mut kim, &mut bo),
+        leaf,
+        Some(kick((&group, epoch), "sam1@example.org")),
+    );
+    assert_eq!(r.verdict, Verdict::Uncalled(Uncalled::BadBacking));
+    let sam = newcomer(
+        &mut accounts,
+        &mut server,
+        (&mut kim, &mut bo),
+        "sam5@example.org",
+    )
+    .await;
+    let leaf = leaf_of(&mut bo, &sam);
+    let r = taken_out(
+        &mut server,
+        (&mut kim, &mut bo),
+        leaf,
+        Some(kick((&[9; 48], epoch), "sam5@example.org")),
+    );
+    assert_eq!(r.verdict, Verdict::Uncalled(Uncalled::BadBacking));
+    // A kick from before the account came in again takes out nothing.
+    let (group, epoch) = group_of(&mut kim);
+    let sam = newcomer(
+        &mut accounts,
+        &mut server,
+        (&mut kim, &mut bo),
+        "sam5@example.org",
+    )
+    .await;
+    let leaf = leaf_of(&mut bo, &sam);
+    let r = taken_out(
+        &mut server,
+        (&mut kim, &mut bo),
+        leaf,
+        Some(kick((&group, epoch), "sam5@example.org")),
+    );
+    assert_eq!(r.verdict, Verdict::Uncalled(Uncalled::AfterKick));
+
+    // The account's own list of its devices, without this one.
+    let sam = newcomer(
+        &mut accounts,
+        &mut server,
+        (&mut kim, &mut bo),
+        "sam6@example.org",
+    )
+    .await;
+    let secret = accounts.secret("sam6@example.org");
+    let device_key = bo
+        .members(&room())
+        .into_iter()
+        .find(|m| m.device == sam.id())
+        .unwrap()
+        .device_key;
+    let without = secret.sign_device_list("sam6@example.org", 2, Vec::new());
+    let with = secret.sign_device_list(
+        "sam6@example.org",
+        3,
+        vec![hermod_proto::keys::DeviceEntry {
+            device: sam.id().to_string(),
+            key: device_key,
+        }],
+    );
+    let leaf = leaf_of(&mut bo, &sam);
+    let devices = |list| Backing::Devices {
+        address: "sam6@example.org".into(),
+        list,
+    };
+    let r = taken_out(&mut server, (&mut kim, &mut bo), leaf, Some(devices(with)));
+    assert_eq!(r.verdict, Verdict::Uncalled(Uncalled::BadBacking));
+    let sam = newcomer(
+        &mut accounts,
+        &mut server,
+        (&mut kim, &mut bo),
+        "sam6@example.org",
+    )
+    .await;
+    let leaf = leaf_of(&mut bo, &sam);
+    let r = taken_out(
+        &mut server,
+        (&mut kim, &mut bo),
+        leaf,
+        Some(devices(without)),
+    );
+    assert_eq!(r.verdict, Verdict::Check);
+
+    // A guest's own acceptance, once its time is over.
+    let sam = newcomer(
+        &mut accounts,
+        &mut server,
+        (&mut kim, &mut bo),
+        "sam7@example.org",
+    )
+    .await;
+    let guest = accounts.secret("sam7@example.org");
+    let ticket = hermod_proto::JoinTicket::random();
+    let accept = |at| Backing::GuestEnded {
+        accept: Box::new(guest.sign_join_accept(
+            &room(),
+            "sam7@example.org",
+            &ticket,
+            3600,
+            false,
+            at,
+        )),
+    };
+    let leaf = leaf_of(&mut bo, &sam);
+    let r = taken_out(&mut server, (&mut kim, &mut bo), leaf, Some(accept(now)));
+    assert_eq!(
+        r.verdict,
+        Verdict::Uncalled(Uncalled::BadBacking),
+        "not over yet"
+    );
+    let sam = newcomer(
+        &mut accounts,
+        &mut server,
+        (&mut kim, &mut bo),
+        "sam7@example.org",
+    )
+    .await;
+    let leaf = leaf_of(&mut bo, &sam);
+    let r = taken_out(
+        &mut server,
+        (&mut kim, &mut bo),
+        leaf,
+        Some(accept(now - 7200)),
+    );
+    assert_eq!(r.verdict, Verdict::Check);
+
+    // A closure of this account, and the rules, for the app to check.
+    let closure = |account: &str| Backing::Closed {
+        closure: ServerAccountClosure {
+            account: account.into(),
+            kind: ClosureKind::Deleted,
+            at: now,
+            key: "k1".into(),
+            signature: vec![1; 64],
+        },
+    };
+    let sam = newcomer(
+        &mut accounts,
+        &mut server,
+        (&mut kim, &mut bo),
+        "sam8@example.org",
+    )
+    .await;
+    let leaf = leaf_of(&mut bo, &sam);
+    let r = taken_out(
+        &mut server,
+        (&mut kim, &mut bo),
+        leaf,
+        Some(closure("sam9@example.org")),
+    );
+    assert_eq!(r.verdict, Verdict::Uncalled(Uncalled::BadBacking));
+    let sam = newcomer(
+        &mut accounts,
+        &mut server,
+        (&mut kim, &mut bo),
+        "sam8@example.org",
+    )
+    .await;
+    let leaf = leaf_of(&mut bo, &sam);
+    let r = taken_out(
+        &mut server,
+        (&mut kim, &mut bo),
+        leaf,
+        Some(closure("Sam8@example.org")),
+    );
+    assert_eq!(r.verdict, Verdict::Check);
+    let sam = newcomer(
+        &mut accounts,
+        &mut server,
+        (&mut kim, &mut bo),
+        "sam9@example.org",
+    )
+    .await;
+    let leaf = leaf_of(&mut bo, &sam);
+    let r = taken_out(
+        &mut server,
+        (&mut kim, &mut bo),
+        leaf,
+        Some(Backing::Rules { version: 3 }),
+    );
+    assert_eq!(r.verdict, Verdict::Check);
+    assert_eq!(r.backing, Some(Backing::Rules { version: 3 }));
+
+    // Idle: only a place this device itself saw unchanged for that long,
+    // and never for fewer days than the least.
+    let sam = newcomer(
+        &mut accounts,
+        &mut server,
+        (&mut kim, &mut bo),
+        "sam10@example.org",
+    )
+    .await;
+    let leaf = leaf_of(&mut bo, &sam);
+    let r = taken_out(
+        &mut server,
+        (&mut kim, &mut bo),
+        leaf,
+        Some(Backing::Idle { days: 30 }),
+    );
+    assert_eq!(r.verdict, Verdict::Uncalled(Uncalled::NotIdle));
+    let sam = newcomer(
+        &mut accounts,
+        &mut server,
+        (&mut kim, &mut bo),
+        "sam10@example.org",
+    )
+    .await;
+    let leaf = leaf_of(&mut bo, &sam);
+    bo.skew = 31 * 86_400;
+    let r = taken_out(
+        &mut server,
+        (&mut kim, &mut bo),
+        leaf,
+        Some(Backing::Idle { days: 29 }),
+    );
+    assert_eq!(r.verdict, Verdict::Uncalled(Uncalled::BadBacking));
+    bo.skew = 0;
+    let sam = newcomer(
+        &mut accounts,
+        &mut server,
+        (&mut kim, &mut bo),
+        "sam10@example.org",
+    )
+    .await;
+    let leaf = leaf_of(&mut bo, &sam);
+    bo.skew = 31 * 86_400;
+    let r = taken_out(
+        &mut server,
+        (&mut kim, &mut bo),
+        leaf,
+        Some(Backing::Idle { days: 30 }),
+    );
+    assert_eq!(r.verdict, Verdict::Called);
+}
+
+/// A device finds idle the members whose keys it has seen unchanged for
+/// long enough by its own clock; a renewal of one's own keys counts as
+/// heard from, and a device that came in lately finds nobody idle.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_device_that_renews_its_keys_is_not_idle() {
+    let (mut accounts, mut server) = (Accounts::default(), Server::default());
+    let mut kim = started(&mut accounts, &mut server, "kim@example.org").await;
+    let mut bo = accounts.device("bo@example.org").await;
+    join(&mut server, &mut bo);
+    let mut sam = accounts.device("sam@example.org").await;
+    join(&mut server, &mut sam);
+    server.catch_up(&mut kim);
+    server.catch_up(&mut bo);
+    assert!(kim.quiet_members(&room(), 30).is_empty());
+
+    kim.skew = 31 * 86_400;
+    let mut quiet: Vec<String> = kim
+        .quiet_members(&room(), 30)
+        .into_iter()
+        .map(|m| m.address)
+        .collect();
+    quiet.sort();
+    assert_eq!(quiet, ["bo@example.org", "sam@example.org"]);
+    let renewal = bo.update(&lobby()).unwrap().expect("a commit");
+    bo.accepted(&room(), server.commit(&renewal).unwrap())
+        .unwrap();
+    server.catch_up(&mut kim);
+    let quiet: Vec<String> = kim
+        .quiet_members(&room(), 30)
+        .into_iter()
+        .map(|m| m.address)
+        .collect();
+    assert_eq!(quiet, ["sam@example.org"]);
+
+    // A device that came in lately has seen nobody for long.
+    let mut lee = accounts.device("lee@example.org").await;
+    join(&mut server, &mut lee);
+    assert!(lee.quiet_members(&room(), 30).is_empty());
+}
