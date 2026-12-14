@@ -105,7 +105,7 @@ All but the last are `POST`, with a JSON body, under `endpoint`.
 |------|------|--------|--------------|
 | `/ping` | `Ping` | `Pong` | Proves the two servers accept each other's signatures. |
 | `/pair` | `PairRequest` | `PairAnswer`, signed | Pairs the two servers with a pairing ticket the receiver made: each puts the other on its allow list (below). |
-| `/keys-changed` | none | none | The sender's keys changed: fetch its discovery document again. Signed with a key the new document lists. |
+| `/keys-changed` | none | none | The sender's keys changed: fetch its discovery document again. Signed with a key the new document lists. A server fetches one domain's document once at a time: a notice that comes while a fetch runs or waits brings one more fetch after it, and is never dropped. No time limit holds a fetch back, so a stolen key cannot delay the reading of its own revocation. |
 | `/directory` | `DirectoryQuery` | `DirectoryAnswer` | What the receiver publishes of up to 32 of its accounts: keys, device certificates, the signed device list, the sealed profile. |
 | `/channel` | `ChannelQuery` | `ChannelAnswer` | Whether the receiver has a public channel by that name, and how it is spelled. |
 | `/channels` | `ChannelListQuery`, which has no fields | `ChannelListAnswer` | The receiver's public list: its public channels and listed invite-only channels that take people from the sender, by name, at most 500, and `more` if there are more. |
