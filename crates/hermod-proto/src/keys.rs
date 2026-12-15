@@ -362,8 +362,8 @@ pub fn remote_channel_admin_message(
 
 /// The hash a stored item is named by where numbers will not do: the
 /// SHA-256 of the item as every server keeps it and every device gets
-/// it. That is a message's sealed data, or a voice message's sealed
-/// talk note.
+/// it. That is the `data` of a message's history item
+/// ([`crate::HistoryItem`]), or a voice message's sealed talk note.
 pub fn item_hash(sealed: &[u8]) -> Vec<u8> {
     use sha2::Digest;
     sha2::Sha256::digest(sealed).to_vec()
