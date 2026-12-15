@@ -171,6 +171,7 @@ How to read the tables:
 | `nudge` | `room`, `data` (bytes), optional `admin` (bytes) | A sealed nudge, not stored. In a channel only its staff send one, with the signature `admin`. The others get `nudged`. |
 | `message` | `room`, `data` (bytes), `item` (a `HistoryItem`), optional `owner` (bytes) | A sealed text message: `data` is the MLS message, which everyone in the room, the sender included, gets as `message`; `item` is the same note as a history item, which is what the server stores. |
 | `history_bundle` | `room`, `due`, `leaf`, `part`, `parts`, `data` (bytes) | The keys of history for a joiner, as due `due` asked, sealed to its place `leaf`: part `part` of `parts`, each at most 256 KiB, at most 128 parts. The server keeps the first whole set for 7 days and gives it to the joiner's device as `history_bundle`. |
+| `history_key` | `room`, `key` (a `SignedHandoffKey`) | The key this device made to be handed history in the room, right after its join, or when it first opens a room its account is in. The server keeps it 7 days, and sends the `history` due once it has it. |
 | `history_bundle_bad` | `room`, `due` | The bundle of due `due` holds a key that opens nothing of its epoch. The server asks another device, once. |
 | `history` | `room`, `after`, `limit` | Stored text messages after number `after`, oldest first, at most `limit` and at most 200. Answer: `history`. |
 | `missed` | `room`, `after` | Stored voice messages after number `after`. Answer: `missed`. |
@@ -398,7 +399,7 @@ See [reports](protocol.md#reports) for what each field means.
 | `Listing` | `listing` in `channel_listed` | `name`, optional `description`. |
 | `JoinRequest` | Each of `waiting` in `join_requests` | `from`, `at`, `token`. |
 | `RoomCommit` | Each of `commits` in `state` | `epoch`, `commit` (bytes), optional `accept`. |
-| `Due` | `due` in `due` | One of `guest_ended` (`account`, `accept`), `banned` (`version`), `rules`, `kicked` (`action`), `devices` (`address`, `list`, a `SignedDeviceList`), `left` (`leave`), `closed` (`closure`), `idle` (`days`), `refresh` and `history` (`address`, `device`, `epoch`, `keep`, a `Retention`). `rules` and `refresh` are written as bare strings. |
+| `Due` | `due` in `due` | One of `guest_ended` (`account`, `accept`), `banned` (`version`), `rules`, `kicked` (`action`), `devices` (`address`, `list`, a `SignedDeviceList`), `left` (`leave`), `closed` (`closure`), `idle` (`days`), `refresh` and `history` (`address`, `device`, `epoch`, `key`, a `SignedHandoffKey`, and `keep`, a `Retention`). `rules` and `refresh` are written as bare strings. |
 | `DueRefusal` | `reason` in `due_refused` | `bad_backing`, `not_in_group`, `too_old` or `not_yet`. |
 | `SignedChannelAction` | `action` in `kick`, `keep_guest` and `clear_listener`, and in a `kicked` due | `action` (a `ChannelAction`), `by` (bytes: the signer's identity key), `signature` (bytes). At most 2 KiB. |
 | `ChannelAction` | `action` in a `SignedChannelAction` | `room`, `group` (bytes: the group's id, at most 64), `epoch`, `account`, `kind` (`kick`, `keep_guest` or `clear_listener`), `at`. Signed under the label `channel action`. |
@@ -407,6 +408,7 @@ See [reports](protocol.md#reports) for what each field means.
 | `CommitBacking` | The authenticated data of a commit | Optional `dues`, each a `leaf` and its `backing`, at most 64; optional `refresh`. A `backing` is one of `rules` (`version`), `kick` (`action`), `guest_ended` (`accept`), `devices` (`address`, `list`), `left` (`leave`), `closed` (`closure`), `idle` (`days`) and `refused`, written as a bare string. |
 | `ServerKey` | Each of `server_keys` in `welcome` | `id`, `key` (bytes), `expires`. |
 | `StoredMessage` | Each of `messages` in `history` | `seq`, `at`, `epoch`, `data` (bytes): the history item, sealed in `epoch`. |
+| `SignedHandoffKey` | `key` in `history_key` and in a `history` due | `room`, `group` (bytes), `epoch`, `address`, `device`, `key` (bytes, an X25519 public key), `at`, `signature` (bytes): signed by the device key, label `history hand-off key`. |
 | `HistoryItem` | `item` in `message` | `epoch`, `data` (bytes): the note, sealed with the epoch's text history key, at most 16 KiB. |
 | `TurnInfo` | Each of `turns` in `missed`, and `turn` in `turn_stored` | `seq`, `at`, `millis`, `size`, `epoch`, `note` (bytes). `millis` is how long the voice message is and `size` how many bytes. |
 | `ChannelPool` | `public` and `private` in `channel_limits` | `allowed`, `used`, `most`. A `most` of 0 is no limit. |

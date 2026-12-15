@@ -46,6 +46,7 @@
 
 pub mod account;
 pub mod audience;
+pub mod handoff;
 pub mod profile;
 pub mod room;
 
@@ -64,6 +65,7 @@ use aes_siv::KeyInit as _;
 use aes_siv::siv::Aes128Siv;
 use anyhow::{Context, anyhow, bail};
 use ed25519_dalek::{Signer, SigningKey};
+pub use handoff::{OpenedBundle, SealedBundle};
 use hermod_proto::DeviceCert;
 use hermod_proto::due::{Backing, CommitBacking, Due, DueRefusal, SignedLeave};
 use openmls::prelude::tls_codec::{Deserialize as _, Serialize as _};
@@ -2215,6 +2217,14 @@ impl Device {
             "CREATE TABLE IF NOT EXISTS hermod_epochs (room TEXT NOT NULL, grp TEXT NOT NULL, \
              epoch INTEGER NOT NULL, text BLOB, voice BLOB, members TEXT NOT NULL, \
              ended INTEGER, PRIMARY KEY (room, grp, epoch))",
+        )
+        .execute(&mut conn)
+        .await?;
+        // The private halves of hand-off keys this device made
+        // ([`Device::make_handoff_key`]), each for one hand-off of history.
+        sqlx::query(
+            "CREATE TABLE IF NOT EXISTS hermod_handoff (key BLOB PRIMARY KEY, room TEXT NOT NULL, \
+             secret BLOB NOT NULL, made INTEGER NOT NULL)",
         )
         .execute(&mut conn)
         .await?;

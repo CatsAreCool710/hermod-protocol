@@ -65,6 +65,7 @@
 pub mod address;
 pub mod due;
 pub mod federation;
+pub mod handoff;
 pub mod keys;
 pub mod moderation;
 pub mod names;
@@ -3704,6 +3705,15 @@ pub enum RoomRequest {
         parts: u32,
         #[serde(with = "serde_with::As::<crate::B64>")]
         data: Vec<u8>,
+    },
+    /// The key this device made to be handed history in the room
+    /// ([`handoff::SignedHandoffKey`]), right after the server took its
+    /// join, or with its first `open` of a room its account is in. The
+    /// server keeps it with the due it sends ([`due::Due::History`]),
+    /// for [`handoff::HANDOFF_SECONDS`].
+    HistoryKey {
+        room: String,
+        key: handoff::SignedHandoffKey,
     },
     /// The history bundle of due `due` holds a key that opens none of
     /// the stored items of its epoch: the server asks another device,

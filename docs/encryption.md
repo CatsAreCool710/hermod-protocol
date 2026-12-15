@@ -601,7 +601,7 @@ under a rule the channel's staff set and the members' devices enforce.
   `all`, all the channel and its server keep. Rules that say nothing
   mean a day in a public channel and nothing in an invite-only one. A
   setting above what the channel or its server keeps reads as all that
-  is kept, for text and voice each (`Policy::newcomer_window`). A guest
+  is kept, for text and voice each (`handoff::window`). A guest
   gets only what is said from its join on, unless the rules say
   `guest_history`.
 - **A person's own new device** is not a newcomer: it is handed what the
@@ -612,13 +612,34 @@ under a rule the channel's staff set and the members' devices enforce.
   ever joins one.
 - **The joiner's own choice.** A device says how much history it keeps
   when it opens a room (`keep` on `open`), and is handed no more.
-- **The hand-off.** When a device joins the group, the server asks one
-  member's device to hand it the keys (a `history` due, with whose
-  device it is, the epoch its join made and what it keeps). That device
-  works out the window from the rules it holds, never from the
-  server's word, and sends the keys sealed to the joiner's place in the
-  group (`history_bundle`), which the server keeps for the joiner's
-  device for 7 days. A bundle whose keys open nothing is reported
+- **The hand-off key.** Right after its join, the joining device makes
+  a fresh X25519 key pair for the hand-off and sends the server its
+  public half, signed with its device key (`history_key`, a
+  `SignedHandoffKey`): it names the room, the group, the epoch its join
+  made, the device and when it was made. The private half stays on the
+  device until the bundle is opened, or 7 days at most. A retry, and a
+  person's own new device in each room, come with a new key. Nothing
+  rotates, and nothing long-lived is published: a copied key opens at
+  most the one hand-off it was made for.
+- **The hand-off.** Once the server has the key, it asks one member's
+  device to hand the joiner the keys (a `history` due, with whose device
+  it is, the epoch its join made, the key as it came, and what the
+  joiner keeps). That device checks the key's signature against the
+  device key in the joiner's place in the group, and that it names this
+  room, this group and that device: the server can carry the key but
+  not make or change one. It works out the window from the rules it
+  holds, never from the server's word (`handoff::window`), and hands
+  every epoch's keys it holds that the window reaches: the text history
+  key and the notes key, the SFrame base key and the wrap key, and who
+  was where in the group. It signs them with its device key and seals
+  them with HPKE (RFC 9180, base mode, DHKEM(X25519), HKDF-SHA256,
+  AES-128-GCM) to the joiner's key, bound to the room, the group, the
+  epoch of the join, the joiner's place, and the hash of the signed key
+  (`history_bundle`, in parts of at most 256 KiB, the newest epochs
+  first). The server keeps the parts for the joiner's device for 7 days.
+- **The joiner** opens the parts, checks that a member of the group now
+  signed them, and keeps only the keys the window by its own rules
+  allows, beside its own. A bundle whose keys open nothing is reported
   (`history_bundle_bad`), and the server asks another device once.
 - **What a joiner reads.** Epochs are handed whole, so a joiner may read
   a little past the window's start: the rest of the epoch that was

@@ -176,14 +176,6 @@ impl NewcomerHistory {
     }
 }
 
-/// How far back a newcomer is handed text and voice
-/// ([`Policy::newcomer_window`]).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct NewcomerWindow {
-    pub text: std::time::Duration,
-    pub voice: std::time::Duration,
-}
-
 /// An account the rules list, and since when ([`Policy::kept`]).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Listed {
@@ -527,31 +519,6 @@ impl Policy {
         } else {
             NewcomerHistory::Day
         })
-    }
-
-    /// How far back a newcomer is handed text and voice: the rules'
-    /// setting, never more than the channel keeps by its rules, nor
-    /// than `server` keeps. A setting above what is kept reads as all
-    /// that is kept.
-    pub fn newcomer_window(&self, server: crate::Retention) -> NewcomerWindow {
-        use std::time::Duration;
-        let kept = self.history.map_or(server, |h| h.min(server));
-        let text = Duration::from_secs(u64::from(kept.text_days) * 86_400);
-        let voice = Duration::from_secs(u64::from(kept.voice_hours) * 3600);
-        let reach = self.newcomer_history().reach();
-        let cap = |kept: Duration| reach.map_or(kept, |r| r.min(kept));
-        NewcomerWindow {
-            text: if kept.keeps_text() {
-                cap(text)
-            } else {
-                Duration::ZERO
-            },
-            voice: if kept.keeps_voice() {
-                cap(voice)
-            } else {
-                Duration::ZERO
-            },
-        }
     }
 
     pub fn voice_quality(&self, wanted: VoiceQuality) -> VoiceQuality {
@@ -2086,78 +2053,22 @@ mod tests {
     }
 
     /// A newcomer gets a day of a public channel and nothing of an
-    /// invite-only one, unless the rules say otherwise, and never more
-    /// than the channel and its server keep: a setting above that reads
-    /// as all that is kept.
+    /// invite-only one, unless the rules say otherwise
+    /// ([`crate::handoff::window`] has the rest).
     #[test]
-    fn a_newcomers_window_is_the_setting_within_what_is_kept() {
-        use std::time::Duration;
-        let day = Duration::from_secs(86_400);
-        let hour = Duration::from_secs(3600);
-        let server = crate::Retention {
-            text_days: 30,
-            text_count: 1000,
-            voice_hours: 48,
-            voice_count: 100,
-        };
+    fn a_newcomers_history_defaults_by_the_kind_of_channel() {
         let public = Policy::default();
         assert_eq!(public.newcomer_history(), NewcomerHistory::Day);
-        assert_eq!(
-            public.newcomer_window(server),
-            NewcomerWindow {
-                text: day,
-                voice: day,
-            }
-        );
         let private = Policy {
             private: true,
             ..Policy::default()
         };
         assert_eq!(private.newcomer_history(), NewcomerHistory::None);
-        assert_eq!(
-            private.newcomer_window(server),
-            NewcomerWindow {
-                text: Duration::ZERO,
-                voice: Duration::ZERO,
-            }
-        );
-        // A week, where the channel keeps voice an hour: an hour of voice.
-        let week = Policy {
+        let set = Policy {
             history_for_newcomers: Some(NewcomerHistory::Week),
-            history: Some(crate::Retention {
-                voice_hours: 1,
-                ..crate::Retention::ANY
-            }),
-            ..Policy::default()
+            ..private
         };
-        assert_eq!(
-            week.newcomer_window(server),
-            NewcomerWindow {
-                text: 7 * day,
-                voice: hour,
-            }
-        );
-        // All: all the server keeps.
-        let all = Policy {
-            history_for_newcomers: Some(NewcomerHistory::All),
-            ..Policy::default()
-        };
-        assert_eq!(
-            all.newcomer_window(server),
-            NewcomerWindow {
-                text: 30 * day,
-                voice: 48 * hour,
-            }
-        );
-        // A channel that keeps no voice hands none.
-        let no_voice = Policy {
-            history: Some(crate::Retention {
-                voice_count: 0,
-                ..crate::Retention::ANY
-            }),
-            ..Policy::default()
-        };
-        assert_eq!(no_voice.newcomer_window(server).voice, Duration::ZERO);
+        assert_eq!(set.newcomer_history(), NewcomerHistory::Week);
         // In the signed rules, and left out when they say nothing.
         assert!(
             !serde_json::to_string(&public)

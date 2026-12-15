@@ -3293,3 +3293,123 @@ async fn history_items_hide_their_length_within_256_bytes() {
     assert_eq!(pad(b"x").len() % 256, 0);
     assert_eq!(unpad(&pad(b"x")), Some(b"x".as_slice()));
 }
+
+/// A device that joins is handed the keys of the history before its
+/// join, sealed to the key it made for that: then stored text and voice
+/// of those epochs open for it. Only that key opens a bundle, a key the
+/// joiner's device did not sign is not sealed to, and keys outside the
+/// window are not kept.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_joiner_is_handed_the_keys_of_history_sealed_to_its_own_key() {
+    use hermod_proto::handoff::Window;
+    let (mut accounts, mut server) = (Accounts::default(), Server::default());
+    let mut bo = started(&mut accounts, &mut server, "bo@example.org").await;
+    bo.keep_history_keys(Duration::from_secs(3600), Duration::from_secs(3600));
+    // Bo writes and talks in epoch 0, then the group moves on twice.
+    let (epoch, stored) = bo
+        .seal_history_item(&room(), "m1", b"before you came")
+        .unwrap();
+    assert_eq!(epoch, 0);
+    let turn = new_turn();
+    let frame = bo.encrypt_audio(&room(), &turn, b"opus").unwrap();
+    new_epochs(&mut accounts, &mut server, 2).await;
+    server.catch_up(&mut bo);
+
+    // Rae joins, and makes a key for the hand-off.
+    let mut rae = accounts.device("rae@example.org").await;
+    join(&mut server, &mut rae);
+    server.catch_up(&mut bo);
+    assert!(rae.open_history_item(&room(), 0, &stored).is_none());
+    let key = rae.make_handoff_key(&room()).unwrap();
+    assert_eq!(key.epoch, 3);
+
+    // A key that Rae's device did not sign is not sealed to.
+    let mut forged = key.clone();
+    forged.key = vec![9; 32];
+    assert!(
+        bo.seal_history_bundle(&room(), &forged, Window::NONE)
+            .is_err()
+    );
+
+    let all = Window {
+        text_from: Some(0),
+        voice_from: Some(0),
+    };
+    let bundle = bo.seal_history_bundle(&room(), &key, all).unwrap();
+    assert_eq!(bundle.parts.len(), 1);
+    // Epochs 0, 1 and 2: Rae has its own from 3 on.
+    assert_eq!(bundle.epochs, 3);
+
+    // Sealed to Rae's key, it opens with no other: not with a second key
+    // Rae made.
+    let other = rae.make_handoff_key(&room()).unwrap();
+    assert!(
+        rae.open_history_bundle(&room(), &other, all, &bundle.parts[0])
+            .is_err()
+    );
+    // Rae's rules allow no text: the voice keys are kept, not the text.
+    let voice_only = Window {
+        text_from: None,
+        voice_from: Some(0),
+    };
+    let opened = rae
+        .open_history_bundle(&room(), &key, voice_only, &bundle.parts[0])
+        .unwrap();
+    assert_eq!((opened.part, opened.parts, opened.epochs), (0, 1, 3));
+    assert_eq!(opened.carrier.address, "bo@example.org");
+    assert!(rae.open_history_item(&room(), 0, &stored).is_none());
+    let played = rae.open_stored_audio(&room(), 0, &turn, &frame).unwrap();
+    assert_eq!(played.payload, b"opus");
+    assert_eq!(played.sender.unwrap().address, "bo@example.org");
+}
+
+/// With text allowed, a joiner reads what was written before it came,
+/// signed by who wrote it; a window that starts after an epoch ended
+/// hands nothing of it; and once its key is forgotten, a bundle sealed
+/// to it opens no more.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_joiner_reads_stored_text_from_the_window_it_was_handed() {
+    use hermod_proto::handoff::Window;
+    let (mut accounts, mut server) = (Accounts::default(), Server::default());
+    let mut bo = started(&mut accounts, &mut server, "bo@example.org").await;
+    bo.keep_history_keys(Duration::from_secs(3600), Duration::from_secs(3600));
+    let (_, stored) = bo
+        .seal_history_item(&room(), "m1", b"before you came")
+        .unwrap();
+    new_epochs(&mut accounts, &mut server, 1).await;
+    server.catch_up(&mut bo);
+    let mut rae = accounts.device("rae@example.org").await;
+    join(&mut server, &mut rae);
+    server.catch_up(&mut bo);
+    let key = rae.make_handoff_key(&room()).unwrap();
+
+    // A window that starts after epoch 0 ended hands nothing of it.
+    let later = Window {
+        text_from: Some(now_secs() as u64 + 60),
+        voice_from: None,
+    };
+    let none = bo.seal_history_bundle(&room(), &key, later).unwrap();
+    assert_eq!((none.epochs, none.parts.len()), (0, 1));
+    let opened = rae
+        .open_history_bundle(&room(), &key, later, &none.parts[0])
+        .unwrap();
+    assert_eq!((opened.parts, opened.epochs), (1, 0));
+
+    let text = Window {
+        text_from: Some(0),
+        voice_from: None,
+    };
+    let bundle = bo.seal_history_bundle(&room(), &key, text).unwrap();
+    rae.open_history_bundle(&room(), &key, text, &bundle.parts[0])
+        .unwrap();
+    let item = rae.open_history_item(&room(), 0, &stored).unwrap();
+    assert_eq!(item.note, b"before you came");
+    assert_eq!(item.id, "m1");
+    assert_eq!(item.sender.address, "bo@example.org");
+
+    rae.forget_handoff_key(&key);
+    assert!(
+        rae.open_history_bundle(&room(), &key, text, &bundle.parts[0])
+            .is_err()
+    );
+}
