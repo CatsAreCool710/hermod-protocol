@@ -5270,6 +5270,12 @@ pub struct DeviceInfo {
     pub last_seen: Option<i64>,
     /// The device this list was asked from.
     pub this_device: bool,
+    /// Its encryption device id, as on the account's signed device list
+    /// ([`keys::DeviceList`]), once it has one: the apps name a new device
+    /// on that list by the login it belongs to. The server's word, so only
+    /// a label.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key_device: Option<String>,
 }
 
 /// Most people one server invitation lets in.
@@ -7926,6 +7932,24 @@ mod tests {
             },
         };
         assert_eq!(ClientMessage::from_json(&bad.to_json()).unwrap(), bad);
+        // A login names its encryption device when it has one.
+        let mut device = DeviceInfo {
+            id: 1,
+            name: "Kim's phone".into(),
+            created_at: 5,
+            last_seen: None,
+            this_device: false,
+            key_device: None,
+        };
+        let list = ServerMessage::DeviceList {
+            devices: vec![device.clone()],
+        };
+        assert!(!list.to_json().contains("key_device"));
+        device.key_device = Some("phone".into());
+        let list = ServerMessage::DeviceList {
+            devices: vec![device],
+        };
+        assert_eq!(ServerMessage::from_json(&list.to_json()).unwrap(), list);
         // What a device keeps goes on `open`, when it says.
         let open = RoomRequest::Open {
             room: "r".into(),

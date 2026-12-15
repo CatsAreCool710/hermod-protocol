@@ -375,7 +375,7 @@ See [reports](protocol.md#reports) for what each field means.
 | `SignedDeviceList` | `device_list`, and `list` in `set_device_list` | `list` (bytes: the JSON as signed), `signature` (bytes). |
 | `DeviceList` | The JSON inside a signed device list | `address`, `version`, `devices`. At most 64 devices and 16 KiB. |
 | `DeviceEntry` | Each of `devices` in a `DeviceList` | `device`, `key` (bytes). |
-| `DeviceInfo` | Each of `devices` in `device_list` | `id`, `name`, `created_at`, optional `last_seen`, `this_device`. |
+| `DeviceInfo` | Each of `devices` in `device_list` | `id`, `name`, `created_at`, optional `last_seen`, `this_device`, optional `key_device`: the device's encryption device id, as on the signed device list, once it has one. The apps name a new device on that list by it; it is the server's word, so only a label. |
 | `InboxItem` | Each of `items` in `inbox` | `id`, `data` (bytes). |
 | `Retention` | `history`, `keep`, `retention` | `text_days`, `text_count`, `voice_hours`, `voice_count`. Zero keeps none. |
 | `ChannelState` | `channel` in `opened`, and `state` | `rosters`: the signed staff lists, oldest first, at most the newest 128. Optional `policy`: the signed rules. |
