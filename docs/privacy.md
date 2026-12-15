@@ -451,7 +451,8 @@ report is passed on.
   contacts and channels an account has. Commits, GroupInfos and ratchet
   trees are padded to the next power of two, at least 4 KiB, so in an
   invite-only channel their size says only roughly how many devices
-  are in it.
+  are in it. A channel's welcome message and move note are padded to
+  steps of 1 KiB, so a welcome message's length shows only roughly.
 - When a device changes a group: joins, takes a device out, or renews its
   own keys. In a public channel, whose room key it can work out, also
   which devices of which accounts are in the group.

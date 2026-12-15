@@ -168,6 +168,9 @@ const NOTE_STEP: usize = 1024;
 /// the SFrame header and tag. A padded note is never longer than fits in
 /// [`hermod_proto::MAX_NOTE`] once sealed.
 const NOTE_FRAME_OVERHEAD: usize = 64;
+/// Welcome and move notes, which the server keeps, are padded to steps of
+/// this many bytes.
+const KEPT_NOTE_STEP: usize = 1024;
 const MAX_PADDED_NOTE: usize = hermod_proto::MAX_NOTE - NOTE_FRAME_OVERHEAD;
 
 /// Past epochs whose live text MLS still opens: for messages that were
@@ -3745,7 +3748,12 @@ impl Device {
     /// with the room's notes key of this epoch. Returns the epoch it is
     /// sealed in and the sealed bytes, which name no sender.
     pub fn seal_welcome(&mut self, room: &str, payload: &[u8]) -> anyhow::Result<(u64, Vec<u8>)> {
-        self.seal_kept_note(room, WELCOME_BINDING, payload)
+        self.seal_kept_note(
+            room,
+            WELCOME_BINDING,
+            payload,
+            hermod_proto::MAX_SEALED_WELCOME,
+        )
     }
 
     /// Opens a welcome message sealed in `epoch`, with keys in memory or
@@ -3759,7 +3767,7 @@ impl Device {
     /// room's notes key of this epoch, for the group as it is now. Returns
     /// the epoch and the sealed bytes.
     pub fn seal_move(&mut self, room: &str, payload: &[u8]) -> anyhow::Result<(u64, Vec<u8>)> {
-        self.seal_kept_note(room, MOVE_BINDING, payload)
+        self.seal_kept_note(room, MOVE_BINDING, payload, hermod_proto::MAX_MOVE_NOTE)
     }
 
     /// Opens a move note sealed in `epoch`, if this device was in the group
@@ -3769,13 +3777,26 @@ impl Device {
     }
 
     /// Seals a note the server keeps for the group of this epoch, under
-    /// the epoch's notes key (XChaCha20-Poly1305 with a random nonce).
+    /// the epoch's notes key (XChaCha20-Poly1305 with a random nonce),
+    /// padded to steps of [`KEPT_NOTE_STEP`] within `most` bytes sealed,
+    /// so a welcome message's length shows only roughly. One that does
+    /// not fit is refused.
     fn seal_kept_note(
         &mut self,
         room: &str,
         binding: &str,
         payload: &[u8],
+        most: usize,
     ) -> anyhow::Result<(u64, Vec<u8>)> {
+        let most = most - account::SEAL_BYTES;
+        let len = payload.len().saturating_add(4);
+        if len > most {
+            bail!("a note of {} bytes is too long", payload.len());
+        }
+        let padded = Zeroizing::new(padded_to(
+            payload,
+            (len.div_ceil(KEPT_NOTE_STEP) * KEPT_NOTE_STEP).min(most),
+        ));
         let g = self
             .group(room)
             .filter(|g| g.ready())
@@ -3793,7 +3814,7 @@ impl Device {
             .map_err(|_| anyhow!("a notes key of the wrong size"))?;
         Ok((
             epoch,
-            account::seal(key, &note_aad(binding, room, epoch), payload),
+            account::seal(key, &note_aad(binding, room, epoch), &padded),
         ))
     }
 
@@ -3807,7 +3828,8 @@ impl Device {
         let aad = note_aad(binding, room, epoch);
         let open = |key: &[u8]| {
             let key: &[u8; 32] = key.try_into().ok()?;
-            account::open(key, &aad, data).ok()
+            let padded = Zeroizing::new(account::open(key, &aad, data).ok()?);
+            Some(unpad(&padded)?.to_vec())
         };
         if let Some(g) = self.group(room)
             && let Some(keys) = g.epochs.iter().find(|k| k.epoch == epoch)

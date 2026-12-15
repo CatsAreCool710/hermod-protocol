@@ -63,7 +63,9 @@ calls it a turn (`turn`), and its id a turn id.
   ratchet trees are padded to the next power of two, at least 4 KiB,
   within what the server takes, so their size says only roughly how
   many devices are in a group. Epoch marks are sealed with a binding of
-  their own, so a mark never opens as a commit.
+  their own, so a mark never opens as a commit. A channel's welcome
+  message and its move note, which the server keeps, are padded to steps
+  of 1 KiB, within what the server takes.
 - **Signatures** outside MLS are Ed25519: device certificates, device
   lists, channel staff lists and rules, staff actions, invitations and
   room proofs. Each is made over a structure built like MLS's

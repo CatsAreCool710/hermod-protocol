@@ -1396,6 +1396,18 @@ async fn stored_history_opens_after_the_group_moves_on_and_a_restart() {
     );
     assert!(kim.open_welcome(&room(), epoch, &moved).is_none());
     assert!(kim.open_text(&room(), &welcome).is_err());
+    // Each is padded to steps of 1 KiB, so welcomes of different
+    // lengths seal to one size, and a long one to the next step.
+    let (_, longer) = bo.seal_welcome(&room(), &[b'w'; 900]).unwrap();
+    assert_eq!(welcome.len(), longer.len());
+    assert_eq!(welcome.len(), 1024 + 40);
+    let (_, two_kib) = bo.seal_welcome(&room(), &[b'w'; 1500]).unwrap();
+    assert_eq!(two_kib.len(), 2048 + 40);
+    assert_eq!(moved.len(), 1024 + 40);
+    // A move note never gets past what the server keeps.
+    let (_, most) = bo.seal_move(&room(), &[b'm'; 1500]).unwrap();
+    assert_eq!(most.len(), hermod_proto::MAX_MOVE_NOTE);
+    assert!(bo.seal_move(&room(), &[b'm'; 2048]).is_err());
 
     // Five more epochs, and longer than live audio keys are kept.
     new_epochs(&mut accounts, &mut server, 5).await;
