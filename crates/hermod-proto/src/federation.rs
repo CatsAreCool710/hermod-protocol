@@ -301,6 +301,10 @@ pub struct DirectoryQuery {
     /// Names on the answering server, without its domain. At most
     /// [`MAX_DIRECTORY_BATCH`].
     pub names: Vec<String>,
+    /// The size of the answering server's key log that the device which
+    /// asked kept, for the consistency proof in each entry's `log`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub log_size: Option<u64>,
 }
 
 /// The answer to a [`DirectoryQuery`]: one entry for each name, in the
@@ -339,6 +343,28 @@ pub struct RemoteAccount {
     /// signed with its server key ([`crate::due::ServerAccountClosure`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub closed: Option<crate::due::ServerAccountClosure>,
+    /// That the keys and the list are in the answering server's key
+    /// log, with the log's first entry always, and the consistency proof
+    /// from the size asked with ([`crate::keylog::LogProof`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub log: Option<Box<crate::keylog::LogProof>>,
+}
+
+/// The body of `POST /s2s/1/key-log`: whether heads of the answering
+/// server's key log at `sizes` are of one log. At most two sizes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeyLogQuery {
+    pub sizes: Vec<u64>,
+}
+
+/// The answer to a [`KeyLogQuery`]: the log's newest head and a
+/// consistency proof from each size to it, in order; none for a size
+/// bigger than the log.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeyLogAnswer {
+    pub head: crate::keylog::TreeHead,
+    #[serde(with = "serde_with::As::<Vec<Vec<crate::B64>>>")]
+    pub proofs: Vec<Vec<Vec<u8>>>,
 }
 
 /// The body of `POST /s2s/1/channel`: whether the answering server has a
@@ -1033,6 +1059,7 @@ mod tests {
                 profile: None,
                 bot: false,
                 closed: None,
+                log: None,
             }],
         };
         let json = serde_json::to_string(&answer).unwrap();
@@ -1041,6 +1068,31 @@ mod tests {
         assert_eq!(
             serde_json::from_str::<DirectoryAnswer>(&json).unwrap(),
             answer
+        );
+        // A query from a device that kept a head says its size.
+        let query = DirectoryQuery {
+            names: vec!["kim".into()],
+            log_size: Some(7),
+        };
+        assert_eq!(
+            serde_json::to_string(&query).unwrap(),
+            r#"{"names":["kim"],"log_size":7}"#
+        );
+        let consistency = KeyLogAnswer {
+            head: crate::keylog::TreeHead {
+                domain: "example.org".into(),
+                size: 9,
+                root: vec![1; 32],
+                at: 3,
+                key: "k1".into(),
+                signature: vec![2; 64],
+            },
+            proofs: vec![vec![vec![3; 32]], Vec::new()],
+        };
+        let json = serde_json::to_string(&consistency).unwrap();
+        assert_eq!(
+            serde_json::from_str::<KeyLogAnswer>(&json).unwrap(),
+            consistency
         );
         let note = Note {
             to: "kim".into(),

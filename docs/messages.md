@@ -133,7 +133,9 @@ How to read the tables:
 
 | `type` | Fields | Meaning and answer |
 |--------|--------|--------------------|
-| `directory` | `name`, `fresh` | Looks up an account's keys and devices. Answer: `directory_entry`. For an account on another server, the server answers from what it kept of that server's last answer for 5 minutes. With `fresh` it asks that server again: for when a member shows keys or a device the answer did not have. It asks at most once in 2 seconds for one account (`FRESH_LOOKUP_SECONDS`), so a fresh lookup sooner waits for the rest of that time. |
+| `directory` | `name`, `fresh`, optional `log_size` | Looks up an account's keys and devices. `log_size` is the size of the newest head of that account's server's key log the device kept, which the answer's `log` grows from. Answer: `directory_entry`. For an account on another server, the server answers from what it kept of that server's last answer for 5 minutes. With `fresh` it asks that server again: for when a member shows keys or a device the answer did not have. It asks at most once in 2 seconds for one account (`FRESH_LOOKUP_SECONDS`), so a fresh lookup sooner waits for the rest of that time. |
+| `log_entries` | `from`, optional `frontier` | Reads this server's own key log: its entries from `from`, at most 1,000. With `frontier`, its frontier at its newest head instead, and no entries. Answer: `log_entries`. |
+| `log_consistency` | `domain`, `sizes` | Whether heads of `domain`'s key log at one or two sizes are of one log. For another server's log, the server asks that server. Answer: `log_consistency`. |
 | `channel_find` | `name`, optional `reach` | `reach` is `local` or `federated`. Answer: `channel`. |
 | `channel_list` | optional `domain` | Asks for a server's public list: this server's, or that of `domain`. Answer: `channel_list`. |
 | `list_channel` | `room`, `name`, optional `description`, `signature` (bytes) | Puts an invite-only channel on the public list. An Owner of the channel signs. Answer: `channel_listed`. |
@@ -189,7 +191,9 @@ How to read the tables:
 | `type` | Fields | Meaning |
 |--------|--------|---------|
 | `ready` | `challenge` (bytes) | Sent once after login. The device signs `challenge` to open rooms. |
-| `directory_entry` | `name`, optional `identity`, `devices`, optional `device_list`, optional `profile` (bytes), `bot`, optional `closed`, `server_keys`, optional `problem` | Answer to `directory`. There is no `identity` when there is no such account. `profile` is the sealed profile. `closed` is the `ServerAccountClosure` of an account its server closed, and `server_keys` the keys that server publishes, to check it against. `problem` is a `LookupProblem`. |
+| `directory_entry` | `name`, optional `identity`, `devices`, optional `device_list`, optional `profile` (bytes), `bot`, optional `closed`, `server_keys`, optional `log`, optional `problem` | Answer to `directory`. `log` is a `LogProof` that the keys and list are in the account's server's key log; with it, `server_keys` are the keys that server publishes, to check its head against. There is no `identity` when there is no such account. `profile` is the sealed profile. `closed` is the `ServerAccountClosure` of an account its server closed, and `server_keys` the keys that server publishes, to check it against. `problem` is a `LookupProblem`. |
+| `log_entries` | `head`, `from`, `entries` (each bytes: an entry's JSON as logged), optional `frontier` | Answer to `log_entries`: the server's newest `TreeHead`, and its entries from `from`, or its `Frontier` (`size`, `hashes`). |
+| `log_consistency` | `domain`, `sizes`, optional `head`, `proofs`, optional `problem` | Answer to `log_consistency`: `domain`'s newest head and a consistency proof from each size to it, in order; empty for a size bigger than the log. For a server that could not be asked, `problem`. |
 | `channel` | `query`, optional `name`, `created`, `invite_only`, `local`, optional `problem` | Answer to `channel_find` and `channel_create`. `query` is what was asked. There is no `name` when there is no such channel. `local` marks a channel that lives on the server only. |
 | `channel_list` | optional `domain`, `channels`, `more`, optional `problem` | Each channel is a `ListedChannel`. `more` says the server has more than fit. |
 | `channel_listed` | `room`, optional `listing` | `listing` is a `Listing`. There is none once the channel is off the list. |
@@ -404,6 +408,9 @@ See [reports](protocol.md#reports) for what each field means.
 | `SignedChannelAction` | `action` in `kick`, `keep_guest` and `clear_listener`, and in a `kicked` due | `action` (a `ChannelAction`), `by` (bytes: the signer's identity key), `signature` (bytes). At most 2 KiB. |
 | `ChannelAction` | `action` in a `SignedChannelAction` | `room`, `group` (bytes: the group's id, at most 64), `epoch`, `account`, `kind` (`kick`, `keep_guest` or `clear_listener`), `at`. Signed under the label `channel action`. |
 | `SignedLeave` | `leave` in `leave_channel`, and in a `left` due | `room`, `group` (bytes), `leaf`, `at`, `signature` (bytes, by the device's key). Signed under the label `leave`. |
+| `TreeHead` | `head` in a `LogProof`, `log_entries`, `log_consistency` and `KeyLogAnswer` | `domain`, `size`, `root` (bytes, 32), `at`, `key` (the id of the server key that signed it), `signature` (bytes). Signed under the label `tree head`. |
+| `LogProof` | `log` in `directory_entry` and `RemoteAccount` | `head` (a `TreeHead`), `tag` (bytes, 32), `vrf_proof` (bytes, 80), `identity` (an `Inclusion`), optional `devices` (an `Inclusion`), optional `consistency` (a list of hashes), optional `start` (an `Inclusion` of the log's first entry). |
+| `Inclusion` | in a `LogProof` | `index`, `entry` (bytes: the entry's JSON as logged), `path` (a list of hashes). |
 | `ServerAccountClosure` | `closed` in `directory_entry`, and `closure` in a `closed` due | `account`, `kind` (`deleted` or `banned`), `at`, `key` (the id of the server key that signed it), `signature` (bytes). Signed under the label `account closed`. Holds only for an account on the signing server's own domain. |
 | `CommitBacking` | The authenticated data of a commit | Optional `dues`, each a `leaf` and its `backing`, at most 64; optional `refresh`. A `backing` is one of `rules` (`version`), `kick` (`action`), `guest_ended` (`accept`), `devices` (`address`, `list`), `left` (`leave`), `closed` (`closure`), `idle` (`days`) and `refused`, written as a bare string. |
 | `ServerKey` | Each of `server_keys` in `welcome` | `id`, `key` (bytes), `expires`. |
@@ -466,9 +473,11 @@ The bodies and answers of the requests in
 | `Pong` | `domain`: the answering server's domain. `server`: its software's name and version. `nonce`: the ping's. `key`: the id of the key the ping was signed with. |
 | `PairRequest` | `ticket`: the pairing ticket's 16 bytes. `nonce`: random bytes. |
 | `PairAnswer` | `domain`: the answering server's domain. `peer`: the sender's domain. `nonce`: the request's. |
-| `DirectoryQuery` | `names`: account names on the receiver, without the domain, at most 32. |
+| `DirectoryQuery` | `names`: account names on the receiver, without the domain, at most 32. `log_size`, optional: the size of the receiver's key log the device that asked kept. |
 | `DirectoryAnswer` | `entries`: one `RemoteAccount` for each name, in the order asked. |
-| `RemoteAccount` | `name`, and for an account that exists `identity`, `devices`, optional `device_list`, optional `profile` (bytes: the sealed profile) and `bot`. |
+| `RemoteAccount` | `name`, and for an account that exists `identity`, `devices`, optional `device_list`, optional `profile` (bytes: the sealed profile), `bot` and optional `log` (a `LogProof`, with the log's first entry). |
+| `KeyLogQuery` | `sizes`: one or two sizes of the receiver's key log. |
+| `KeyLogAnswer` | `head`: the log's newest `TreeHead`. `proofs`: a consistency proof (a list of hashes) from each size to it, in order; empty for a size bigger than the log. |
 | `ChannelQuery` | `name`: the channel's name, without the domain. |
 | `ChannelAnswer` | `name`: the name as the channel spells it, left out when there is no such channel. `invite_only`: the name is a listed invite-only channel's. |
 | `ChannelListQuery` | No fields. |

@@ -106,7 +106,8 @@ All but the last are `POST`, with a JSON body, under `endpoint`.
 | `/ping` | `Ping` | `Pong` | Proves the two servers accept each other's signatures. |
 | `/pair` | `PairRequest` | `PairAnswer`, signed | Pairs the two servers with a pairing ticket the receiver made: each puts the other on its allow list (below). |
 | `/keys-changed` | none | none | The sender's keys changed: fetch its discovery document again. Signed with a key the new document lists. A server fetches one domain's document once at a time: a notice that comes while a fetch runs or waits brings one more fetch after it, and is never dropped. No time limit holds a fetch back, so a stolen key cannot delay the reading of its own revocation. |
-| `/directory` | `DirectoryQuery` | `DirectoryAnswer` | What the receiver publishes of up to 32 of its accounts: keys, device certificates, the signed device list, the sealed profile. |
+| `/directory` | `DirectoryQuery` | `DirectoryAnswer` | What the receiver publishes of up to 32 of its accounts: keys, device certificates, the signed device list, the sealed profile, and the proof that they are in its key log. |
+| `/key-log` | `KeyLogQuery` | `KeyLogAnswer` | The receiver's key log's newest head and a consistency proof from each of one or two sizes to it (below). |
 | `/channel` | `ChannelQuery` | `ChannelAnswer` | Whether the receiver has a public channel by that name, and how it is spelled. |
 | `/channels` | `ChannelListQuery`, which has no fields | `ChannelListAnswer` | The receiver's public list: its public channels and listed invite-only channels that take people from the sender, by name, at most 500, and `more` if there are more. |
 | `/ask` | `AskQuery` | `AskAnswer` | An account of the sender asks the staff of a listed invite-only channel on the receiver to let it in. |
@@ -207,6 +208,24 @@ answers with the usual `directory_entry`, whose `name` is then
   their own server: the identity key against the one they trusted, each
   device certificate against the identity key, each device against the
   newest signed device list. Neither server can forge those.
+- Each server logs only its own accounts ([key
+  transparency](encryption.md#key-transparency)). An entry for an
+  account with keys carries `log`, the proof that its keys and list are
+  in the answering server's key log, always with the log's first entry.
+  `log_size` in the request is the size of that log's head the device
+  that asked kept, and each `log` proves the log grew from it. One
+  request carries one size: the asking server asks separately for
+  devices that kept heads of other sizes.
+- The asking server passes `log` on as it came, with the answering
+  server's published keys in `server_keys`. It cannot make a proof: the
+  answering server signed the head. It keeps an answer without the
+  consistency proof, and hands a kept answer only to a device that kept
+  no head of that log, or a head of the same size. For any other device
+  it asks again, at most once in 2 seconds for an account.
+- `log_consistency` for another server's log works through `/key-log`:
+  the asking server passes the answer on, and the device checks the head
+  against keys that server publishes. A server does not give another
+  server its log's entries: only its own accounts read them.
 
 When the asking server cannot ask, its `directory_entry` has no identity
 and a `problem`:
