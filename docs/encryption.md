@@ -882,8 +882,9 @@ gives them this much:
   and GroupInfo, and so the list of devices in the group, never what is
   said.
 
-An Admin who wants the room's key gone uses **Change key...** (a move),
-as for any other reason.
+An Admin who wants the room's key gone too uses
+[Kick and change key](#kick-and-change-key) on the guest who left,
+which moves the channel to a new key.
 
 ### Listeners
 
@@ -951,8 +952,7 @@ A key handed around cannot be taken back, so a channel moves instead.
 That shuts out someone banned from an invite-only channel, who still
 holds its key and may hold a join ticket for another account. It shuts
 out someone kicked with a change of key (see
-[Kick and change key](#kick-and-change-key)), and guests whose passes
-ended. Moving also makes a channel invite-only or public. An Admin or
+[Kick and change key](#kick-and-change-key)). Moving also makes a channel invite-only or public. An Admin or
 Owner can move a channel to a new key that leaves it as it is. Only an
 Owner can make it invite-only or public.
 
