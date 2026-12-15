@@ -727,6 +727,11 @@ pub const INVITATION_TICKET_DAYS: u32 = 30;
 /// members for join tickets: it opens the channel again without one.
 pub const JOINED_MEMBER_DAYS: u32 = 365;
 
+/// Least time between two lookups of one account on another server
+/// that a server makes because a device asked for a fresh answer
+/// ([`RoomRequest::Directory`]), in seconds.
+pub const FRESH_LOOKUP_SECONDS: i64 = 2;
+
 /// Longest a guest pass lasts from the moment its holder joins, in
 /// seconds ([`RoomRequest::CreateTicket`]).
 pub const MOST_GUEST_SECONDS: u32 = 30 * 86_400;
@@ -3085,8 +3090,17 @@ impl std::fmt::Debug for ServerMessage {
 #[derive(derive_more::Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum RoomRequest {
-    /// Look up an account's published keys and devices.
-    Directory { name: String },
+    /// Look up an account's published keys and devices. A server
+    /// answers for an account on another server from what it kept of
+    /// that server's last answer, for a while. With `fresh` it asks that
+    /// server again, at most once in [`FRESH_LOOKUP_SECONDS`] for one
+    /// account: for when a member shows keys or a device the answer did
+    /// not have, as an account's first device does at first.
+    Directory {
+        name: String,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        fresh: bool,
+    },
     /// Look up a channel in the directory. `reach` asks for a channel of
     /// this server that lives on it only, or for one that other servers
     /// can reach; without it, either is found. A channel on another
@@ -7540,6 +7554,31 @@ mod tests {
             r#"{"type":"vault_put","version":3,"data":"-_8"}"#
         );
         assert_eq!(ClientMessage::from_json(&put.to_json()).unwrap(), put);
+    }
+
+    #[test]
+    fn a_fresh_lookup_says_so_and_a_plain_one_does_not() {
+        let json = |fresh| {
+            serde_json::to_string(&RoomRequest::Directory {
+                name: "kim".into(),
+                fresh,
+            })
+            .unwrap()
+        };
+        assert_eq!(json(false), r#"{"type":"directory","name":"kim"}"#);
+        assert_eq!(
+            json(true),
+            r#"{"type":"directory","name":"kim","fresh":true}"#
+        );
+        let plain: RoomRequest =
+            serde_json::from_str(r#"{"type":"directory","name":"kim"}"#).unwrap();
+        assert_eq!(
+            plain,
+            RoomRequest::Directory {
+                name: "kim".into(),
+                fresh: false
+            }
+        );
     }
 
     #[test]
