@@ -829,6 +829,63 @@ order and can read them to each other. A false match would take a second
 key with the same 128 bits for one of the two rows: about 2^128 tries of
 5,200 hashes each. Safety words are not a recovery key and open nothing.
 
+## Key transparency
+
+Keys are pinned after first sight, so a later change is announced. The
+first sight is still the server's word, and the server could show one
+person a false key for an account, or show different people different
+keys. Key transparency makes that leave a trace that the account's own
+devices find.
+
+**The log.** Each server keeps an append-only log of its own accounts'
+key events (`keylog`):
+
+- the log's first entry names its domain and its VRF key (`start`);
+- an account's published keys, when it first publishes them and each
+  time they change (`identity`, with a hash of its `IdentityInfo`);
+- each signed device list the server takes (`devices`, with the list's
+  version and a hash of the list as signed).
+
+The log is the Merkle tree of RFC 9162 (section 2.1), with SHA-256. Its
+proofs come from the `ct-merkle` crate. After each change the server
+signs a tree head with its server key, the one it signs account
+closures with: the log's domain, its size, its root and the time
+(`TreeHead`, under the label `tree head`).
+
+**Tags.** An entry names its account by a tag: a hash of a VRF's output
+over the account's address (RFC 9381, the ECVRF-RISTRETTO255-SHA512
+suite of C2SP, through the `vrf-r255` crate). Anyone with the address
+and the VRF proof can check a tag, but only the server can make one. So
+the log says how many key events there were and when, not whose, and
+the server cannot give two people two tags for one address.
+
+**Directory answers.** A `directory_entry` with an identity carries a
+proof (`log`, a `LogProof`):
+
+- the log's newest head, and the server keys it is checked with;
+- the account's tag and the VRF proof of it;
+- the entry for the keys given and the entry for the device list given,
+  each with its inclusion proof;
+- a consistency proof from the size of the newest head the device kept
+  of that log (`directory`'s `log_size`), or, when it kept none, the
+  log's first entry with its proof.
+
+A device uses an answer only if all of it checks out
+(`LogProof::check`): the head is signed by a key the domain publishes,
+the tag is the address's under the VRF key of the log's first entry,
+the keys and list given are logged under it, and the log only grew
+since the head the device kept. It keeps the newer head (`KnownLog`).
+An answer whose head does not follow from the one kept means the log
+went back.
+
+**Reading the log.** A server gives its own accounts its log's entries
+(`log_entries`, at most 1,000 at a time, `MAX_ENTRIES_PAGE`), or its
+frontier at its newest head: the roots of the full subtrees its tree is
+made of, at most 64, from which the root after more entries can be
+worked out (`Frontier`). `log_consistency` asks whether heads of a log
+at two sizes are of one log: the answer is the log's newest head and a
+consistency proof from each size to it.
+
 ## Channels
 
 A channel's room key comes from its name, normalized (see

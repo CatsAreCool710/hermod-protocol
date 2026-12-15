@@ -66,6 +66,7 @@ pub mod address;
 pub mod due;
 pub mod federation;
 pub mod handoff;
+pub mod keylog;
 pub mod keys;
 pub mod moderation;
 pub mod names;
@@ -3143,11 +3144,31 @@ pub enum RoomRequest {
     /// did not have, as an account's first device does at first. It asks
     /// at most once in [`FRESH_LOOKUP_SECONDS`] for one account, so a
     /// fresh lookup soon after another waits for the rest of that time.
+    /// `log_size` is the size of the newest head of the account's
+    /// server's key log the device kept, if it kept one: the answer
+    /// proves the log grew from it ([`keylog::LogProof`]).
     Directory {
         name: String,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         fresh: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        log_size: Option<u64>,
     },
+    /// Ask for the entries of this server's own key log from `from`, at
+    /// most [`keylog::MAX_ENTRIES_PAGE`]: how an account's devices read
+    /// what is logged under their tag. With `frontier`, the answer gives
+    /// the log's frontier at its newest head, and no entries: where an
+    /// account's first device starts reading.
+    LogEntries {
+        from: u64,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        frontier: bool,
+    },
+    /// Ask whether heads of `domain`'s key log at `sizes` are part of one
+    /// log: the answer gives the log's newest head and a consistency
+    /// proof from each size to it. For another server's log, the server
+    /// asks that server. At most two sizes.
+    LogConsistency { domain: String, sizes: Vec<u64> },
     /// Look up a channel in the directory. `reach` asks for a channel of
     /// this server that lives on it only, or for one that other servers
     /// can reach; without it, either is found. A channel on another
@@ -3859,12 +3880,46 @@ pub enum RoomEvent {
         /// devices out of every group they share.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         closed: Option<due::ServerAccountClosure>,
-        /// With `closed`, the keys the account's server publishes, which
-        /// the closure is checked against: the device's own server's from
-        /// `welcome`, another server's from its discovery document.
+        /// With `closed` or `log`, the keys the account's server
+        /// publishes, which the closure and the log's head are checked
+        /// against: the device's own server's from `welcome`, another
+        /// server's from its discovery document.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         server_keys: Vec<federation::ServerKey>,
+        /// That the keys and the device list given are in the account's
+        /// server's key log, and that the log grew from the size asked
+        /// with. Every answer with an identity has one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        log: Option<Box<keylog::LogProof>>,
         /// Why nothing is known of an account on another server.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        problem: Option<LookupProblem>,
+    },
+    /// Answer to [`RoomRequest::LogEntries`]: the server's newest head,
+    /// and its log's entries from `from`, or its frontier at that head.
+    LogEntries {
+        head: keylog::TreeHead,
+        from: u64,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        #[debug("{}", entries.len())]
+        #[serde(with = "serde_with::As::<Vec<crate::B64>>")]
+        entries: Vec<Vec<u8>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        frontier: Option<keylog::Frontier>,
+    },
+    /// Answer to [`RoomRequest::LogConsistency`]: `domain`'s newest head
+    /// and a proof from each size asked to it, in order. A size bigger
+    /// than the head has no proof: the server shows a smaller log than
+    /// one it signed. For a server that could not be asked, `problem`
+    /// says why.
+    LogConsistency {
+        domain: String,
+        sizes: Vec<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        head: Option<keylog::TreeHead>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        #[serde(with = "serde_with::As::<Vec<Vec<crate::B64>>>")]
+        proofs: Vec<Vec<Vec<u8>>>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         problem: Option<LookupProblem>,
     },
@@ -7006,6 +7061,7 @@ mod tests {
                 key: "k1".into(),
                 signature: vec![0xff],
             }),
+            log: None,
             server_keys: vec![federation::ServerKey {
                 id: "k1".into(),
                 key: vec![0xfe],
@@ -7736,11 +7792,68 @@ mod tests {
     }
 
     #[test]
+    fn key_log_requests_and_answers_go_as_json() {
+        let ask = ClientMessage::Room {
+            request: RoomRequest::LogEntries {
+                from: 3,
+                frontier: false,
+            },
+        };
+        assert_eq!(
+            serde_json::to_string(&ask).unwrap(),
+            r#"{"type":"room","request":{"type":"log_entries","from":3}}"#
+        );
+        let sized = RoomRequest::Directory {
+            name: "kim".into(),
+            fresh: false,
+            log_size: Some(9),
+        };
+        assert_eq!(
+            serde_json::to_string(&sized).unwrap(),
+            r#"{"type":"directory","name":"kim","log_size":9}"#
+        );
+        let head = keylog::TreeHead {
+            domain: "example.org".into(),
+            size: 4,
+            root: vec![1; 32],
+            at: 5,
+            key: "k1".into(),
+            signature: vec![2; 64],
+        };
+        let answer = ServerMessage::Room {
+            event: RoomEvent::LogConsistency {
+                domain: "example.org".into(),
+                sizes: vec![2, 6],
+                head: Some(head.clone()),
+                proofs: vec![vec![vec![3; 32]]],
+                problem: None,
+            },
+        };
+        assert_eq!(ServerMessage::from_json(&answer.to_json()).unwrap(), answer);
+        let entries = ServerMessage::Room {
+            event: RoomEvent::LogEntries {
+                head,
+                from: 0,
+                entries: vec![b"{}".to_vec()],
+                frontier: Some(keylog::Frontier {
+                    size: 1,
+                    hashes: vec![vec![4; 32]],
+                }),
+            },
+        };
+        assert_eq!(
+            ServerMessage::from_json(&entries.to_json()).unwrap(),
+            entries
+        );
+    }
+
+    #[test]
     fn a_fresh_lookup_says_so_and_a_plain_one_does_not() {
         let json = |fresh| {
             serde_json::to_string(&RoomRequest::Directory {
                 name: "kim".into(),
                 fresh,
+                log_size: None,
             })
             .unwrap()
         };
@@ -7755,7 +7868,8 @@ mod tests {
             plain,
             RoomRequest::Directory {
                 name: "kim".into(),
-                fresh: false
+                fresh: false,
+                log_size: None,
             }
         );
     }
@@ -8404,6 +8518,7 @@ mod tests {
             bot: false,
             closed: None,
             server_keys: Vec::new(),
+            log: None,
             problem: None,
         };
         let wrapped = ServerMessage::Room { event: entry };
@@ -8422,6 +8537,7 @@ mod tests {
                 bot: false,
                 closed: None,
                 server_keys: Vec::new(),
+                log: None,
                 problem: None,
             },
         };
@@ -8439,6 +8555,7 @@ mod tests {
             bot: false,
             closed: None,
             server_keys: Vec::new(),
+            log: None,
             problem: Some(LookupProblem::NotFederating),
         };
         let json = serde_json::to_string(&unknown).unwrap();

@@ -498,7 +498,11 @@ messages, tagged with `"type"` in turn.
   the channel's sealed welcome message (`set_welcome`, `welcome`).
 - **Contacts.** Looking up an account's keys, devices, sealed profile and
   bot mark (`directory`, `directory_entry`), on the device's own server
-  or through it on another ([Federation](federation.md)). Also leaving a
+  or through it on another ([Federation](federation.md)), with the proof
+  that they are in that server's key log. Also reading this server's
+  key log (`log_entries`) and checking two heads of a log against each
+  other (`log_consistency`): see [Key
+  transparency](encryption.md#key-transparency). Also leaving a
   sealed note in its inbox (`deliver`, `delivered`), and closing a
   contact conversation (`close`).
 - **Push watches** on a room, under a random name (`watch`, `unwatch`).
