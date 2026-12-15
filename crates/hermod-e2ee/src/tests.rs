@@ -2895,3 +2895,105 @@ async fn a_commit_takes_out_at_most_64_places() {
     assert_eq!(c.dues, [1]);
     assert_eq!(kim.members(&room()).len(), 1);
 }
+
+/// Step 14's measurements: the sizes and times of a group with 2,000
+/// members, as a large public channel has. Slow: run on its own, built
+/// for release:
+/// `cargo test -p hermod-e2ee --release --lib -- --ignored --nocapture a_group_of_two_thousand`.
+/// The numbers are in encryption.md, under Limits.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "a measurement: run on its own, with --release"]
+async fn a_group_of_two_thousand() {
+    use openmls::prelude::{KeyPackage, LeafNodeIndex, ProcessedMessageContent};
+    use openmls_rust_crypto::OpenMlsRustCrypto;
+    use std::time::Instant;
+    const MEMBERS: usize = 2000;
+    let mut accounts = Accounts::default();
+    let maker = accounts.device("kim@example.org").await;
+    let room = room();
+    let provider = OpenMlsRustCrypto::default();
+    // Every member's credential is a real one, as the apps make it.
+    let (signer, credential) = maker.membership(&room).unwrap();
+    let group = new_group_id(&room, provider.crypto()).unwrap();
+    let mut mls =
+        MlsGroup::new_with_group_id(&provider, &signer, &create_config(), group, credential)
+            .unwrap();
+    let packages: Vec<KeyPackage> = (1..MEMBERS)
+        .map(|_| {
+            let (signer, credential) = maker.membership(&room).unwrap();
+            KeyPackage::builder()
+                .build(CIPHERSUITE, &provider, &signer, credential)
+                .unwrap()
+                .key_package()
+                .clone()
+        })
+        .collect();
+    let at = Instant::now();
+    mls.add_members(&provider, &signer, &packages).unwrap();
+    mls.merge_pending_commit(&provider).unwrap();
+    let added = at.elapsed();
+    assert_eq!(mls.members().count(), MEMBERS);
+
+    let with_tree = mls
+        .export_group_info(provider.crypto(), &signer, true)
+        .unwrap()
+        .tls_serialize_detached()
+        .unwrap();
+    let without_tree = mls
+        .export_group_info(provider.crypto(), &signer, false)
+        .unwrap()
+        .tls_serialize_detached()
+        .unwrap();
+    let tree = mls.export_ratchet_tree().tls_serialize_detached().unwrap();
+    let sealed = lobby().wrap_info(mls.epoch().as_u64(), &with_tree);
+
+    // Someone new joins from the GroupInfo, as the apps do.
+    let joiner = OpenMlsRustCrypto::default();
+    let (their_signer, theirs) = maker.membership(&room).unwrap();
+    let MlsMessageBodyIn::GroupInfo(info) = MlsMessageIn::tls_deserialize_exact(&with_tree)
+        .unwrap()
+        .extract()
+    else {
+        panic!("not a GroupInfo");
+    };
+    let at = Instant::now();
+    let (_joined, bundle) =
+        external_join(&room, &joiner, info, theirs, &their_signer, &[]).unwrap();
+    let joined = at.elapsed();
+    let join_commit = bundle.commit().tls_serialize_detached().unwrap();
+
+    // A member applies that join.
+    let at = Instant::now();
+    let message = MlsMessageIn::tls_deserialize_exact(&join_commit)
+        .unwrap()
+        .try_into_protocol_message()
+        .unwrap();
+    let processed = mls.process_message(&provider, message).unwrap();
+    let ProcessedMessageContent::StagedCommitMessage(staged) = processed.into_content() else {
+        panic!("not a commit");
+    };
+    mls.merge_staged_commit(&provider, *staged).unwrap();
+    let applied = at.elapsed();
+
+    // A member's own commit: one removal.
+    let at = Instant::now();
+    let (removal, _, _) = mls
+        .remove_members(&provider, &signer, &[LeafNodeIndex::new(7)])
+        .unwrap();
+    let removed = at.elapsed();
+    let removal = removal.tls_serialize_detached().unwrap();
+
+    eprintln!("members: {MEMBERS}");
+    eprintln!("adding them in one commit: {added:?}");
+    eprintln!("GroupInfo with the tree: {} bytes", with_tree.len());
+    eprintln!("sealed for the server: {} bytes", sealed.len());
+    eprintln!("GroupInfo without the tree: {} bytes", without_tree.len());
+    eprintln!("ratchet tree alone: {} bytes", tree.len());
+    eprintln!("joining from the GroupInfo: {joined:?}");
+    eprintln!("the join's commit: {} bytes", join_commit.len());
+    eprintln!("a member applying it: {applied:?}");
+    eprintln!(
+        "a member's removal commit: {} bytes, made in {removed:?}",
+        removal.len()
+    );
+}

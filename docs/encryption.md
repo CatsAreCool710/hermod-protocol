@@ -1327,6 +1327,23 @@ the app opens them.
   its removal, which happens as soon as one is online.
 - A device that joins while someone is talking may miss the start of
   that voice message.
+- **Large groups.** Every device keeps the group's whole ratchet tree,
+  about 570 bytes for each member device. Measured for a group of
+  2,000 member devices, built for release on a desktop computer
+  (`a_group_of_two_thousand` in hermod-e2ee's tests, ignored by
+  default; run it with `--release -- --ignored`):
+  - The tree is 1,138,736 bytes. A GroupInfo with the tree in it is
+    1,139,029 bytes, and 284 bytes without it.
+  - Joining from that GroupInfo takes about 300 ms.
+  - The join's commit is 81,128 bytes, and a member applies it in about
+    40 ms. A member's commit that removes someone is 85,083 bytes,
+    made in about 30 ms.
+  - Today the GroupInfo carries the tree, and a server takes a GroupInfo
+    or a commit of at most 256 KiB (`MAX_GROUP_MESSAGE`). So a group of
+    more than about 460 member devices cannot take anyone new. Its
+    commits stay well under the cap: at 2,000 member devices, under a
+    third of it. Sending the tree on its own, in parts, lifts the limit
+    on joining.
 - Someone who copies a device's keys from its key store can open
   everything in the current epoch, and everything after until that
   device next makes a commit: at most about a week and a day, or 100
