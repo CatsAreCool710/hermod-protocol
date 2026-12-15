@@ -651,13 +651,16 @@ pub struct Delivery {
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum DeliveryItem {
-    /// A sealed text message. `seq` is the hub's number for it, or 0 if
-    /// the hub does not keep it: the follower then passes it to the
-    /// devices that are connected, and does not keep it either.
+    /// A sealed text message: `data`, the MLS message, for the devices
+    /// that are connected, and `item`, its history item, which is what
+    /// is kept. `seq` is the hub's number for it, or 0 if the hub does
+    /// not keep it: the follower then passes it on and does not keep it
+    /// either.
     Message {
         seq: u64,
         #[serde(with = "serde_with::As::<crate::B64>")]
         data: Vec<u8>,
+        item: crate::HistoryItem,
     },
     /// The item the hub numbered `seq` was deleted, by its sender or by
     /// the channel's staff: the hub checked which. The follower deletes
@@ -701,10 +704,12 @@ pub enum DeliveryItem {
 impl std::fmt::Debug for DeliveryItem {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            DeliveryItem::Message { seq, data } => f
+            DeliveryItem::Message { seq, data, item } => f
                 .debug_struct("Message")
                 .field("seq", seq)
                 .field("data", &format_args!("{} bytes", data.len()))
+                .field("epoch", &item.epoch)
+                .field("item", &format_args!("{} bytes", item.data.len()))
                 .finish(),
             DeliveryItem::Removed { seq } => f.debug_struct("Removed").field("seq", seq).finish(),
             DeliveryItem::Retention { retention } => f
@@ -949,6 +954,10 @@ mod tests {
                         item: DeliveryItem::Message {
                             seq: 5,
                             data: vec![9; 40],
+                            item: crate::HistoryItem {
+                                epoch: 3,
+                                data: vec![8; 30],
+                            },
                         },
                     },
                     Delivery {
@@ -1000,10 +1009,14 @@ mod tests {
             DeliveryItem::Message {
                 seq: 5,
                 data: vec![9; 40],
+                item: crate::HistoryItem {
+                    epoch: 2,
+                    data: vec![9; 30],
+                },
             }
         );
         assert!(
-            shown.contains("40 bytes") && !shown.contains("9, 9"),
+            shown.contains("40 bytes") && shown.contains("30 bytes") && !shown.contains("9, 9"),
             "{shown}"
         );
     }

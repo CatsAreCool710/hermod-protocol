@@ -743,7 +743,7 @@ for each follower, numbered in rising order, and sends it as
 
 | `item` | Fields | Meaning |
 |--------|--------|---------|
-| `message` | `seq`, `data` | A sealed text message. `seq` is the hub's number for it, or 0 when the hub does not keep it. |
+| `message` | `seq`, `data`, `item` | A sealed text message: `data` is the MLS message for connected devices, `item` the history item (`epoch`, `data`) that is kept. `seq` is the hub's number for it, or 0 when the hub does not keep it. |
 | `removed` | `seq` | The item the hub numbered `seq` was deleted. |
 | `retention` | `retention` | How much of the room's history its people or its rules have kept. |
 | `closed` | | The room was closed for good. |
