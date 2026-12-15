@@ -147,9 +147,11 @@ pub struct SealedBundle {
 pub struct OpenedBundle {
     pub part: u32,
     pub parts: u32,
-    /// The epochs whose keys were kept: the window the rules allow, of
-    /// what the carrier handed.
-    pub epochs: usize,
+    /// The epochs whose keys were kept, oldest first: the window the
+    /// rules allow, of what the carrier handed. Each is to open the
+    /// stored items of its epoch; one that opens none, where there are
+    /// some, makes the bundle bad ([`Device::forget_handed`]).
+    pub handed: Vec<u64>,
     /// From when text and voice were handed: the later of what the
     /// carrier handed and what `allowed` let in.
     pub window: Window,
@@ -250,6 +252,25 @@ impl Device {
                 .execute(&mut self.conn),
         ) {
             tracing::warn!("could not delete a hand-off key: {e}");
+        }
+    }
+
+    /// Deletes the keys of `epochs` of `room` that a hand-off gave this
+    /// device, when they opened none of the stored items of their epochs:
+    /// the next hand-off's keys for them are taken in their place. Keys
+    /// of its own are kept.
+    pub fn forget_handed(&mut self, room: &str, epochs: &[u64]) {
+        for epoch in epochs {
+            if let Err(e) = block(
+                sqlx::query(
+                    "DELETE FROM hermod_epochs WHERE room = ? AND epoch = ? AND handed = 1",
+                )
+                .bind(room)
+                .bind(*epoch as i64)
+                .execute(&mut self.conn),
+            ) {
+                tracing::warn!("could not delete handed keys: {e}");
+            }
         }
     }
 
@@ -521,7 +542,7 @@ impl Device {
         {
             bail!("the bundle is for another room, group, place or join");
         }
-        let mut kept = 0;
+        let mut kept = Vec::new();
         for handed in body.epochs {
             // The joiner holds its own from its join on.
             if handed.group == group && handed.epoch >= key.epoch {
@@ -558,8 +579,8 @@ impl Device {
             block(
                 sqlx::query(
                     "INSERT OR IGNORE INTO hermod_epochs \
-                     (room, grp, epoch, text, voice, members, ended) \
-                     VALUES (?, ?, ?, ?, ?, ?, ?)",
+                     (room, grp, epoch, text, voice, members, ended, handed) \
+                     VALUES (?, ?, ?, ?, ?, ?, ?, 1)",
                 )
                 .bind(room)
                 .bind(&grp)
@@ -572,13 +593,15 @@ impl Device {
                 .bind(handed.ended.unwrap_or_else(now_secs))
                 .execute(&mut self.conn),
             )?;
-            kept += 1;
+            kept.push(handed.epoch);
         }
+        kept.sort_unstable();
+        kept.dedup();
         let later = |a: Option<u64>, b: Option<u64>| Some(a?.max(b?));
         Ok(OpenedBundle {
             part: body.part,
             parts: body.parts,
-            epochs: kept,
+            handed: kept,
             window: Window {
                 text_from: later(allowed.text_from, body.text_from),
                 voice_from: later(allowed.voice_from, body.voice_from),

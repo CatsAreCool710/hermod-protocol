@@ -2216,7 +2216,8 @@ impl Device {
         sqlx::query(
             "CREATE TABLE IF NOT EXISTS hermod_epochs (room TEXT NOT NULL, grp TEXT NOT NULL, \
              epoch INTEGER NOT NULL, text BLOB, voice BLOB, members TEXT NOT NULL, \
-             ended INTEGER, PRIMARY KEY (room, grp, epoch))",
+             ended INTEGER, handed INTEGER NOT NULL DEFAULT 0, \
+             PRIMARY KEY (room, grp, epoch))",
         )
         .execute(&mut conn)
         .await?;

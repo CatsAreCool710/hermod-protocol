@@ -645,10 +645,14 @@ under a rule the channel's staff set and the members' devices enforce.
   first). The server keeps the parts for the joiner's device for 7 days.
 - **The joiner** opens the parts, checks that a member of the group now
   signed them, and keeps only the keys the window by its own rules
-  allows, beside its own. A bundle whose keys open nothing is reported
-  (`history_bundle_bad`): the device sends a new key, once, and the
-  server asks another device. A device is handed history no more
-  often than that.
+  allows, beside its own, marked as handed. It then fetches the stored
+  history again. A bundle with a key that opens none of the stored
+  items of its epoch, where there are some, is reported
+  (`history_bundle_bad`): the device forgets the handed keys that
+  opened nothing, so the next hand-off's take their place, sends a new
+  key, once, and the server asks another device. If the second also
+  opens nothing, the app says "Some history in Den could not be
+  opened." A device is handed history no more often than that.
 - **What a joiner reads.** Epochs are handed whole, so a joiner may read
   a little past the window's start: the rest of the epoch that was
   current then.

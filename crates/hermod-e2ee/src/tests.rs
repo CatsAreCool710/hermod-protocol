@@ -3357,7 +3357,7 @@ async fn a_joiner_is_handed_the_keys_of_history_sealed_to_its_own_key() {
     let opened = rae
         .open_history_bundle(&room(), &key, voice_only, &bundle.parts[0])
         .unwrap();
-    assert_eq!((opened.part, opened.parts, opened.epochs), (0, 1, 3));
+    assert_eq!((opened.part, opened.parts, opened.handed.len()), (0, 1, 3));
     assert_eq!(opened.window, voice_only);
     assert_eq!(opened.carrier.address, "bo@example.org");
     assert!(rae.open_history_item(&room(), 0, &stored).is_none());
@@ -3396,7 +3396,7 @@ async fn a_joiner_reads_stored_text_from_the_window_it_was_handed() {
     let opened = rae
         .open_history_bundle(&room(), &key, later, &none.parts[0])
         .unwrap();
-    assert_eq!((opened.parts, opened.epochs), (1, 0));
+    assert_eq!((opened.parts, opened.handed.len()), (1, 0));
 
     let text = Window {
         text_from: Some(0),
@@ -3467,4 +3467,49 @@ async fn a_hand_off_key_naming_an_epoch_before_the_join_gets_nothing() {
         "{joined}"
     );
     assert_eq!(bundle.epochs, 0);
+}
+
+/// Keys a hand-off gave that opened nothing are forgotten, and the next
+/// hand-off's keys for the same epochs are taken in their place. Without
+/// forgetting them, the first keys would stand.
+#[tokio::test(flavor = "multi_thread")]
+async fn handed_keys_that_opened_nothing_give_way_to_the_next_hand_off() {
+    use hermod_proto::handoff::Window;
+    let (mut accounts, mut server) = (Accounts::default(), Server::default());
+    let mut bo = started(&mut accounts, &mut server, "bo@example.org").await;
+    bo.keep_history_keys(Duration::from_secs(3600), Duration::from_secs(3600));
+    let (_, stored) = bo
+        .seal_history_item(&room(), "m1", b"before you came")
+        .unwrap();
+    new_epochs(&mut accounts, &mut server, 1).await;
+    server.catch_up(&mut bo);
+    let mut rae = accounts.device("rae@example.org").await;
+    join(&mut server, &mut rae);
+    server.catch_up(&mut bo);
+    let all = Window {
+        text_from: Some(0),
+        voice_from: None,
+    };
+    let key = rae.make_handoff_key(&room()).unwrap();
+    let bundle = bo.seal_history_bundle(&room(), &key, |_| all).unwrap();
+    let opened = rae
+        .open_history_bundle(&room(), &key, all, &bundle.parts[0])
+        .unwrap();
+    assert_eq!(opened.handed, [0, 1]);
+    assert!(rae.open_history_item(&room(), 0, &stored).is_some());
+
+    rae.forget_handed(&room(), &opened.handed);
+    assert!(rae.open_history_item(&room(), 0, &stored).is_none());
+    // Rae's own keys, from its join on, stay.
+    let (_, own) = rae.seal_history_item(&room(), "m2", b"mine").unwrap();
+    let epoch = rae.handoff_keys(&room())[0].epoch;
+    rae.forget_handed(&room(), &[epoch]);
+    assert!(rae.open_history_item(&room(), epoch, &own).is_some());
+
+    let again = rae.make_handoff_key(&room()).unwrap();
+    let bundle = bo.seal_history_bundle(&room(), &again, |_| all).unwrap();
+    rae.open_history_bundle(&room(), &again, all, &bundle.parts[0])
+        .unwrap();
+    let item = rae.open_history_item(&room(), 0, &stored).unwrap();
+    assert_eq!(item.note, b"before you came");
 }
