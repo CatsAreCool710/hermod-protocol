@@ -3322,6 +3322,8 @@ async fn a_joiner_is_handed_the_keys_of_history_sealed_to_its_own_key() {
     assert!(rae.open_history_item(&room(), 0, &stored).is_none());
     let key = rae.make_handoff_key(&room()).unwrap();
     assert_eq!(key.epoch, 3);
+    // It is kept, signed, for when the bundle comes, after a restart too.
+    assert_eq!(rae.handoff_keys(&room()), std::slice::from_ref(&key));
 
     // A key that Rae's device did not sign is not sealed to.
     let mut forged = key.clone();
@@ -3356,6 +3358,7 @@ async fn a_joiner_is_handed_the_keys_of_history_sealed_to_its_own_key() {
         .open_history_bundle(&room(), &key, voice_only, &bundle.parts[0])
         .unwrap();
     assert_eq!((opened.part, opened.parts, opened.epochs), (0, 1, 3));
+    assert_eq!(opened.window, voice_only);
     assert_eq!(opened.carrier.address, "bo@example.org");
     assert!(rae.open_history_item(&room(), 0, &stored).is_none());
     let played = rae.open_stored_audio(&room(), 0, &turn, &frame).unwrap();
@@ -3408,6 +3411,7 @@ async fn a_joiner_reads_stored_text_from_the_window_it_was_handed() {
     assert_eq!(item.sender.address, "bo@example.org");
 
     rae.forget_handoff_key(&key);
+    assert!(rae.handoff_keys(&room()).is_empty());
     assert!(
         rae.open_history_bundle(&room(), &key, text, &bundle.parts[0])
             .is_err()

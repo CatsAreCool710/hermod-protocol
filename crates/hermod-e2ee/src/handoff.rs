@@ -150,6 +150,9 @@ pub struct OpenedBundle {
     /// The epochs whose keys were kept: the window the rules allow, of
     /// what the carrier handed.
     pub epochs: usize,
+    /// From when text and voice were handed: the later of what the
+    /// carrier handed and what `allowed` let in.
+    pub window: Window,
     /// The member who handed it.
     pub carrier: Member,
 }
@@ -209,16 +212,33 @@ impl Device {
         let secret = Zeroizing::new(pair.private.to_vec());
         block(
             sqlx::query(
-                "INSERT OR REPLACE INTO hermod_handoff (key, room, secret, made) \
-                 VALUES (?, ?, ?, ?)",
+                "INSERT OR REPLACE INTO hermod_handoff (key, room, secret, signed, made) \
+                 VALUES (?, ?, ?, ?, ?)",
             )
             .bind(key.key.as_slice())
             .bind(room)
             .bind(secret.as_slice())
+            .bind(serde_json::to_string(&key)?)
             .bind(now_secs())
             .execute(&mut self.conn),
         )?;
         Ok(key)
+    }
+
+    /// The hand-off keys this device made for `room` and still holds,
+    /// oldest first: a bundle that comes is opened with whichever it was
+    /// sealed to.
+    pub fn handoff_keys(&mut self, room: &str) -> Vec<SignedHandoffKey> {
+        self.forget_old_handoff_keys();
+        let rows: Vec<String> = block(
+            sqlx::query_scalar("SELECT signed FROM hermod_handoff WHERE room = ? ORDER BY made")
+                .bind(room)
+                .fetch_all(&mut self.conn),
+        )
+        .unwrap_or_default();
+        rows.iter()
+            .filter_map(|s| serde_json::from_str(s).ok())
+            .collect()
     }
 
     /// Deletes the private half of a hand-off key: its bundles are all
@@ -554,10 +574,15 @@ impl Device {
             )?;
             kept += 1;
         }
+        let later = |a: Option<u64>, b: Option<u64>| Some(a?.max(b?));
         Ok(OpenedBundle {
             part: body.part,
             parts: body.parts,
             epochs: kept,
+            window: Window {
+                text_from: later(allowed.text_from, body.text_from),
+                voice_from: later(allowed.voice_from, body.voice_from),
+            },
             carrier,
         })
     }

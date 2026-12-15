@@ -2224,7 +2224,7 @@ impl Device {
         // ([`Device::make_handoff_key`]), each for one hand-off of history.
         sqlx::query(
             "CREATE TABLE IF NOT EXISTS hermod_handoff (key BLOB PRIMARY KEY, room TEXT NOT NULL, \
-             secret BLOB NOT NULL, made INTEGER NOT NULL)",
+             secret BLOB NOT NULL, signed TEXT NOT NULL, made INTEGER NOT NULL)",
         )
         .execute(&mut conn)
         .await?;
