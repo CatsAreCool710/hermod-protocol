@@ -221,9 +221,16 @@ impl Kind {
 /// in the shortest packets).
 const REPLAY_WINDOW: usize = 128;
 
-/// Audio keys of earlier epochs are kept this long, counted in epochs, for
-/// frames still on the way when the group moves on.
-const OLD_EPOCHS: usize = 2;
+/// Seconds the live audio keys of an epoch are kept after this device
+/// moved past it, for frames still on the way: a voice message keeps
+/// playing through changes of the group, however many come during it.
+/// A talker always seals with the newest epoch.
+pub const PAST_EPOCH_SECONDS: i64 = 30;
+
+/// Most past epochs whose live audio keys are kept at once, however
+/// recent: a server that orders many changes in a moment makes a device
+/// keep no more than this.
+pub const MOST_PAST_EPOCHS: usize = 16;
 
 /// Most audio keys kept in memory per group: two per sender and app run,
 /// so plenty. The highest frame counter heard with each key is kept in the
@@ -407,6 +414,19 @@ struct EpochKeys {
     notes: Zeroizing<Vec<u8>>,
     /// The members whose credentials check out, by place in the group.
     members: HashMap<u32, Member>,
+    /// When this device moved past the epoch, by its clock; `None` while
+    /// it is the group's epoch.
+    left: Option<i64>,
+}
+
+impl EpochKeys {
+    /// Whether a live frame of this epoch still opens at `now`: the
+    /// group's epoch, or one this device moved past at most
+    /// [`PAST_EPOCH_SECONDS`] ago.
+    fn live(&self, now: i64) -> bool {
+        self.left
+            .is_none_or(|left| now.saturating_sub(left) <= PAST_EPOCH_SECONDS)
+    }
 }
 
 /// A sender's key, and which of its frame counters have been heard:
@@ -492,7 +512,13 @@ struct Group {
 }
 
 impl Group {
-    fn new(room: &str, mls: MlsGroup, pending: Option<Pending>, crypto: &RustCrypto) -> Group {
+    fn new(
+        room: &str,
+        mls: MlsGroup,
+        pending: Option<Pending>,
+        crypto: &RustCrypto,
+        now: i64,
+    ) -> Group {
         let mut group = Group {
             mls,
             pending,
@@ -501,13 +527,15 @@ impl Group {
             receive: HashMap::new(),
             checked: None,
         };
-        group.refresh_keys(room, crypto);
+        group.refresh_keys(room, crypto, now);
         group
     }
 
-    /// Takes the audio base key and the members of a new epoch, and
-    /// forgets old ones.
-    fn refresh_keys(&mut self, room: &str, crypto: &RustCrypto) {
+    /// Takes the audio base key and the members of a new epoch, notes
+    /// that this device moved past the one before at `now`, and forgets
+    /// past ones that are no longer live ([`EpochKeys::live`]), keeping
+    /// at most [`MOST_PAST_EPOCHS`].
+    fn refresh_keys(&mut self, room: &str, crypto: &RustCrypto, now: i64) {
         if !self.mls.is_active() {
             return;
         }
@@ -535,12 +563,16 @@ impl Group {
                     .filter_map(|m| Member::check(room, &m))
                     .map(|m| (m.leaf, m))
                     .collect();
+                if let Some(last) = self.epochs.back_mut() {
+                    last.left.get_or_insert(now);
+                }
                 self.epochs.push_back(EpochKeys {
                     epoch,
                     base: Zeroizing::new(base),
                     wrap: Zeroizing::new(wrap),
                     notes: Zeroizing::new(notes),
                     members,
+                    left: None,
                 });
             }
             Err(e) => {
@@ -549,7 +581,8 @@ impl Group {
                 return;
             }
         }
-        while self.epochs.len() > OLD_EPOCHS + 1 {
+        self.epochs.retain(|e| e.live(now));
+        while self.epochs.len() > MOST_PAST_EPOCHS + 1 {
             self.epochs.pop_front();
         }
         self.send_keys = [None, None];
@@ -2270,7 +2303,7 @@ impl Device {
             if mls.pending_commit().is_some() {
                 let _ = mls.clear_pending_commit(&provider.storage);
             }
-            let group = Group::new(room, mls, None, crypto);
+            let group = Group::new(room, mls, None, crypto, now_secs());
             archive(conn, room, &group);
             groups.insert(room.to_string(), group);
         }
@@ -2538,7 +2571,7 @@ impl Device {
         let epoch = mls.epoch().as_u64();
         self.groups.insert(
             id.clone(),
-            Group::new(&id, mls, Some(Pending::Create), &self.crypto),
+            Group::new(&id, mls, Some(Pending::Create), &self.crypto, self.now()),
         );
         Ok(room.wrap_info(epoch, &info))
     }
@@ -2632,7 +2665,7 @@ impl Device {
         );
         self.groups.insert(
             id.clone(),
-            Group::new(&id, mls, Some(Pending::Join), &self.crypto),
+            Group::new(&id, mls, Some(Pending::Join), &self.crypto, self.now()),
         );
         Ok(Commit {
             epoch,
@@ -3182,7 +3215,7 @@ impl Device {
             }
             Some(Pending::Superseded) | None => {}
         }
-        g.refresh_keys(room, crypto);
+        g.refresh_keys(room, crypto, now);
         note_places(conn, &g.mls, now);
         archive(conn, room, g);
         prune_archive(conn, *windows);
@@ -3313,7 +3346,7 @@ impl Device {
         removals.extend(removed);
         joins.extend(joined);
         if g.mls.is_active() {
-            g.refresh_keys(&id, crypto);
+            g.refresh_keys(&id, crypto, now);
             note_places(conn, &g.mls, now);
             archive(conn, &id, g);
             prune_archive(conn, *windows);
@@ -3749,6 +3782,7 @@ impl Device {
         data: &[u8],
         accept: impl FnOnce(&Opened) -> bool,
     ) -> Result<Opened, OpenError> {
+        let now = self.now();
         let Device {
             groups,
             conn,
@@ -3762,6 +3796,7 @@ impl Device {
             .iter()
             .rev()
             .find(|e| e.epoch & 0xff == lsb)
+            .filter(|e| e.live(now))
             .ok_or_else(|| anyhow!("audio from an epoch this device does not have"))?;
         let epoch = keys.epoch;
         let inner = unwrap_frame(&keys.wrap, data)

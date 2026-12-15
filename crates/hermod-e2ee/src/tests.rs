@@ -514,6 +514,94 @@ async fn audio_from_the_last_epoch_still_plays() {
     assert_eq!(bo.decrypt(&room(), &now, |_| true).unwrap().ended, None);
 }
 
+/// `device` renews its own keys and the server takes the commit.
+fn renewed(server: &mut Server, device: &mut Device) {
+    let c = device.update(&lobby()).unwrap().expect("a commit");
+    let epoch = server.commit(&c).expect("accepted");
+    device.accepted(&room(), epoch).unwrap();
+}
+
+/// The group changes three times during one voice message. Kim, who
+/// talks, moves to each new epoch at once; Bo hears every frame late,
+/// once he is past all three; Sam, who came in during it, hears those
+/// sealed after he came in. No frame is lost.
+#[tokio::test(flavor = "multi_thread")]
+async fn three_changes_during_a_voice_message_lose_no_frame() {
+    let (mut accounts, mut server) = (Accounts::default(), Server::default());
+    let mut kim = started(&mut accounts, &mut server, "kim@example.org").await;
+    let mut bo = accounts.device("bo@example.org").await;
+    join(&mut server, &mut bo);
+    server.catch_up(&mut kim);
+    let turn = new_turn();
+    let mut frames = vec![kim.encrypt_audio(&room(), &turn, b"0").unwrap()];
+    let mut sam = accounts.device("sam@example.org").await;
+    join(&mut server, &mut sam);
+    server.catch_up(&mut kim);
+    frames.push(kim.encrypt_audio(&room(), &turn, b"1").unwrap());
+    renewed(&mut server, &mut kim);
+    frames.push(kim.encrypt_audio(&room(), &turn, b"2").unwrap());
+    server.catch_up(&mut sam);
+    renewed(&mut server, &mut sam);
+    server.catch_up(&mut kim);
+    frames.push(kim.encrypt_audio(&room(), &turn, b"3").unwrap());
+    // Bo is three epochs on from the first frame by the time it comes.
+    server.catch_up(&mut bo);
+    assert_eq!(bo.epoch(&room()), Some(4));
+    for (i, frame) in frames.iter().enumerate() {
+        let opened = bo.decrypt_audio(&room(), &turn, frame, |_| true).unwrap();
+        assert_eq!(opened.payload, i.to_string().as_bytes());
+    }
+    server.catch_up(&mut sam);
+    for (i, frame) in frames.iter().enumerate().skip(1) {
+        let opened = sam.decrypt_audio(&room(), &turn, frame, |_| true).unwrap();
+        assert_eq!(opened.payload, i.to_string().as_bytes());
+    }
+}
+
+/// A frame of an epoch this device moved past opens for
+/// `PAST_EPOCH_SECONDS` after it moved on, not a second more.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_frame_of_an_epoch_left_too_long_ago_is_dropped() {
+    let (mut accounts, mut server) = (Accounts::default(), Server::default());
+    let mut kim = started(&mut accounts, &mut server, "kim@example.org").await;
+    let mut bo = accounts.device("bo@example.org").await;
+    join(&mut server, &mut bo);
+    server.catch_up(&mut kim);
+    let turn = new_turn();
+    let on_time = kim.encrypt_audio(&room(), &turn, b"on time").unwrap();
+    let late = kim.encrypt_audio(&room(), &turn, b"late").unwrap();
+    renewed(&mut server, &mut kim);
+    server.catch_up(&mut bo);
+    bo.skew = PAST_EPOCH_SECONDS;
+    assert!(bo.decrypt_audio(&room(), &turn, &on_time, |_| true).is_ok());
+    bo.skew = PAST_EPOCH_SECONDS + 1;
+    assert!(bo.decrypt_audio(&room(), &turn, &late, |_| true).is_err());
+    // The epoch it is in opens whatever the time.
+    let now = kim.encrypt_audio(&room(), &turn, b"now").unwrap();
+    assert!(bo.decrypt_audio(&room(), &turn, &now, |_| true).is_ok());
+}
+
+/// However quickly the group changes, a device keeps the live keys of
+/// at most `MOST_PAST_EPOCHS` epochs it moved past.
+#[tokio::test(flavor = "multi_thread")]
+async fn at_most_so_many_past_epochs_are_kept() {
+    let (mut accounts, mut server) = (Accounts::default(), Server::default());
+    let mut kim = started(&mut accounts, &mut server, "kim@example.org").await;
+    let mut bo = accounts.device("bo@example.org").await;
+    join(&mut server, &mut bo);
+    server.catch_up(&mut kim);
+    let turn = new_turn();
+    let first = kim.encrypt_audio(&room(), &turn, b"first").unwrap();
+    renewed(&mut server, &mut kim);
+    let second = kim.encrypt_audio(&room(), &turn, b"second").unwrap();
+    for _ in 0..MOST_PAST_EPOCHS {
+        renewed(&mut server, &mut kim);
+    }
+    server.catch_up(&mut bo);
+    assert!(bo.decrypt_audio(&room(), &turn, &first, |_| true).is_err());
+    assert!(bo.decrypt_audio(&room(), &turn, &second, |_| true).is_ok());
+}
+
 #[test]
 fn local_keys_open_only_their_own_audio() {
     let mut key = LocalKey::new().unwrap();
@@ -1242,9 +1330,10 @@ async fn stored_history_opens_after_the_group_moves_on_and_a_restart() {
     assert!(kim.open_welcome(&room(), epoch, &moved).is_none());
     assert!(kim.open_text(&room(), &welcome).is_err());
 
-    // Five more epochs: more than live audio keeps.
+    // Five more epochs, and longer than live audio keys are kept.
     new_epochs(&mut accounts, &mut server, 5).await;
     server.catch_up(&mut kim);
+    kim.skew = PAST_EPOCH_SECONDS + 1;
     assert!(
         kim.decrypt_audio(&room(), &turn, &frame, |_| true).is_err(),
         "live keys are gone"

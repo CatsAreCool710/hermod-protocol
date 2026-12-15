@@ -398,10 +398,14 @@ Replays are refused:
   dropped from memory, only counters above it open. A replayed or late
   packet is told apart from one that does not open, so the app drops it
   quietly.
-- **Old epochs.** Packets from the two epochs before the current one can
-  still be opened, for audio that was on its way when the group changed.
-  The device still knows who was where in those epochs, so it can tell
-  whose they are. A device that never heard a packet has no counter for
+- **Old epochs.** Packets of an epoch this device moved past still open
+  for 30 seconds after it moved on (`PAST_EPOCH_SECONDS`), for audio that
+  was on its way when the group changed, however many times it changed
+  during one voice message. At most 16 past epochs are kept at once
+  (`MOST_PAST_EPOCHS`), so a server that orders many changes in a moment
+  makes a device keep no more. A talker always seals with the newest
+  epoch. The device still knows who was where in those epochs, so it can
+  tell whose they are. A device that never heard a packet has no counter for
   its key. For it, binding audio to its voice message is what keeps old
   audio out (see [Limits](#limits)).
 - **Only accepted packets count.** A packet counts as heard only once
