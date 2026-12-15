@@ -1920,9 +1920,34 @@ pub struct StoredMessage {
     /// When the server took it, in seconds since 1970. Only a hint: the
     /// sealed note carries the sender's own time.
     pub at: i64,
+    /// The history item the sender sent with the message.
+    #[serde(flatten)]
+    pub item: HistoryItem,
+}
+
+/// A text message as the server stores it: a history item, sealed
+/// with the text history key of `epoch` and signed inside by the
+/// sending device (`hermod_e2ee::Device::seal_history_item`). At most
+/// [`MAX_HISTORY_ITEM`] bytes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HistoryItem {
+    pub epoch: u64,
     #[serde(with = "serde_with::As::<crate::B64>")]
     pub data: Vec<u8>,
 }
+
+/// Largest history item: a text message of [`MAX_TEXT_CHARS`] at four
+/// bytes each, with its note, signature and padding.
+pub const MAX_HISTORY_ITEM: usize = 16 * 1024;
+
+/// Largest part of a history bundle ([`RoomRequest::HistoryBundle`]):
+/// as a tree's part, so one part with its JSON fits in half a frame. A
+/// day of a busy channel's keys is tens of kilobytes.
+pub const MAX_HISTORY_BUNDLE: usize = 256 * 1024;
+
+/// Most parts of one history bundle: whole days, so more than any
+/// server keeps text.
+pub const MAX_HISTORY_PARTS: u32 = 128;
 
 /// A stored voice turn, as listed in [`RoomEvent::Missed`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -3452,6 +3477,12 @@ pub enum RoomRequest {
         watch: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         accept: Option<JoinAccept>,
+        /// The most history this device keeps, by its person's **Keep
+        /// my history for**: a device that joins is handed no more
+        /// ([`due::Due::History`]). The server takes the lower of this
+        /// and the account's own setting.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        keep: Option<Retention>,
     },
     /// Stop following a room.
     Leave { room: String },
@@ -3640,13 +3671,15 @@ pub enum RoomRequest {
         )]
         admin: Option<Vec<u8>>,
     },
-    /// Post a sealed text message. The server stores it as the room's
-    /// history settings allow and sends it to the room's connections,
-    /// this one included, as [`RoomEvent::Message`].
+    /// Post a sealed text message: `data`, the MLS message, goes to the
+    /// room's connections, this one included, as [`RoomEvent::Message`];
+    /// `item`, the same note sealed as a history item, is what the
+    /// server stores, as the room's history settings allow.
     Message {
         room: String,
         #[serde(with = "serde_with::As::<crate::B64>")]
         data: Vec<u8>,
+        item: HistoryItem,
         /// As for [`RoomRequest::TalkStart`]: the hash of the token that
         /// deletes it, stored instead of who sent it.
         #[serde(
@@ -3656,6 +3689,26 @@ pub enum RoomRequest {
         )]
         owner: Option<Vec<u8>>,
     },
+    /// The keys of history for a device that joined, as the due `due`
+    /// ([`due::Due::History`]) asked: a `HistoryBundle` sealed with
+    /// HPKE to the joiner's place in the group, `leaf`. A bundle larger
+    /// than [`MAX_HISTORY_BUNDLE`] goes in parts of whole days, `part`
+    /// of `parts` (at most [`MAX_HISTORY_PARTS`]), each its own request.
+    /// The server keeps the first whole set for a due for the joiner's
+    /// device, for 7 days or until it has it, and drops later ones.
+    HistoryBundle {
+        room: String,
+        due: u64,
+        leaf: u32,
+        part: u32,
+        parts: u32,
+        #[serde(with = "serde_with::As::<crate::B64>")]
+        data: Vec<u8>,
+    },
+    /// The history bundle of due `due` holds a key that opens none of
+    /// the stored items of its epoch: the server asks another device,
+    /// once.
+    HistoryBundleBad { room: String, due: u64 },
     /// Ask for stored text messages after `after` (a sequence number, 0
     /// for all), oldest first, at most `limit` ([`MAX_HISTORY_BATCH`]).
     History {
@@ -4120,6 +4173,18 @@ pub enum RoomEvent {
         room: String,
         messages: Vec<StoredMessage>,
         more: bool,
+    },
+    /// A part of the history bundle a member's device made for this
+    /// device ([`RoomRequest::HistoryBundle`]): sent once the whole set
+    /// is in, and again when the device opens the room, until it has
+    /// had them all or 7 days have passed.
+    HistoryBundle {
+        room: String,
+        due: u64,
+        part: u32,
+        parts: u32,
+        #[serde(with = "serde_with::As::<crate::B64>")]
+        data: Vec<u8>,
     },
     /// Answer to `Missed`: stored voice turns, oldest first. `more` says
     /// there are others after the last.
@@ -6120,6 +6185,7 @@ mod tests {
             proof: vec![2],
             watch: None,
             accept: None,
+            keep: None,
         };
         assert_eq!(
             serde_json::to_string(&open).unwrap(),
@@ -6746,6 +6812,7 @@ mod tests {
             proof: vec![2],
             watch: None,
             accept: Some(accept),
+            keep: None,
         };
         assert!(
             serde_json::to_string(&open)
@@ -7580,11 +7647,21 @@ mod tests {
                 messages: vec![StoredMessage {
                     seq: 1,
                     at: 2,
-                    data: vec![3],
+                    item: HistoryItem {
+                        epoch: 4,
+                        data: vec![3],
+                    },
                 }],
                 more: false,
             },
         };
+        assert!(
+            history
+                .to_json()
+                .contains(r#"{"seq":1,"at":2,"epoch":4,"data":"Aw"}"#),
+            "{}",
+            history.to_json()
+        );
         assert_eq!(
             ServerMessage::from_json(&history.to_json()).unwrap(),
             history
@@ -7749,6 +7826,74 @@ mod tests {
             more: true,
         });
         assert!(part.to_json().len() < MAX_FRAME / 2);
+        // So does a whole part of a history bundle, both ways.
+        let part = wrap(RoomEvent::HistoryBundle {
+            room: "r".repeat(64),
+            due: u64::MAX,
+            part: MAX_HISTORY_PARTS,
+            parts: MAX_HISTORY_PARTS,
+            data: vec![0xff; MAX_HISTORY_BUNDLE],
+        });
+        assert!(part.to_json().len() < MAX_FRAME / 2);
+        assert_eq!(ServerMessage::from_json(&part.to_json()).unwrap(), part);
+        let sent = ClientMessage::Room {
+            request: RoomRequest::HistoryBundle {
+                room: "r".repeat(64),
+                due: u64::MAX,
+                leaf: u32::MAX,
+                part: MAX_HISTORY_PARTS,
+                parts: MAX_HISTORY_PARTS,
+                data: vec![0xff; MAX_HISTORY_BUNDLE],
+            },
+        };
+        assert!(sent.to_json().len() < MAX_FRAME / 2);
+        assert_eq!(ClientMessage::from_json(&sent.to_json()).unwrap(), sent);
+        // A message goes live as MLS and is stored as its history item.
+        let message = ClientMessage::Room {
+            request: RoomRequest::Message {
+                room: "r".into(),
+                data: vec![1],
+                item: HistoryItem {
+                    epoch: 7,
+                    data: vec![2],
+                },
+                owner: None,
+            },
+        };
+        assert_eq!(
+            message.to_json(),
+            r#"{"type":"room","request":{"type":"message","room":"r","data":"AQ","item":{"epoch":7,"data":"Ag"}}}"#
+        );
+        assert_eq!(
+            ClientMessage::from_json(&message.to_json()).unwrap(),
+            message
+        );
+        let bad = ClientMessage::Room {
+            request: RoomRequest::HistoryBundleBad {
+                room: "r".into(),
+                due: 3,
+            },
+        };
+        assert_eq!(ClientMessage::from_json(&bad.to_json()).unwrap(), bad);
+        // What a device keeps goes on `open`, when it says.
+        let open = RoomRequest::Open {
+            room: "r".into(),
+            hub: None,
+            at: None,
+            auth_key: vec![1],
+            proof: vec![2],
+            watch: None,
+            accept: None,
+            keep: Some(Retention {
+                text_days: 1,
+                text_count: 100,
+                voice_hours: 1,
+                voice_count: 10,
+            }),
+        };
+        let json = serde_json::to_string(&open).unwrap();
+        assert!(json.contains(r#""keep":{"text_days":1"#), "{json}");
+        assert_eq!(serde_json::from_str::<RoomRequest>(&json).unwrap(), open);
         assert!(
             !wrap(RoomEvent::TalkEnded {
                 room: "r".into(),

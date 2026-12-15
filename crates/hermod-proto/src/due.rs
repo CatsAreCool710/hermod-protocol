@@ -319,6 +319,22 @@ pub enum Due {
     /// Time for fresh keys: one device updates its own keys in the room,
     /// no more often than [`REFRESH_FLOOR_SECONDS`].
     Refresh,
+    /// A device joined the group, or a member's new device appeared:
+    /// the device asked hands it the keys of the history the channel's
+    /// rules let it have, sealed to its place in the group
+    /// ([`crate::RoomRequest::HistoryBundle`]). No commit carries it.
+    /// `address` and `device` say whose device it is, and `epoch` the
+    /// epoch its join made: the carrier finds its place by its own copy
+    /// of the group. `keep` is the most history the joiner keeps, as its
+    /// device said when it opened the room ([`crate::RoomRequest::Open`])
+    /// and lowered by its account's setting on its server: it is handed
+    /// no more.
+    History {
+        address: String,
+        device: String,
+        epoch: u64,
+        keep: crate::Retention,
+    },
 }
 
 /// Why a device will not carry a due out ([`crate::RoomRequest::DueRefused`]).
@@ -808,6 +824,25 @@ mod tests {
     fn dues_are_json_the_apps_read() {
         let json = |due: &Due| serde_json::to_string(due).unwrap();
         assert_eq!(json(&Due::Refresh), r#""refresh""#);
+        let history = Due::History {
+            address: "sam@example.org".into(),
+            device: "d-9f2c".into(),
+            epoch: 4411,
+            keep: crate::Retention {
+                text_days: 1,
+                text_count: 100,
+                voice_hours: 1,
+                voice_count: 10,
+            },
+        };
+        assert_eq!(
+            json(&history),
+            r#"{"history":{"address":"sam@example.org","device":"d-9f2c","epoch":4411,"keep":{"text_days":1,"text_count":100,"voice_hours":1,"voice_count":10}}}"#
+        );
+        assert_eq!(
+            serde_json::from_str::<Due>(&json(&history)).unwrap(),
+            history
+        );
         assert_eq!(json(&Due::Rules), r#""rules""#);
         assert_eq!(json(&Due::Idle { days: 90 }), r#"{"idle":{"days":90}}"#);
         assert_eq!(

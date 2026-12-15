@@ -3091,7 +3091,9 @@ impl Device {
                 move |m: &Member| hermod_proto::account_key(&m.address) == account
             };
             let (whom, backing): (Whom, Backing) = match due {
-                Due::Rules => continue,
+                // Neither changes the group: the app fetches the rules,
+                // and hands history over apart.
+                Due::Rules | Due::History { .. } => continue,
                 Due::Refresh => {
                     if refreshed.is_some_and(|t| now < t.saturating_add(floor)) {
                         carried.refused.push((*n, DueRefusal::NotYet));

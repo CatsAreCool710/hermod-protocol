@@ -591,11 +591,44 @@ starts. The byte in front of each packet, and the key id inside, say
 which epoch it was actually sealed in, if the talker was an epoch
 behind.
 
+### History for newcomers
+
+Someone who joins a channel can be handed the keys of some of its past,
+under a rule the channel's staff set and the members' devices enforce.
+
+- **The rule.** The signed rules say how far back newcomers may read and
+  hear (`history_for_newcomers`): `none`, `hour`, `day`, `week`, or
+  `all`, all the channel and its server keep. Rules that say nothing
+  mean a day in a public channel and nothing in an invite-only one. A
+  setting above what the channel or its server keeps reads as all that
+  is kept, for text and voice each (`Policy::newcomer_window`). A guest
+  gets only what is said from its join on, unless the rules say
+  `guest_history`.
+- **A person's own new device** is not a newcomer: it is handed what the
+  account's other devices could read, from when the account joined,
+  within what the conversation and the server keep, whatever
+  `history_for_newcomers` says. In a contact conversation, a new device
+  of either person always gets the conversation's history; nobody else
+  ever joins one.
+- **The joiner's own choice.** A device says how much history it keeps
+  when it opens a room (`keep` on `open`), and is handed no more.
+- **The hand-off.** When a device joins the group, the server asks one
+  member's device to hand it the keys (a `history` due, with whose
+  device it is, the epoch its join made and what it keeps). That device
+  works out the window from the rules it holds, never from the
+  server's word, and sends the keys sealed to the joiner's place in the
+  group (`history_bundle`), which the server keeps for the joiner's
+  device for 7 days. A bundle whose keys open nothing is reported
+  (`history_bundle_bad`), and the server asks another device once.
+- **What a joiner reads.** Epochs are handed whole, so a joiner may read
+  a little past the window's start: the rest of the epoch that was
+  current then.
+
 ### Deleting stored items
 
 The server does not store who sent a stored text or voice message, and
 nothing in what it stores says so either. A message's sender is
-encrypted by MLS, and a voice message's note and packets are wrapped.
+inside its sealed history item, and a voice message's note and packets are wrapped.
 The sending device gives the server the SHA-256 of a deletion token
 instead (`owner`): an HMAC of the room and the item's id, under a key
 only that device holds.

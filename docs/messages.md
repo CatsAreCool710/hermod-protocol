@@ -151,7 +151,7 @@ How to read the tables:
 | `keep_guest` | `room`, `action` | Makes a guest a member whose time does not end. `action` is a `SignedChannelAction` of kind `keep_guest`. Answer: `passes`. |
 | `clear_listener` | `room`, `action` | Forgets that the account joined with a listen-only ticket. `action` is a `SignedChannelAction` of kind `clear_listener`. Answer: `passes`. |
 | `deliver` | `to`, `data` (bytes) | Leaves a sealed note in an account's inbox. Answer: `delivered`. |
-| `open` | `room`, optional `hub`, optional `at`, `auth_key` (bytes), `proof` (bytes), optional `watch`, optional `accept` | Opens a room. `proof` is the server's challenge, signed with the room's auth key. `hub` and `at` are for a room that another server hosts. `watch` is this device's push watch. `accept` is what the device signed to join with a join ticket (`JoinAccept`). Answer: `opened`, or `banned`, `restricted`, `channel_suspended`, `channel_full`, `ticket_refused`, `guest_ended` or `unreachable`. |
+| `open` | `room`, optional `hub`, optional `at`, `auth_key` (bytes), `proof` (bytes), optional `watch`, optional `accept`, optional `keep` | Opens a room. `proof` is the server's challenge, signed with the room's auth key. `hub` and `at` are for a room that another server hosts. `watch` is this device's push watch. `accept` is what the device signed to join with a join ticket (`JoinAccept`). `keep` is the most history this device keeps (a `Retention`): history handed to it as a joiner is no more. Answer: `opened`, or `banned`, `restricted`, `channel_suspended`, `channel_full`, `ticket_refused`, `guest_ended` or `unreachable`. |
 | `leave` | `room` | Stops following a room. There is no answer. |
 | `leave_channel` | `room`, optional `leave` | Leaves the channel for good. `leave` is the `SignedLeave` of the device's place in the group. There is no answer. |
 | `visibility` | `hidden` | Hides this connection from the others in its rooms, or shows it. |
@@ -169,7 +169,9 @@ How to read the tables:
 | `kick` | `room`, `action` | `action` is a `SignedChannelAction` of kind `kick`. The account's connections get `kicked`, and the room a `due` of `kicked`. |
 | `talk_end` | none | Gives the floor back. |
 | `nudge` | `room`, `data` (bytes), optional `admin` (bytes) | A sealed nudge, not stored. In a channel only its staff send one, with the signature `admin`. The others get `nudged`. |
-| `message` | `room`, `data` (bytes), optional `owner` (bytes) | A sealed text message. Everyone in the room, the sender included, gets `message`. |
+| `message` | `room`, `data` (bytes), `item` (a `HistoryItem`), optional `owner` (bytes) | A sealed text message: `data` is the MLS message, which everyone in the room, the sender included, gets as `message`; `item` is the same note as a history item, which is what the server stores. |
+| `history_bundle` | `room`, `due`, `leaf`, `part`, `parts`, `data` (bytes) | The keys of history for a joiner, as due `due` asked, sealed to its place `leaf`: part `part` of `parts`, each at most 256 KiB, at most 128 parts. The server keeps the first whole set for 7 days and gives it to the joiner's device as `history_bundle`. |
+| `history_bundle_bad` | `room`, `due` | The bundle of due `due` holds a key that opens nothing of its epoch. The server asks another device, once. |
 | `history` | `room`, `after`, `limit` | Stored text messages after number `after`, oldest first, at most `limit` and at most 200. Answer: `history`. |
 | `missed` | `room`, `after` | Stored voice messages after number `after`. Answer: `missed`. |
 | `fetch_turn` | `room`, `seq` | Downloads one stored voice message. Answer: `turn`. |
@@ -226,6 +228,7 @@ How to read the tables:
 | `nudged` | `room`, `from`, `data` (bytes) | Connection `from` nudged the room. |
 | `message` | `room`, `seq`, `at`, `data` (bytes) | A text message, live. `seq` is 0 when it is not stored. |
 | `history` | `room`, `messages`, `more` | Answer to `history`. Each message is a `StoredMessage`. |
+| `history_bundle` | `room`, `due`, `part`, `parts`, `data` (bytes) | A part of the keys of history a member's device sealed for this device. Sent once the whole set is in, and again when the device opens the room, until it has them or 7 days have passed. |
 | `missed` | `room`, `turns`, `more` | Answer to `missed`. Each voice message is a `TurnInfo`. |
 | `turn` | `room`, `seq`, `at`, `epoch`, `note` (bytes), `from`, `frames` (a list of bytes), `more` | Answer to `fetch_turn`: a stored voice message, in one or more parts sent one after another. Its frames take at most 768 KiB as sent, in base64. `from` is the number of the part's first frame, from 0, and `more` says another part follows. It is sent on the stream, never as datagrams. |
 | `turn_stored` | `room`, `turn` | A voice message was stored. `turn` is a `TurnInfo`. |
@@ -379,7 +382,7 @@ See [reports](protocol.md#reports) for what each field means.
 | `Roster` | The JSON inside a signed staff list | `origin` (the id of the room the channel was made in), `index` (from 1), `prev` (bytes: the hash of the list before) and `admins`. |
 | `Admin` | Each of `admins` in a `Roster` | `address`, `key` (bytes), `level`. |
 | `SignedPolicy` | `rules`, `policy` | `policy` (bytes: the JSON as signed), `by` (bytes), `signature` (bytes). |
-| `Policy` | The JSON inside signed rules | `room`, `version`, `roster`, `talk_limit`, `banned`, `servers`, optional `local_to`, optional `history`, optional `welcome` (bytes), optional `quality`, `private`, `no_reports`, `no_member_invites`, `no_join_requests`, `listeners` and `kept`. `roster` is the number of the staff list the rules were signed under. `welcome` is the hash of the welcome message. At most 64 KiB. |
+| `Policy` | The JSON inside signed rules | `room`, `version`, `roster`, `talk_limit`, `banned`, `servers`, optional `local_to`, optional `history`, optional `welcome` (bytes), optional `quality`, `private`, `no_reports`, `no_member_invites`, `no_join_requests`, `listeners`, `kept`, optional `history_for_newcomers` (`none`, `hour`, `day`, `week` or `all`) and `guest_history`. `roster` is the number of the staff list the rules were signed under. `welcome` is the hash of the welcome message. At most 64 KiB. |
 | `QualityRange` | `quality` in a `Policy` | `lowest`, `highest`. |
 | `Listed` | Each of `kept` in a `Policy`, at most 200 | `address`, `since`. |
 | `TicketRecord` | `ticket` in `opened`, and `record` | `hash` (bytes), `key` (bytes), optional `label`, optional `expires_in`, optional `uses`, optional `guest`, `listener`, `by`, `made`, `signature` (bytes). `key` is the public half of the ticket's key. `by` is the maker's address. |
@@ -395,7 +398,7 @@ See [reports](protocol.md#reports) for what each field means.
 | `Listing` | `listing` in `channel_listed` | `name`, optional `description`. |
 | `JoinRequest` | Each of `waiting` in `join_requests` | `from`, `at`, `token`. |
 | `RoomCommit` | Each of `commits` in `state` | `epoch`, `commit` (bytes), optional `accept`. |
-| `Due` | `due` in `due` | One of `guest_ended` (`account`, `accept`), `banned` (`version`), `rules`, `kicked` (`action`), `devices` (`address`, `list`, a `SignedDeviceList`), `left` (`leave`), `closed` (`closure`), `idle` (`days`) and `refresh`. `rules` and `refresh` are written as bare strings. |
+| `Due` | `due` in `due` | One of `guest_ended` (`account`, `accept`), `banned` (`version`), `rules`, `kicked` (`action`), `devices` (`address`, `list`, a `SignedDeviceList`), `left` (`leave`), `closed` (`closure`), `idle` (`days`), `refresh` and `history` (`address`, `device`, `epoch`, `keep`, a `Retention`). `rules` and `refresh` are written as bare strings. |
 | `DueRefusal` | `reason` in `due_refused` | `bad_backing`, `not_in_group`, `too_old` or `not_yet`. |
 | `SignedChannelAction` | `action` in `kick`, `keep_guest` and `clear_listener`, and in a `kicked` due | `action` (a `ChannelAction`), `by` (bytes: the signer's identity key), `signature` (bytes). At most 2 KiB. |
 | `ChannelAction` | `action` in a `SignedChannelAction` | `room`, `group` (bytes: the group's id, at most 64), `epoch`, `account`, `kind` (`kick`, `keep_guest` or `clear_listener`), `at`. Signed under the label `channel action`. |
@@ -403,7 +406,8 @@ See [reports](protocol.md#reports) for what each field means.
 | `ServerAccountClosure` | `closed` in `directory_entry`, and `closure` in a `closed` due | `account`, `kind` (`deleted` or `banned`), `at`, `key` (the id of the server key that signed it), `signature` (bytes). Signed under the label `account closed`. Holds only for an account on the signing server's own domain. |
 | `CommitBacking` | The authenticated data of a commit | Optional `dues`, each a `leaf` and its `backing`, at most 64; optional `refresh`. A `backing` is one of `rules` (`version`), `kick` (`action`), `guest_ended` (`accept`), `devices` (`address`, `list`), `left` (`leave`), `closed` (`closure`), `idle` (`days`) and `refused`, written as a bare string. |
 | `ServerKey` | Each of `server_keys` in `welcome` | `id`, `key` (bytes), `expires`. |
-| `StoredMessage` | Each of `messages` in `history` | `seq`, `at`, `data` (bytes). |
+| `StoredMessage` | Each of `messages` in `history` | `seq`, `at`, `epoch`, `data` (bytes): the history item, sealed in `epoch`. |
+| `HistoryItem` | `item` in `message` | `epoch`, `data` (bytes): the note, sealed with the epoch's text history key, at most 16 KiB. |
 | `TurnInfo` | Each of `turns` in `missed`, and `turn` in `turn_stored` | `seq`, `at`, `millis`, `size`, `epoch`, `note` (bytes). `millis` is how long the voice message is and `size` how many bytes. |
 | `ChannelPool` | `public` and `private` in `channel_limits` | `allowed`, `used`, `most`. A `most` of 0 is no limit. |
 | `ServerSettings` | `settings` in `admin_state` | Optional `name`, `signups`, `talk_seconds`, `voice_quality`, `voice_packet_ms`, `history`, `invites`, `announcement_days`, `channels`, `refresh_hours`, `idle_days`. `talk_seconds` is the talk time limit, from 1 to 600. `voice_packet_ms` is the shortest voice packets the server allows, in ms: 10, 20 or 40. `history` is a `Retention`. |

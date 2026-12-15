@@ -36,6 +36,7 @@ encrypts talk](encryption.md) covers the encryption itself.
 | In memory only, while connected: which accounts have which rooms open | To pass conversations on, and to keep banned accounts out of channels. Never logged. For a room of two contacts, it is never stored either, and it is gone when they disconnect. |
 | Rooms: an id, an encrypted MLS group, its encrypted commits (for 30 days), and whether it can be closed | A conversation. The room itself is stored without its members' names. For a channel, the row above on who opened it says who its members are. |
 | Room watches: a random name and a push endpoint | To wake a phone when someone talks. Stored without the account. |
+| History bundles: for a device that joined, the keys of the history a member's device handed it, sealed so that only that device opens them, with the due they answer | So someone who joins can read and hear what the channel's rules let newcomers have. Kept 7 days, or until the device has had them. |
 | Stored history: each room's sealed text and voice messages, with when, how long, how big, the epoch, and the hash of a deletion token | So devices that were away can catch up. The server cannot open them, does not store who sent them, and cannot work it out from what it stores (see [Stored history](#stored-history)). Kept only as long as the server's, the conversation's and, for contacts, both people's settings allow, then deleted. |
 | How long each person wants contact conversations kept, if they chose: the account, the room and the setting | The shorter of the two people's choices counts. Stored only for someone who changed it, and it links them to that room. |
 | Each account's own history setting, and the last announcement it was shown | What it is given of stored history, and which announcements it has not been shown yet. |
@@ -289,9 +290,11 @@ A room is one conversation: a channel, or two contacts.
 What the server stores for those who were away says as little as the
 server can do its job with:
 
-- **A text message** is an MLS message whose sender is encrypted with the
-  rest. The server can read from it the group's id, the epoch, and its
-  size, rounded up to a multiple of 256 bytes. It stores those with a
+- **A text message** is stored as a **history item**: the note and who
+  sent it, signed by the sending device and sealed with a key of the
+  epoch that only members have, with the sender inside the seal. The
+  server can read from it the epoch and its size, rounded up to a
+  multiple of 256 bytes. It stores those with a
   number, the time it came, and the hash of a deletion token. Only the
   sending device can make the token, and it differs for every message,
   so two messages cannot be tied to one sender by it. A reply names the
@@ -435,6 +438,9 @@ report is passed on.
   big they are, for as long as they are kept (see
   [Stored history](#stored-history)). Live, as with talking, it sees who
   sends a message or a nudge to which room.
+- When a member's device hands a joiner the keys of history: which
+  device handed them, to which, and the size, rounded to 4 KiB, which
+  says roughly how many epochs the window holds. Not the keys.
 - When a device changes a group: joins, takes a device out, or renews its
   own keys. In a public channel, whose room key it can work out, also
   which devices of which accounts are in the group.
