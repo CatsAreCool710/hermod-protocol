@@ -208,7 +208,6 @@ How to read the tables:
 | `listen_only` | `room` | This account is a Listener here: its request for the floor, its message or its nudge was refused. |
 | `due` | `room`, `id`, `carry`, `due` | A change to the room's group is due. `id` numbers it in the room. With `carry` this device is asked to carry it out. `due` is a `Due`. |
 | `guest_ended` | `room` | This account's guest pass ended. |
-| `key_move_due` | `room` | Guests left with the room's key. An Admin's or Owner's device moves the channel to a new key. |
 | `kicked` | `room` | The channel's staff put this connection out of the room. |
 | `joined` | `room`, `sub` | Another connection opened the room. |
 | `left` | `room`, `sub` | Another connection left the room. |

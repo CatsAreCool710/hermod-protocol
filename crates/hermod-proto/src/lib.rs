@@ -730,9 +730,6 @@ pub const JOINED_MEMBER_DAYS: u32 = 365;
 /// Longest a guest pass lasts from the moment its holder joins, in
 /// seconds ([`RoomRequest::CreateTicket`]).
 pub const MOST_GUEST_SECONDS: u32 = 30 * 86_400;
-/// Least time between two moves of one channel to a new key that ended
-/// guest passes ask for, in seconds ([`RoomEvent::KeyMoveDue`]).
-pub const GUEST_KEY_MOVE_SECONDS: u64 = 3600;
 /// Most seconds between the time a guest's device signs for its pass
 /// ([`JoinAccept::at`]) and the clock of whoever checks it.
 pub const GUEST_ACCEPT_SKEW: u64 = 300;
@@ -3978,13 +3975,6 @@ pub enum RoomEvent {
     /// are put out, and it opens the channel again only with a new join
     /// ticket. Also sent instead of `Opened`.
     GuestEnded { room: String },
-    /// Guests left the channel since its key last moved, and still hold
-    /// that key: sent to the connections of the channel's admins and
-    /// owners, no sooner than [`GUEST_KEY_MOVE_SECONDS`] after the
-    /// channel's key last moved, and when one of them opens the channel
-    /// while a move is due. One of their devices moves the channel to a
-    /// new key ([`RoomRequest::MoveChannel`]), as after a ban.
-    KeyMoveDue { room: String },
     /// A channel admin put this connection out of the room.
     Kicked { room: String },
     /// Another connection opened the room.
@@ -6708,10 +6698,6 @@ mod tests {
         assert_eq!(
             serde_json::to_string(&TicketRefusal::Terms).unwrap(),
             r#""terms""#
-        );
-        assert_eq!(
-            serde_json::to_string(&RoomEvent::KeyMoveDue { room: "r".into() }).unwrap(),
-            r#"{"type":"key_move_due","room":"r"}"#
         );
         assert_eq!(MOST_GUEST_SECONDS, 2_592_000);
     }

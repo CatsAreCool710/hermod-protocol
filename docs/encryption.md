@@ -869,15 +869,21 @@ by the server that hosts the channel, which knows that already, and it
 proves nothing of what anyone said. A guest whose device does not sign
 is not let in.
 
-A guest who left still holds the room's key. So the channel moves to a
-new key, as after a ban, but not once for each guest. The server tells
-the connections of the channel's Admins and Owners that a move is due
-(`key_move_due`), no sooner than an hour after the channel's key last
-moved, and one of their devices moves it. Guests whose passes end within
-the hour are covered by one move. Until an Admin's or Owner's device is
-connected, no move happens: the ended guests are out of the room and out
-of the group, and hold a key the server takes from nobody without a
-ticket.
+Taking a guest out of the group gives the group fresh keys, and the
+guest gets none of them. The channel does not move to a new key after a
+guest's pass ends. A guest who left still knows the room's key, which
+gives them this much:
+
+- Opening the room needs a ticket, which the server refuses: the pass
+  was used. Members' devices refuse a join backed by a guest's signature
+  whose time is over, so even a hosting server that lets the guest open
+  the room cannot get them into the group.
+- With a hostile hosting server, the guest could read the sealed commits
+  and GroupInfo, and so the list of devices in the group, never what is
+  said.
+
+An Admin who wants the room's key gone uses **Change key...** (a move),
+as for any other reason.
 
 ### Listeners
 

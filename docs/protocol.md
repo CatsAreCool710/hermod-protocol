@@ -1115,11 +1115,9 @@ of this holds:
 - The account is not on the channel's staff, and is not the device's
   own.
 
-The server's word alone takes nobody out of the group. A guest who
-left still holds the room's key, so the server sends `key_move_due`
-(`room`) to the channel's Admins and Owners in the room, no sooner than
-an hour after the key last moved, and one of their devices moves the
-channel to a new key with `move_channel`.
+The server's word alone takes nobody out of the group. The channel does
+not move to a new key after a guest's pass ends: the removal gives the
+group fresh keys (see encryption.md, Guest passes).
 
 `keep_guest` (`room`, `action`) makes a guest a member whose time does
 not end. `action` is a `SignedChannelAction` of kind `keep_guest`,
