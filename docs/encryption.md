@@ -907,6 +907,21 @@ same as a log rewritten to hide a false key, so the device carries on
 with the log as it is; the keys it pinned are kept, so a key that
 changed with the log's past is still announced as a change.
 
+**Split views.** A server could show one person one log and another
+person another, each of which checks out on its own. So each epoch mark
+carries the newest heads of key logs its device has: the server that
+hosts the room first, then the servers of its members, most members
+first, at most 8. A device that reads a mark compares each head it can
+check (signed by a key that domain publishes) with its own newest head
+of that log. The same size with another root is a split view: the
+server signed two logs, and the two heads prove it. Another size is
+asked about (`log_consistency`, through the device's own server, which
+asks the other server for a log not its own): a proof from either head
+to the log's newest that fails, or a newest head smaller than one of
+them, is a split view; otherwise a newer head is kept. A split view is
+said once in the conversation where it was found, and nothing more is
+sent there until the app starts again.
+
 **Owners check themselves.** If a server gives someone a false key for
 an account, it must log it under the account's tag, or their device does
 not take it. The account's own devices read the log and find it. Each
