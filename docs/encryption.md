@@ -190,7 +190,11 @@ authenticator means the group split.
 A split is not believed the first time it is seen: a group that is
 being set up again can look like one for a moment. The device answers
 the first sighting with its own mark, to that member alone, and posts
-its mark to the room again 6 seconds later. A split seen again 4
+its mark to the room again 6 seconds later. If its own mark to the room
+is still waiting then, those 6 seconds count from when that mark goes:
+for a member that has heard nothing from the device yet, that mark is
+the first sighting, and the next must come 4 seconds or more after it.
+A split seen again 4
 seconds or more after the first sighting, in the same epoch, is
 believed, if the mark that says so was also signed 4 seconds or more
 after the first one. A mark is good for 5 minutes and the server
