@@ -314,6 +314,15 @@ pub struct ChannelInfo {
     /// ([`moderation::Policy::no_join_requests`]).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub no_join_requests: bool,
+    /// How far back people who join can read and hear, as the rules
+    /// say or by the channel's kind
+    /// ([`moderation::Policy::newcomer_history`]); none before its
+    /// rules are known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub newcomer_history: Option<moderation::NewcomerHistory>,
+    /// Guests get that history too ([`moderation::Policy::guest_history`]).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub guest_history: bool,
     /// The channel lives on this account's own server only
     /// ([`Reach::Local`]).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
