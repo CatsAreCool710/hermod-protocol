@@ -441,6 +441,10 @@ report is passed on.
 - When a member's device hands a joiner the keys of history: which
   device handed them, to which, and the size, rounded to 4 KiB, which
   says roughly how many epochs the window holds. Not the keys.
+- The size of what each device sends, padded: text to steps of 256
+  bytes; notes (talking, presence, status and nudges) and epoch marks to
+  256 bytes, or past that to steps of 1 KiB. So it does not learn the
+  length of a status message, or which kind of note it is.
 - When a device changes a group: joins, takes a device out, or renews its
   own keys. In a public channel, whose room key it can work out, also
   which devices of which accounts are in the group.

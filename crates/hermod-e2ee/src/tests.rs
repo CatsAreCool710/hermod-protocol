@@ -3529,3 +3529,42 @@ async fn handed_keys_that_opened_nothing_give_way_to_the_next_hand_off() {
     let item = rae.open_history_item(&room(), 0, &stored).unwrap();
     assert_eq!(item.note, b"before you came");
 }
+
+/// Notes of one kind seal to one size whatever they say: 256 bytes, or
+/// past that steps of 1 KiB; they open as they were. Epoch marks too.
+#[tokio::test(flavor = "multi_thread")]
+async fn notes_and_epoch_marks_seal_to_padded_sizes() {
+    let (mut accounts, mut server) = (Accounts::default(), Server::default());
+    let mut kim = started(&mut accounts, &mut server, "kim@example.org").await;
+    let mut bo = accounts.device("bo@example.org").await;
+    let c = join(&mut server, &mut bo);
+    kim.apply(&lobby(), c.epoch, &c.commit).unwrap();
+
+    let short = kim.encrypt(&room(), b"Away").unwrap();
+    let longer = kim.encrypt(&room(), &[b'x'; 200]).unwrap();
+    assert_eq!(short.len(), longer.len());
+    let a_kib = kim.encrypt(&room(), &[b'y'; 300]).unwrap();
+    let nearly = kim.encrypt(&room(), &[b'z'; 1000]).unwrap();
+    assert_eq!(a_kib.len(), nearly.len());
+    assert!(a_kib.len() > short.len());
+    assert_eq!(
+        bo.decrypt(&room(), &short, |_| true).unwrap().payload,
+        b"Away"
+    );
+    assert_eq!(
+        bo.decrypt(&room(), &nearly, |_| true).unwrap().payload,
+        [b'z'; 1000]
+    );
+    // The longest fits in a room post once sealed; a longer one is not
+    // sealed at all.
+    let most = MAX_PADDED_NOTE - 4;
+    assert!(kim.encrypt(&room(), &vec![1; most]).unwrap().len() <= hermod_proto::MAX_NOTE);
+    assert!(kim.encrypt(&room(), &vec![1; most + 1]).is_err());
+
+    // A mark signed at another time, of another epoch, is the same size.
+    let mark = kim.seal_epoch_mark(&lobby(), 1_000_000).unwrap();
+    let c = join(&mut server, &mut accounts.device("rae@example.org").await);
+    kim.apply(&lobby(), c.epoch, &c.commit).unwrap();
+    let later = kim.seal_epoch_mark(&lobby(), 9_999_999_999).unwrap();
+    assert_eq!(mark.len(), later.len());
+}

@@ -159,6 +159,17 @@ const WRAP_KEY_LEN: usize = 32;
 /// their size says little about what they say.
 const TEXT_PADDING: usize = 256;
 
+/// Notes (presence, talk, nudges and the rest) and epoch marks are padded
+/// to this many bytes, or past it to steps of [`NOTE_STEP`]: a status
+/// message's length, or which kind of note it is, does not show.
+const NOTE_PADDING: usize = 256;
+const NOTE_STEP: usize = 1024;
+/// What a note's frame adds to it, at most: the wrap's epoch byte and tag,
+/// the SFrame header and tag. A padded note is never longer than fits in
+/// [`hermod_proto::MAX_NOTE`] once sealed.
+const NOTE_FRAME_OVERHEAD: usize = 64;
+const MAX_PADDED_NOTE: usize = hermod_proto::MAX_NOTE - NOTE_FRAME_OVERHEAD;
+
 /// Past epochs whose live text MLS still opens: for messages that were
 /// on their way when the group changed. Within an epoch every message
 /// has a key of its own, deleted once it is used. Stored text opens with
@@ -923,15 +934,40 @@ fn history_aad(room: &str, group: &[u8], epoch: u64) -> Vec<u8> {
 /// Pads `data` to a multiple of [`TEXT_PADDING`] bytes, its length first,
 /// so the sealed size says only roughly how long it is.
 fn pad(data: &[u8]) -> Vec<u8> {
+    padded_to(
+        data,
+        data.len().saturating_add(4).div_ceil(TEXT_PADDING) * TEXT_PADDING,
+    )
+}
+
+/// `data` with its length first, and zeros after it to `size` bytes in
+/// all. [`unpad`] gives it back.
+fn padded_to(data: &[u8], size: usize) -> Vec<u8> {
     let len = data.len() as u32;
-    let mut out = Vec::with_capacity((data.len() + 4).div_ceil(TEXT_PADDING) * TEXT_PADDING);
+    let mut out = Vec::with_capacity(size);
     out.extend_from_slice(&len.to_be_bytes());
     out.extend_from_slice(data);
-    out.resize(out.len().div_ceil(TEXT_PADDING) * TEXT_PADDING, 0);
+    out.resize(size.max(out.len()), 0);
     out
 }
 
-/// What [`pad`] padded.
+/// Pads a note or an epoch mark: to [`NOTE_PADDING`] bytes, or past it
+/// to steps of [`NOTE_STEP`], never past [`MAX_PADDED_NOTE`]. One that
+/// does not fit there is refused: sealed, it would be too long to send.
+fn pad_note(data: &[u8]) -> anyhow::Result<Vec<u8>> {
+    let len = data.len().saturating_add(4);
+    if len > MAX_PADDED_NOTE {
+        bail!("a note of {} bytes is too long", data.len());
+    }
+    let size = if len <= NOTE_PADDING {
+        NOTE_PADDING
+    } else {
+        (len.div_ceil(NOTE_STEP) * NOTE_STEP).min(MAX_PADDED_NOTE)
+    };
+    Ok(padded_to(data, size))
+}
+
+/// What [`pad`], [`pad_note`] or [`padded_to`] padded.
 fn unpad(padded: &[u8]) -> Option<&[u8]> {
     let len = u32::from_be_bytes(padded.get(..4)?.try_into().ok()?) as usize;
     padded.get(4..4usize.checked_add(len)?)
@@ -2526,7 +2562,8 @@ impl Device {
             signature,
         };
         let mut sealed = EPOCH_MARK.to_vec();
-        sealed.extend(key.wrap(&serde_json::to_vec(&mark).ok()?));
+        let padded = pad_note(&serde_json::to_vec(&mark).ok()?).ok()?;
+        sealed.extend(key.wrap(&padded));
         Some(sealed)
     }
 
@@ -2555,8 +2592,8 @@ impl Device {
         now: u64,
     ) -> Option<(Member, GroupView, u64)> {
         let room = key.id();
-        let mark: EpochMark =
-            serde_json::from_slice(&key.unwrap(data.strip_prefix(EPOCH_MARK)?).ok()?).ok()?;
+        let padded = key.unwrap(data.strip_prefix(EPOCH_MARK)?).ok()?;
+        let mark: EpochMark = serde_json::from_slice(unpad(&padded)?).ok()?;
         if mark.at.abs_diff(now) > EPOCH_MARK_SECONDS {
             return None;
         }
@@ -3555,9 +3592,11 @@ impl Device {
         Ok(Applied::Removed)
     }
 
-    /// Seals a note for the room.
+    /// Seals a note for the room, padded ([`NOTE_PADDING`]) so that its
+    /// size says little of what it says.
     pub fn encrypt(&mut self, room: &str, payload: &[u8]) -> anyhow::Result<Vec<u8>> {
-        self.seal_frame(room, Kind::Note, NOTE_BINDING, payload)
+        let padded = Zeroizing::new(pad_note(payload)?);
+        self.seal_frame(room, Kind::Note, NOTE_BINDING, &padded)
     }
 
     /// Seals one audio frame of a turn for the room.
@@ -3889,7 +3928,9 @@ impl Device {
     /// when the turn started, as the server knew it: the talker may still
     /// have been an epoch or so behind, which the frame's key id tells.
     pub fn open_stored_note(&mut self, room: &str, epoch: u64, data: &[u8]) -> Option<Opened> {
-        self.open_stored(room, epoch, Kind::Note, NOTE_BINDING, data)
+        let mut opened = self.open_stored(room, epoch, Kind::Note, NOTE_BINDING, data)?;
+        opened.payload = unpad(&opened.payload)?.to_vec();
+        Some(opened)
     }
 
     /// Opens one frame of a stored turn, recorded around `epoch` (see
@@ -4129,8 +4170,17 @@ impl Device {
         // before anything counts it as heard.
         let mut opened = None;
         let accept = |media: &MediaFrame| {
+            // A note comes padded: one that is not, no member's device
+            // made, and it is not taken.
+            let payload = match kind {
+                Kind::Note => match unpad(media.payload()) {
+                    Some(note) => note.to_vec(),
+                    None => return false,
+                },
+                Kind::Audio => media.payload().to_vec(),
+            };
             let frame = Opened {
-                payload: media.payload().to_vec(),
+                payload,
                 sender,
                 ended,
                 counter,

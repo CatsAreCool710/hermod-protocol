@@ -46,6 +46,13 @@ calls it a turn (`turn`), and its id a turn id.
   and does not give away what is said. With a variable bitrate, sizes can
   give away what is said, even encrypted. [Limits](#limits) says what the
   sizes and times do tell.
+- **Padding** keeps sizes from saying what is sealed. Text is padded to
+  a multiple of 256 bytes, and a profile to a multiple of 512. Notes
+  (talking, presence, status, nudges and the rest) and epoch marks are
+  padded to 256 bytes, or past that to steps of 1 KiB, with the length
+  first and zeros after. A note too long to fit in a room post once
+  padded and sealed (4,096 bytes) is not sealed. A note that opens but
+  is not padded so is not taken.
 - **Signatures** outside MLS are Ed25519: device certificates, device
   lists, channel staff lists and rules, staff actions, invitations and
   room proofs. Each is made over a structure built like MLS's
