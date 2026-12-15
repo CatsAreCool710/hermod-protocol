@@ -729,7 +729,8 @@ pub const JOINED_MEMBER_DAYS: u32 = 365;
 
 /// Least time between two lookups of one account on another server
 /// that a server makes because a device asked for a fresh answer
-/// ([`RoomRequest::Directory`]), in seconds.
+/// ([`RoomRequest::Directory`]), in seconds. A fresh lookup sooner waits
+/// for the rest of it.
 pub const FRESH_LOOKUP_SECONDS: i64 = 2;
 
 /// Longest a guest pass lasts from the moment its holder joins, in
@@ -3093,9 +3094,10 @@ pub enum RoomRequest {
     /// Look up an account's published keys and devices. A server
     /// answers for an account on another server from what it kept of
     /// that server's last answer, for a while. With `fresh` it asks that
-    /// server again, at most once in [`FRESH_LOOKUP_SECONDS`] for one
-    /// account: for when a member shows keys or a device the answer did
-    /// not have, as an account's first device does at first.
+    /// server again: for when a member shows keys or a device the answer
+    /// did not have, as an account's first device does at first. It asks
+    /// at most once in [`FRESH_LOOKUP_SECONDS`] for one account, so a
+    /// fresh lookup soon after another waits for the rest of that time.
     Directory {
         name: String,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]

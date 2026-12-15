@@ -133,7 +133,7 @@ How to read the tables:
 
 | `type` | Fields | Meaning and answer |
 |--------|--------|--------------------|
-| `directory` | `name`, `fresh` | Looks up an account's keys and devices. Answer: `directory_entry`. For an account on another server, the server answers from what it kept of that server's last answer for 5 minutes. With `fresh` it asks that server again, at most once in 2 seconds for one account (`FRESH_LOOKUP_SECONDS`): for when a member shows keys or a device the answer did not have. |
+| `directory` | `name`, `fresh` | Looks up an account's keys and devices. Answer: `directory_entry`. For an account on another server, the server answers from what it kept of that server's last answer for 5 minutes. With `fresh` it asks that server again: for when a member shows keys or a device the answer did not have. It asks at most once in 2 seconds for one account (`FRESH_LOOKUP_SECONDS`), so a fresh lookup sooner waits for the rest of that time. |
 | `channel_find` | `name`, optional `reach` | `reach` is `local` or `federated`. Answer: `channel`. |
 | `channel_list` | optional `domain` | Asks for a server's public list: this server's, or that of `domain`. Answer: `channel_list`. |
 | `list_channel` | `room`, `name`, optional `description`, `signature` (bytes) | Puts an invite-only channel on the public list. An Owner of the channel signs. Answer: `channel_listed`. |
