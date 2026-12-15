@@ -3357,7 +3357,15 @@ async fn a_joiner_is_handed_the_keys_of_history_sealed_to_its_own_key() {
     let opened = rae
         .open_history_bundle(&room(), &key, voice_only, &bundle.parts[0])
         .unwrap();
-    assert_eq!((opened.part, opened.parts, opened.handed.len()), (0, 1, 3));
+    assert_eq!(
+        (
+            opened.part,
+            opened.parts,
+            opened.text.len(),
+            opened.voice.len()
+        ),
+        (0, 1, 0, 3)
+    );
     assert_eq!(opened.window, voice_only);
     assert_eq!(opened.carrier.address, "bo@example.org");
     assert!(rae.open_history_item(&room(), 0, &stored).is_none());
@@ -3396,7 +3404,10 @@ async fn a_joiner_reads_stored_text_from_the_window_it_was_handed() {
     let opened = rae
         .open_history_bundle(&room(), &key, later, &none.parts[0])
         .unwrap();
-    assert_eq!((opened.parts, opened.handed.len()), (1, 0));
+    assert_eq!(
+        (opened.parts, opened.text.len(), opened.voice.len()),
+        (1, 0, 0)
+    );
 
     let text = Window {
         text_from: Some(0),
@@ -3488,22 +3499,27 @@ async fn handed_keys_that_opened_nothing_give_way_to_the_next_hand_off() {
     server.catch_up(&mut bo);
     let all = Window {
         text_from: Some(0),
-        voice_from: None,
+        voice_from: Some(0),
     };
     let key = rae.make_handoff_key(&room()).unwrap();
     let bundle = bo.seal_history_bundle(&room(), &key, |_| all).unwrap();
     let opened = rae
         .open_history_bundle(&room(), &key, all, &bundle.parts[0])
         .unwrap();
-    assert_eq!(opened.handed, [0, 1]);
+    assert_eq!(
+        (opened.text.as_slice(), opened.voice.as_slice()),
+        (&[0, 1][..], &[0, 1][..])
+    );
+    // Only the text keys are forgotten: the voice keys stay, and the
+    // next hand-off fills the text keys in again beside them.
     assert!(rae.open_history_item(&room(), 0, &stored).is_some());
 
-    rae.forget_handed(&room(), &opened.handed);
+    rae.forget_handed(&room(), &opened.text, &[]);
     assert!(rae.open_history_item(&room(), 0, &stored).is_none());
     // Rae's own keys, from its join on, stay.
     let (_, own) = rae.seal_history_item(&room(), "m2", b"mine").unwrap();
     let epoch = rae.handoff_keys(&room())[0].epoch;
-    rae.forget_handed(&room(), &[epoch]);
+    rae.forget_handed(&room(), &[epoch], &[epoch]);
     assert!(rae.open_history_item(&room(), epoch, &own).is_some());
 
     let again = rae.make_handoff_key(&room()).unwrap();

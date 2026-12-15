@@ -648,9 +648,11 @@ under a rule the channel's staff set and the members' devices enforce.
   allows, beside its own, marked as handed. It then fetches the stored
   history again. A bundle with a key that opens none of the stored
   items of its epoch, where there are some, is reported
-  (`history_bundle_bad`): the device forgets the handed keys that
-  opened nothing, so the next hand-off's take their place, sends a new
-  key, once, and the server asks another device. If the second also
+  (`history_bundle_bad`). Text keys are tried on the stored text, and
+  voice keys on the talk notes of the stored voice, which opens nothing
+  of the audio itself. The device forgets the handed keys that opened
+  nothing, of that kind only, so the next hand-off's take their place,
+  sends a new key, once, and the server asks another device. If the second also
   opens nothing, the app says "Some history in Den could not be
   opened." A device is handed history no more often than that.
 - **What a joiner reads.** Epochs are handed whole, so a joiner may read
