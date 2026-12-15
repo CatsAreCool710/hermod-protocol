@@ -446,7 +446,9 @@ report is passed on.
   256 bytes, or past that to steps of 1 KiB. So it does not learn the
   length of a status message, or which kind of note it is. Every note
   left in an inbox is 4,096 bytes, so it cannot tell an invitation to a
-  channel from a contact request, or a report, by its size.
+  channel from a contact request, or a report, by its size. The vault
+  is padded to steps of 16 KiB, so its size says only roughly how many
+  contacts and channels an account has.
 - When a device changes a group: joins, takes a device out, or renews its
   own keys. In a public channel, whose room key it can work out, also
   which devices of which accounts are in the group.

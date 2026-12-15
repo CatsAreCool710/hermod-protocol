@@ -62,6 +62,7 @@ Start each server with an empty database and log in again from each app, so that
 - e2ee: an opened history bundle lists the epochs whose text keys and whose voice keys it handed (`OpenedBundle::text`, `OpenedBundle::voice`), and `Device::forget_handed` drops handed keys of either kind that opened nothing, so a second hand-off's keys take their place. Keys of a device's own are never dropped.
 - Notes and epoch marks are padded before they are sealed: to 256 bytes, or past that to steps of 1 KiB, at most what fits in a room post once sealed (`Device::encrypt`, `Device::seal_epoch_mark`). A note that is not padded so does not open. Two notes of one kind seal to the same size whatever they say.
 - Every inbox note (an invitation, a contact request, a report to a channel's staff, a declined request to join) is padded so that, sealed, it is exactly 4,096 bytes (`MAX_NOTE`); `deliver` and a server's `/inbox` take no other size. `MAX_CHANNEL_REPORT` is 4 bytes less, for the padding's length.
+- The vault is padded to a multiple of 16 KiB before it is sealed (`AccountSecret::seal_vault`), so its size says little of how many contacts and channels it holds. One that is not padded so does not open.
 - `DeviceInfo` in `device_list` has `key_device`, the encryption device id of each login, so the apps can name a new device on the account's signed device list.
 
 ### Channels

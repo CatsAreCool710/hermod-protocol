@@ -58,6 +58,8 @@ calls it a turn (`turn`), and its id a turn id.
   that, sealed, it is exactly 4,096 bytes, and servers refuse one of
   any other size. So an invitation to a channel looks like a contact
   request, and a channel's name does not show in its length.
+  The vault is padded to a multiple of 16 KiB, so its size says little
+  of how many contacts and channels it holds.
 - **Signatures** outside MLS are Ed25519: device certificates, device
   lists, channel staff lists and rules, staff actions, invitations and
   room proofs. Each is made over a structure built like MLS's

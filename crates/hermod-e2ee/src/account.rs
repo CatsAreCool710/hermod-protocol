@@ -43,6 +43,12 @@ pub fn random32() -> [u8; 32] {
     hermod_proto::keys::random_challenge()
 }
 
+/// What [`seal`] adds: the 24-byte nonce and the 16-byte tag.
+pub(crate) const SEAL_BYTES: usize = 40;
+
+/// The vault is padded to a multiple of this many bytes.
+const VAULT_STEP: usize = 16 * 1024;
+
 /// Seals with XChaCha20-Poly1305 under a random nonce, which goes in front.
 pub(crate) fn seal(key: &[u8; 32], aad: &[u8], plaintext: &[u8]) -> Vec<u8> {
     let mut nonce = [0u8; 24];
@@ -343,14 +349,30 @@ impl AccountSecret {
         secret_from(Zeroizing::new(plain))
     }
 
-    /// Seals the vault for the account's devices.
+    /// Seals the vault for the account's devices, padded to a step of
+    /// [`VAULT_STEP`], so its size says little of how many contacts and
+    /// channels it holds. One too large for the server
+    /// ([`hermod_proto::MAX_VAULT`]) the server refuses.
     pub fn seal_vault(&self, plaintext: &[u8]) -> Vec<u8> {
-        seal(&self.vault_key(), b"hermod vault v1", plaintext)
+        let most = hermod_proto::MAX_VAULT - SEAL_BYTES;
+        let len = plaintext.len().saturating_add(4);
+        let size = if len <= most {
+            (len.div_ceil(VAULT_STEP) * VAULT_STEP).min(most)
+        } else {
+            len
+        };
+        let padded = Zeroizing::new(crate::padded_to(plaintext, size));
+        seal(&self.vault_key(), b"hermod vault v1", &padded)
     }
 
     pub fn open_vault(&self, sealed: &[u8]) -> anyhow::Result<Vec<u8>> {
-        open(&self.vault_key(), b"hermod vault v1", sealed)
-            .map_err(|_| anyhow!("the vault does not open with this account's key"))
+        let padded = Zeroizing::new(
+            open(&self.vault_key(), b"hermod vault v1", sealed)
+                .map_err(|_| anyhow!("the vault does not open with this account's key"))?,
+        );
+        crate::unpad(&padded)
+            .map(<[u8]>::to_vec)
+            .ok_or_else(|| anyhow!("the vault is not padded as it should be"))
     }
 
     /// Writes an invitation from this account (`from`) to `to`, whose keys
@@ -1356,5 +1378,18 @@ mod tests {
         let sealed = kim.seal_vault(b"contacts");
         assert_eq!(kim.open_vault(&sealed).unwrap(), b"contacts");
         assert!(AccountSecret::generate().open_vault(&sealed).is_err());
+        // Vaults of different sizes seal to one size, in steps of 16 KiB.
+        let bigger = kim.seal_vault(&[b'c'; 10_000]);
+        assert_eq!(sealed.len(), bigger.len());
+        assert_eq!(sealed.len(), VAULT_STEP + SEAL_BYTES);
+        let two = kim.seal_vault(&[b'c'; VAULT_STEP]);
+        assert_eq!(two.len(), 2 * VAULT_STEP + SEAL_BYTES);
+        assert_eq!(kim.open_vault(&two).unwrap(), [b'c'; VAULT_STEP]);
+        // The largest the server takes stays within it.
+        let most = kim.seal_vault(&vec![b'c'; hermod_proto::MAX_VAULT - SEAL_BYTES - 4]);
+        assert_eq!(most.len(), hermod_proto::MAX_VAULT);
+        // One sealed unpadded does not open.
+        let unpadded = seal(&kim.vault_key(), b"hermod vault v1", b"{}");
+        assert!(kim.open_vault(&unpadded).is_err());
     }
 }
