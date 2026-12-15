@@ -542,14 +542,21 @@ sealed, for members who were away (see
 [Stored history](privacy.md#stored-history) for how long). To open them
 later:
 
-- **Text.** A device can open messages of the current epoch and of the
-  last 64 epochs it was in (`TEXT_EPOCHS`). Each opens once. What a
-  device has opened it keeps in its own history, and never asks MLS for
-  again. A device cannot open its own messages (MLS never does): it
-  keeps what it sent, and when the server hands a message back with its
-  number, the device knows its own by the SHA-256 of the sealed bytes.
-  Messages from before a device joined, or from more than 64 epochs
-  back, do not open.
+- **Text.** What the server keeps of a text message is not the MLS
+  message but a **history item**: the same note, with the sender's
+  address and device id, signed by the sending device's key (`"history
+  item"`, with the room, the group, the epoch and the message's id),
+  padded to a multiple of 256 bytes, and sealed with XChaCha20-Poly1305
+  under the epoch's **text history key**, exported as `"hermod history
+  v1"` and bound to the room, the group and the epoch
+  (`Device::seal_history_item`, `Device::open_history_item`). Unlike an
+  MLS message, a history item opens as often as needed, and its sender
+  is checked against who was in the group in its epoch. A device keeps
+  each epoch's text history key as long as the server keeps text, with
+  the notes key: at most 90 days. MLS itself keeps the keys of only the
+  two epochs before the current one (`MLS_PAST_EPOCHS`), for live
+  messages that were on their way when the group changed. Messages from
+  before a device joined do not open.
 - **Voice.** Each device keeps every epoch's audio keys (the SFrame base
   key and the wrap key), with who was in the group then, in its key
   store after the group has moved on. It keeps them as long as the
@@ -565,8 +572,8 @@ later:
   messages, because they must open more than once, and on devices that
   join later in the epoch. They name no sender: a welcome message is
   pinned by its hash in the signed rules, and a move by the signature of
-  an Admin or Owner. The notes key of past epochs is kept as long as
-  text may be: at most 90 days.
+  an Admin or Owner. The notes key of past epochs is kept with the text
+  history key: at most 90 days.
 
 A stored text or voice message must be signed before its epoch ended
 (as this device saw it, give or take five minutes), and recently enough
@@ -1358,12 +1365,11 @@ the app opens them.
   device next makes a commit: at most about a week and a day, or 100
   text or voice messages sent, while the device is running. A device
   that is switched off renews nothing until it is on again.
-- Text of the last 64 epochs can still be opened by a device that has
-  not yet opened it. The message keys for those epochs stay in its key
-  store until 64 newer epochs have passed, however long that takes.
-  Someone who copies the key store can open stored messages of those
-  epochs that the device never opened. Messages it did open have no key
-  left.
+- Stored text of every epoch whose text history key a device still
+  keeps opens with it: as long as the server keeps text, at most 90
+  days. Someone who copies the key store can open those stored messages,
+  whether the device opened them or not. The keys go when that time is
+  up, by time and not by how many epochs passed.
 - Every linked device holds the account secret. So a device that was
   taken off the device list could still sign a list with itself on it,
   if whoever holds it also controls the server or can log in as the

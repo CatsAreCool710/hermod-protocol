@@ -1364,9 +1364,13 @@ async fn stored_history_opens_after_the_group_moves_on_and_a_restart() {
     join(&mut server, &mut kim);
     server.catch_up(&mut bo);
 
-    // Bo writes and talks in epoch 1.
+    // Bo writes and talks in epoch 1: live, and the copy the server keeps.
     let text = bo.seal_text(&room(), b"on my way").unwrap();
     let later = bo.seal_text(&room(), b"nearly there").unwrap();
+    let (epoch, stored_later) = bo
+        .seal_history_item(&room(), "m2", b"nearly there")
+        .unwrap();
+    assert_eq!(epoch, 1);
     let turn = new_turn();
     let note = bo.encrypt(&room(), b"talk note").unwrap();
     let frame = bo.encrypt_audio(&room(), &turn, b"opus").unwrap();
@@ -1405,14 +1409,19 @@ async fn stored_history_opens_after_the_group_moves_on_and_a_restart() {
 
     // After a restart, the stored turn still opens with the kept keys, and
     // plays as often as asked; the windows were kept. A text message from
-    // epochs back opens too, with the group's own state, and says who
-    // sent it and when its epoch ended.
+    // epochs back opens too, from its history item, as often as asked,
+    // and says who sent it and when its epoch ended. MLS no longer opens
+    // the live copy: it keeps two past epochs.
     let mut kim = Device::open(Some(&path)).await.unwrap();
     kim.bind("kim@example.org").await.unwrap();
-    let stored = kim.open_text(&room(), &later).unwrap();
-    assert_eq!(stored.payload, b"nearly there");
-    assert_eq!(stored.sender.unwrap().address, "bo@example.org");
-    assert!(stored.ended.is_some(), "it says when its epoch ended");
+    assert!(kim.open_text(&room(), &later).is_err());
+    for _ in 0..2 {
+        let stored = kim.open_history_item(&room(), 1, &stored_later).unwrap();
+        assert_eq!(stored.note, b"nearly there");
+        assert_eq!(stored.id, "m2");
+        assert_eq!(stored.sender.address, "bo@example.org");
+        assert!(stored.ended.is_some(), "it says when its epoch ended");
+    }
     for _ in 0..2 {
         let played = kim.open_stored_audio(&room(), 1, &turn, &frame).unwrap();
         assert_eq!(played.payload, b"opus");
@@ -1436,12 +1445,19 @@ async fn stored_history_opens_after_the_group_moves_on_and_a_restart() {
     assert!(kim.open_text(&room(), &note).is_err());
     assert!(kim.open_stored_note(&room(), 1, &later).is_none());
 
-    // With the windows closed, the old keys go: notes and voice apart.
+    // With the windows closed, the old keys go: text and voice apart.
     kim.keep_history_keys(Duration::from_secs(3600), Duration::ZERO);
     assert!(kim.open_stored_audio(&room(), 1, &turn, &frame).is_none());
     assert!(kim.open_welcome(&room(), 1, &welcome).is_some());
+    assert!(kim.open_history_item(&room(), 1, &stored_later).is_some());
     kim.keep_history_keys(Duration::ZERO, Duration::ZERO);
     assert!(kim.open_welcome(&room(), 1, &welcome).is_none());
+    assert!(kim.open_history_item(&room(), 1, &stored_later).is_none());
+    drop(kim);
+    // Also after a restart.
+    let mut kim = Device::open(Some(&path)).await.unwrap();
+    kim.bind("kim@example.org").await.unwrap();
+    assert!(kim.open_history_item(&room(), 1, &stored_later).is_none());
     // The current epoch's keys are kept whatever the windows.
     let now = bo_current(&mut bo, &server);
     assert_eq!(kim.open_text(&room(), &now).unwrap().payload, b"now");
@@ -3175,4 +3191,105 @@ async fn a_group_of_two_thousand() {
         "a member's removal commit: {} bytes, made in {removed:?}",
         removal.len()
     );
+}
+
+/// A history item opens with its own epoch's text history key, for its
+/// room and group only, and only as its sender's device signed it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_history_item_opens_only_where_and_as_it_was_sent() {
+    let (mut accounts, mut server) = (Accounts::default(), Server::default());
+    let mut bo = started(&mut accounts, &mut server, "bo@example.org").await;
+    let mut kim = accounts.open(None, "kim@example.org").await;
+    join(&mut server, &mut kim);
+    server.catch_up(&mut bo);
+
+    let (epoch, item) = bo.seal_history_item(&room(), "m1", b"hello").unwrap();
+    let opened = kim.open_history_item(&room(), epoch, &item).unwrap();
+    assert_eq!(opened.note, b"hello");
+    assert_eq!(opened.sender.address, "bo@example.org");
+    assert_eq!(opened.ended, None);
+    // Not as another epoch's, or another room's.
+    assert!(kim.open_history_item(&room(), epoch - 1, &item).is_none());
+    assert!(
+        kim.open_history_item("another room", epoch, &item)
+            .is_none()
+    );
+
+    // Sealed for another group of the room: it does not open.
+    let key: [u8; 32] = {
+        let g = bo.group(&room()).unwrap();
+        g.epochs
+            .back()
+            .unwrap()
+            .history
+            .as_slice()
+            .try_into()
+            .unwrap()
+    };
+    let seal = |item: &SignedHistoryItem, group: &[u8]| {
+        let plain = pad(&serde_json::to_vec(item).unwrap());
+        account::seal(&key, &history_aad(&room(), group, epoch), &plain)
+    };
+    let group = bo
+        .group(&room())
+        .unwrap()
+        .mls
+        .group_id()
+        .as_slice()
+        .to_vec();
+    let mut forged = SignedHistoryItem {
+        id: "m2".into(),
+        address: "bo@example.org".into(),
+        device: bo.id.clone(),
+        note: b"mine".to_vec(),
+        signature: Vec::new(),
+    };
+    forged.signature = bo
+        .device_key
+        .sign(&forged.signed(&room(), &group, epoch))
+        .to_bytes()
+        .to_vec();
+    assert!(
+        kim.open_history_item(&room(), epoch, &seal(&forged, &group))
+            .is_some()
+    );
+    assert!(
+        kim.open_history_item(&room(), epoch, &seal(&forged, b"another group"))
+            .is_none()
+    );
+    // Bo's device, which holds the key, cannot pass words off as Kim's:
+    // her device signs her items.
+    forged.address = "kim@example.org".into();
+    forged.device = kim.id.clone();
+    assert!(
+        kim.open_history_item(&room(), epoch, &seal(&forged, &group))
+            .is_none()
+    );
+    // Nor change what was signed, its id included.
+    forged.address = "bo@example.org".into();
+    forged.device = bo.id.clone();
+    forged.id = "m3".into();
+    assert!(
+        kim.open_history_item(&room(), epoch, &seal(&forged, &group))
+            .is_none()
+    );
+}
+
+/// History items are padded to a multiple of 256 bytes: their sealed
+/// size says only roughly how long they are.
+#[tokio::test(flavor = "multi_thread")]
+async fn history_items_hide_their_length_within_256_bytes() {
+    let (mut accounts, mut server) = (Accounts::default(), Server::default());
+    let mut bo = started(&mut accounts, &mut server, "bo@example.org").await;
+    let mut sealed = |note: &[u8]| bo.seal_history_item(&room(), "m1", note).unwrap().1.len();
+    // The nonce and the tag around a whole number of 256-byte blocks.
+    let short = sealed(b"hi");
+    assert_eq!((short - 40) % 256, 0);
+    assert_eq!(sealed(b"hello there"), short);
+    assert_eq!(sealed(&[b'a'; 20]), short);
+    let long = sealed(&[b'a'; 600]);
+    assert_eq!((long - 40) % 256, 0);
+    assert!(long > short);
+    assert_eq!(pad(b"x").len() % 256, 0);
+    assert_eq!(unpad(&pad(b"x")), Some(b"x".as_slice()));
 }

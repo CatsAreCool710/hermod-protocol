@@ -138,6 +138,16 @@ const MOVE_BINDING: &str = "move";
 const NOTES_LABEL: &str = "hermod notes v1";
 const NOTES_KEY_LEN: usize = 32;
 
+/// The label the text history key is exported from each epoch with:
+/// stored text is sealed with it ([`Device::seal_history_item`]), so
+/// that it opens as often as needed, and on devices handed the key
+/// later. It is kept as long as stored text is, with the notes key.
+const HISTORY_LABEL: &str = "hermod history v1";
+const HISTORY_KEY_LEN: usize = 32;
+
+/// What a history item is bound to, sealed and signed.
+const HISTORY_BINDING: &str = "history item";
+
 /// The label the key that wraps SFrame frames is exported from each epoch
 /// with: AES-SIV with AES-128 takes a key of 32 bytes.
 const WRAP_LABEL: &str = "hermod frame wrap v1";
@@ -147,11 +157,12 @@ const WRAP_KEY_LEN: usize = 32;
 /// their size says little about what they say.
 const TEXT_PADDING: usize = 256;
 
-/// Epochs back whose text can still be opened: as many as the server hands
-/// a device that catches up, so a device that was away reads what it
-/// missed. Within an epoch every message has a key of its own, deleted
-/// once it is used.
-const TEXT_EPOCHS: usize = 64;
+/// Past epochs whose live text MLS still opens: for messages that were
+/// on their way when the group changed. Within an epoch every message
+/// has a key of its own, deleted once it is used. Stored text opens with
+/// the text history key instead ([`Device::open_history_item`]), kept by
+/// time, not by count.
+const MLS_PAST_EPOCHS: usize = 2;
 
 /// Text messages of one sender that may come out of order, or be missing
 /// (deleted, or no longer kept), before older ones no longer open; and how
@@ -423,6 +434,8 @@ struct EpochKeys {
     wrap: Zeroizing<Vec<u8>>,
     /// The key for welcome and move notes ([`NOTES_LABEL`]).
     notes: Zeroizing<Vec<u8>>,
+    /// The key stored text is sealed with ([`HISTORY_LABEL`]).
+    history: Zeroizing<Vec<u8>>,
     /// The members whose credentials check out, by place in the group.
     members: HashMap<u32, Member>,
     /// When this device moved past the epoch, by its clock; `None` while
@@ -564,10 +577,13 @@ impl Group {
                 let notes = self
                     .mls
                     .export_secret(crypto, NOTES_LABEL, b"", NOTES_KEY_LEN)?;
-                Ok((base, wrap, notes))
+                let history =
+                    self.mls
+                        .export_secret(crypto, HISTORY_LABEL, b"", HISTORY_KEY_LEN)?;
+                Ok((base, wrap, notes, history))
             });
         match exported {
-            Ok((base, wrap, notes)) => {
+            Ok((base, wrap, notes, history)) => {
                 let members = self
                     .mls
                     .members()
@@ -582,6 +598,7 @@ impl Group {
                     base: Zeroizing::new(base),
                     wrap: Zeroizing::new(wrap),
                     notes: Zeroizing::new(notes),
+                    history: Zeroizing::new(history),
                     members,
                     left: None,
                 });
@@ -892,6 +909,82 @@ fn note_aad(binding: &str, room: &str, epoch: u64) -> Vec<u8> {
     hermod_proto::keys::signed(binding, &[room.as_bytes(), &epoch.to_be_bytes()])
 }
 
+/// What a history item's seal is bound to: the room, the group and the
+/// epoch whose text history key seals it.
+fn history_aad(room: &str, group: &[u8], epoch: u64) -> Vec<u8> {
+    hermod_proto::keys::signed(
+        HISTORY_BINDING,
+        &[room.as_bytes(), group, &epoch.to_be_bytes()],
+    )
+}
+
+/// Pads `data` to a multiple of [`TEXT_PADDING`] bytes, its length first,
+/// so the sealed size says only roughly how long it is.
+fn pad(data: &[u8]) -> Vec<u8> {
+    let len = data.len() as u32;
+    let mut out = Vec::with_capacity((data.len() + 4).div_ceil(TEXT_PADDING) * TEXT_PADDING);
+    out.extend_from_slice(&len.to_be_bytes());
+    out.extend_from_slice(data);
+    out.resize(out.len().div_ceil(TEXT_PADDING) * TEXT_PADDING, 0);
+    out
+}
+
+/// What [`pad`] padded.
+fn unpad(padded: &[u8]) -> Option<&[u8]> {
+    let len = u32::from_be_bytes(padded.get(..4)?.try_into().ok()?) as usize;
+    padded.get(4..4usize.checked_add(len)?)
+}
+
+/// One group's text history key of an epoch, with who was in the group
+/// then and when this device saw the epoch end.
+type HeldHistoryKey = (Vec<u8>, Zeroizing<Vec<u8>>, Vec<Member>, Option<i64>);
+
+/// A history item as sealed: the note and who sent it, signed by the
+/// sending device ([`Device::seal_history_item`]).
+#[derive(Serialize, Deserialize)]
+struct SignedHistoryItem {
+    id: String,
+    address: String,
+    device: String,
+    #[serde(with = "serde_with::As::<hermod_proto::B64>")]
+    note: Vec<u8>,
+    #[serde(with = "serde_with::As::<hermod_proto::B64>")]
+    signature: Vec<u8>,
+}
+
+impl SignedHistoryItem {
+    /// What the sending device signs: the item, where and when it was
+    /// sent, under [`HISTORY_BINDING`].
+    fn signed(&self, room: &str, group: &[u8], epoch: u64) -> Vec<u8> {
+        hermod_proto::keys::signed(
+            HISTORY_BINDING,
+            &[
+                room.as_bytes(),
+                group,
+                &epoch.to_be_bytes(),
+                self.id.as_bytes(),
+                self.address.as_bytes(),
+                self.device.as_bytes(),
+                &self.note,
+            ],
+        )
+    }
+}
+
+/// A stored text message, opened ([`Device::open_history_item`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HistoryItem {
+    /// The message's id, as the sender signed it: check it is the note's.
+    pub id: String,
+    /// The JSON note.
+    pub note: Vec<u8>,
+    /// The device that sent it, which was in the group in its epoch.
+    pub sender: Member,
+    /// When this device saw the epoch end, if it has: a message signed
+    /// later than that, give or take, was not sent in it.
+    pub ended: Option<i64>,
+}
+
 /// Seconds since 1970, by this device's clock.
 pub(crate) fn now_secs() -> i64 {
     std::time::SystemTime::now()
@@ -1114,7 +1207,7 @@ fn archive(conn: &mut SqliteConnection, room: &str, g: &Group) {
         .bind(room)
         .bind(&grp)
         .bind(keys.epoch as i64)
-        .bind(keys.notes.as_slice())
+        .bind(Zeroizing::new([keys.notes.as_slice(), keys.history.as_slice()].concat()).as_slice())
         .bind(Zeroizing::new([keys.base.as_slice(), keys.wrap.as_slice()].concat()).as_slice())
         .bind(members)
         .execute(&mut *conn),
@@ -1158,14 +1251,15 @@ fn prune_archive(conn: &mut SqliteConnection, windows: (Duration, Duration)) {
     })
     .and_then(|_| {
         // Who was in an epoch is kept a little longer than its keys, for
-        // as many epochs back as text still opens: it says who sent what.
+        // as many epochs back as live text still opens: it says who sent
+        // what.
         block(
             sqlx::query(
                 "DELETE FROM hermod_epochs WHERE text IS NULL AND voice IS NULL AND epoch + ? < \
                  (SELECT MAX(e.epoch) FROM hermod_epochs e \
                   WHERE e.room = hermod_epochs.room AND e.grp = hermod_epochs.grp)",
             )
-            .bind(TEXT_EPOCHS as i64)
+            .bind(MLS_PAST_EPOCHS as i64)
             .execute(&mut *conn),
         )
     });
@@ -1176,8 +1270,12 @@ fn prune_archive(conn: &mut SqliteConnection, windows: (Duration, Duration)) {
 
 /// One past epoch's keys, from the key store.
 struct Archived {
+    /// The group's id.
+    group: Vec<u8>,
     /// The key for welcome and move notes.
     notes: Option<Zeroizing<Vec<u8>>>,
+    /// The text history key.
+    history: Option<Zeroizing<Vec<u8>>>,
     /// The SFrame base key and the wrap key, one after the other.
     voice: Option<Zeroizing<Vec<u8>>>,
     members: Vec<Member>,
@@ -1187,10 +1285,17 @@ struct Archived {
 /// The kept keys of a room's epoch: usually one, more if the room was
 /// started over with a new group that reached the same epoch.
 fn archived(conn: &mut SqliteConnection, room: &str, epoch: u64) -> Vec<Archived> {
-    type Row = (Option<Vec<u8>>, Option<Vec<u8>>, String, Option<i64>);
+    type Row = (
+        String,
+        Option<Vec<u8>>,
+        Option<Vec<u8>>,
+        String,
+        Option<i64>,
+    );
     let rows: Vec<Row> = block(
         sqlx::query_as(
-            "SELECT text, voice, members, ended FROM hermod_epochs WHERE room = ? AND epoch = ?",
+            "SELECT grp, text, voice, members, ended FROM hermod_epochs \
+             WHERE room = ? AND epoch = ?",
         )
         .bind(room)
         .bind(epoch as i64)
@@ -1198,8 +1303,27 @@ fn archived(conn: &mut SqliteConnection, room: &str, epoch: u64) -> Vec<Archived
     )
     .unwrap_or_default();
     rows.into_iter()
-        .map(|(text, voice, members, ended)| Archived {
-            notes: text.map(Zeroizing::new),
+        .map(|(group, text, voice, members, ended)| {
+            // The notes key, then the text history key.
+            let text = text.map(Zeroizing::new);
+            let part = |from: usize, len: usize| {
+                text.as_ref()
+                    .and_then(|t| t.get(from..from + len))
+                    .map(|k| Zeroizing::new(k.to_vec()))
+            };
+            (
+                group,
+                part(0, NOTES_KEY_LEN),
+                part(NOTES_KEY_LEN, HISTORY_KEY_LEN),
+                voice,
+                members,
+                ended,
+            )
+        })
+        .map(|(group, notes, history, voice, members, ended)| Archived {
+            group: base16ct::lower::decode_vec(&group).unwrap_or_default(),
+            notes,
+            history,
             voice: voice.map(Zeroizing::new),
             members: serde_json::from_str(&members).unwrap_or_default(),
             ended,
@@ -1424,7 +1548,7 @@ fn create_config() -> MlsGroupCreateConfig {
         // MLS always encrypts; audio is SFrame.
         .wire_format_policy(MIXED_PLAINTEXT_WIRE_FORMAT_POLICY)
         .padding_size(TEXT_PADDING)
-        .max_past_epochs(TEXT_EPOCHS)
+        .max_past_epochs(MLS_PAST_EPOCHS)
         .sender_ratchet_configuration(text_ratchet())
         .lifetime(Lifetime::new(LEAF_LIFETIME_SECONDS))
         .build()
@@ -1435,7 +1559,7 @@ fn join_config() -> MlsGroupJoinConfig {
         .use_ratchet_tree_extension(false)
         .wire_format_policy(MIXED_PLAINTEXT_WIRE_FORMAT_POLICY)
         .padding_size(TEXT_PADDING)
-        .max_past_epochs(TEXT_EPOCHS)
+        .max_past_epochs(MLS_PAST_EPOCHS)
         .sender_ratchet_configuration(text_ratchet())
         .build()
 }
@@ -3493,9 +3617,10 @@ impl Device {
         Ok(message.tls_serialize_detached()?)
     }
 
-    /// Opens a text message sealed with [`Device::seal_text`], live or
-    /// from stored history: from this epoch or one of the last
-    /// [`TEXT_EPOCHS`] this device was in. MLS checks the sender's
+    /// Opens a text message sealed with [`Device::seal_text`], live: from
+    /// this epoch or one of the last [`MLS_PAST_EPOCHS`] this device was
+    /// in. Stored text opens with [`Device::open_history_item`]. MLS
+    /// checks the sender's
     /// signature and gives each message a key of its own, deleted once
     /// used: a message opens once, so a copy played again does not open
     /// ([`OpenError::Replayed`]). Keep what was opened. For a message of a
@@ -3644,6 +3769,109 @@ impl Device {
             .find_map(|key| open(&key))
     }
 
+    /// Seals `note`, the JSON note of a text message whose `id` it holds,
+    /// as a history item: the copy the server stores. It is signed by
+    /// this device with the room, the group, the epoch, the id, and this
+    /// device's address and id; padded to a multiple of 256 bytes; and
+    /// sealed (XChaCha20-Poly1305) under the epoch's text history key,
+    /// bound to the room, the group and the epoch. Returns the epoch.
+    pub fn seal_history_item(
+        &mut self,
+        room: &str,
+        id: &str,
+        note: &[u8],
+    ) -> anyhow::Result<(u64, Vec<u8>)> {
+        let address = self.address.clone();
+        let device = self.id.clone();
+        let g = self
+            .group(room)
+            .filter(|g| g.ready())
+            .ok_or_else(|| anyhow!("the room is not ready"))?;
+        let epoch = g.mls.epoch().as_u64();
+        let group = g.mls.group_id().as_slice().to_vec();
+        let key: [u8; 32] = g
+            .epochs
+            .iter()
+            .find(|k| k.epoch == epoch)
+            .ok_or_else(|| anyhow!("no key for this epoch"))?
+            .history
+            .as_slice()
+            .try_into()
+            .map_err(|_| anyhow!("a history key of the wrong size"))?;
+        let key = Zeroizing::new(key);
+        let item = SignedHistoryItem {
+            id: id.to_string(),
+            address,
+            device,
+            note: note.to_vec(),
+            signature: Vec::new(),
+        };
+        let signature = self
+            .device_key
+            .sign(&item.signed(room, &group, epoch))
+            .to_bytes()
+            .to_vec();
+        let item = SignedHistoryItem { signature, ..item };
+        let plain = Zeroizing::new(pad(&serde_json::to_vec(&item)?));
+        Ok((
+            epoch,
+            account::seal(&key, &history_aad(room, &group, epoch), &plain),
+        ))
+    }
+
+    /// Opens a history item sealed in `epoch` ([`Device::seal_history_item`])
+    /// with the text history key of that epoch, as this device holds it:
+    /// in memory, or kept for history. Its signature must be by a device
+    /// that was in the group then. For a message of a past epoch, check
+    /// the note's time against [`HistoryItem::ended`], and its id against
+    /// [`HistoryItem::id`].
+    pub fn open_history_item(
+        &mut self,
+        room: &str,
+        epoch: u64,
+        data: &[u8],
+    ) -> Option<HistoryItem> {
+        // The keys of the epoch, from each group the room had in it.
+        let mut held: Vec<HeldHistoryKey> = Vec::new();
+        if let Some(g) = self.group(room)
+            && let Some(keys) = g.epochs.iter().find(|k| k.epoch == epoch)
+        {
+            held.push((
+                g.mls.group_id().as_slice().to_vec(),
+                keys.history.clone(),
+                keys.members.values().cloned().collect(),
+                keys.left,
+            ));
+        }
+        for kept in archived(&mut self.conn, room, epoch) {
+            if let Some(history) = kept.history
+                && !held.iter().any(|(group, ..)| *group == kept.group)
+            {
+                held.push((kept.group, history, kept.members, kept.ended));
+            }
+        }
+        held.into_iter().find_map(|(group, key, members, ended)| {
+            let key: &[u8; 32] = key.as_slice().try_into().ok()?;
+            let plain =
+                Zeroizing::new(account::open(key, &history_aad(room, &group, epoch), data).ok()?);
+            let item: SignedHistoryItem = serde_json::from_slice(unpad(&plain)?).ok()?;
+            let sender = members
+                .into_iter()
+                .find(|m| m.address == item.address && m.device == item.device)?;
+            hermod_proto::keys::verify(
+                &sender.device_key,
+                &item.signed(room, &group, epoch),
+                &item.signature,
+            )
+            .then_some(HistoryItem {
+                id: item.id,
+                note: item.note,
+                sender,
+                ended,
+            })
+        })
+    }
+
     /// Opens the talk note of a stored turn. `epoch` is the group's epoch
     /// when the turn started, as the server knew it: the talker may still
     /// have been an epoch or so behind, which the frame's key id tells.
@@ -3754,11 +3982,10 @@ impl Device {
     }
 
     /// How long to keep the keys of past epochs, for reading stored history
-    /// after the group has moved on: the keys of welcome and move notes
-    /// for `text`, voice keys for `voice`, counted from when the epoch
-    /// ended. (Text messages have no such keys: each opens once, with the
-    /// group's own state, and is kept by the app as opened.) Set it to how long the
-    /// server keeps each, at most. Someone who steals this device's key
+    /// after the group has moved on: the text history key and the key of
+    /// welcome and move notes for `text`, voice keys for `voice`, counted
+    /// from when the epoch ended. Set it to how long the server keeps
+    /// each, at most. Someone who steals this device's key
     /// store can read what was sent within those windows, which is why
     /// they are kept no longer. Zero keeps only the epochs live audio
     /// needs.
