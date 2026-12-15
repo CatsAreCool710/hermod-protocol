@@ -170,9 +170,9 @@ How to read the tables:
 | `talk_end` | none | Gives the floor back. |
 | `nudge` | `room`, `data` (bytes), optional `admin` (bytes) | A sealed nudge, not stored. In a channel only its staff send one, with the signature `admin`. The others get `nudged`. |
 | `message` | `room`, `data` (bytes), `item` (a `HistoryItem`), optional `owner` (bytes) | A sealed text message: `data` is the MLS message, which everyone in the room, the sender included, gets as `message`; `item` is the same note as a history item, which is what the server stores. |
-| `history_bundle` | `room`, `due`, `leaf`, `part`, `parts`, `data` (bytes) | The keys of history for a joiner, as due `due` asked, sealed to its place `leaf`: part `part` of `parts`, each at most 256 KiB, at most 128 parts. The server keeps the first whole set for 7 days and gives it to the joiner's device as `history_bundle`. |
+| `history_bundle` | `room`, `due`, `leaf`, `part`, `parts`, `data` (bytes) | The keys of history for a joiner, as due `due` asked, sealed to the key it made for the hand-off, for its place `leaf`: part `part` of `parts`, each at most 256 KiB, at most 128 parts, the newest epochs first. Only the connection asked may send it. The server keeps the first whole set for 7 days and gives it to the joiner's account as `history_bundle`. |
 | `history_key` | `room`, `key` (a `SignedHandoffKey`) | The key this device made to be handed history in the room, right after its join, or when it first opens a room its account is in. The server keeps it 7 days, and sends the `history` due once it has it. |
-| `history_bundle_bad` | `room`, `due` | The bundle of due `due` holds a key that opens nothing of its epoch. The server asks another device, once. |
+| `history_bundle_bad` | `room`, `due` | The bundle of due `due` holds a key that opens nothing of its epoch. The device may send a new `history_key`, once, and the server asks another device. |
 | `history` | `room`, `after`, `limit` | Stored text messages after number `after`, oldest first, at most `limit` and at most 200. Answer: `history`. |
 | `missed` | `room`, `after` | Stored voice messages after number `after`. Answer: `missed`. |
 | `fetch_turn` | `room`, `seq` | Downloads one stored voice message. Answer: `turn`. |
@@ -229,7 +229,7 @@ How to read the tables:
 | `nudged` | `room`, `from`, `data` (bytes) | Connection `from` nudged the room. |
 | `message` | `room`, `seq`, `at`, `data` (bytes), optional `kept` (bytes) | A text message, live: `data` is the MLS message. `seq` is 0 when it is not stored. `kept` is the hash of the history item stored for it (`keys::item_hash`), by which a channel's staff name it to delete it on another server. |
 | `history` | `room`, `messages`, `more` | Answer to `history`. Each message is a `StoredMessage`. |
-| `history_bundle` | `room`, `due`, `part`, `parts`, `data` (bytes) | A part of the keys of history a member's device sealed for this device. Sent once the whole set is in, and again when the device opens the room, until it has them or 7 days have passed. |
+| `history_bundle` | `room`, `due`, `part`, `parts`, `data` (bytes) | A part of the keys of history a member's device sealed for this device. Sent to the account's connections in the room once the whole set is in, or when one opens the room, within 7 days. It is given once: a device whose key it is not ignores it. |
 | `missed` | `room`, `turns`, `more` | Answer to `missed`. Each voice message is a `TurnInfo`. |
 | `turn` | `room`, `seq`, `at`, `epoch`, `note` (bytes), `from`, `frames` (a list of bytes), `more` | Answer to `fetch_turn`: a stored voice message, in one or more parts sent one after another. Its frames take at most 768 KiB as sent, in base64. `from` is the number of the part's first frame, from 0, and `more` says another part follows. It is sent on the stream, never as datagrams. |
 | `turn_stored` | `room`, `turn` | A voice message was stored. `turn` is a `TurnInfo`. |

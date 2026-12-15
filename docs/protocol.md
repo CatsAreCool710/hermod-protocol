@@ -549,7 +549,7 @@ What a `due` says, and what backs a removal it calls for:
 | `closed` (`closure`) | A `ServerAccountClosure`, by the server of the account's own domain | The account's devices |
 | `idle` (`days`) | The committer's own record of how long each place's keys stayed unchanged, at least 30 days | Places idle that long |
 | `refresh` | Nothing comes out | The carrier updates its own keys, no more than once in 4 hours |
-| `history` (`address`, `device`, `epoch`, `keep`) | Nothing comes out, and no commit carries it | The carrier hands the joiner the keys of the history the channel's rules allow, in `history_bundle` (see [History for newcomers](encryption.md#history-for-newcomers)) |
+| `history` (`address`, `device`, `epoch`, `key`, `keep`) | Nothing comes out, and no commit carries it | The carrier hands the joiner the keys of the history the channel's rules allow, in `history_bundle` (see [History for newcomers](encryption.md#history-for-newcomers)) |
 
 One more backing has no due: `refused`. In an invite-only channel, a
 device takes out a place whose join it turned down: a join with no

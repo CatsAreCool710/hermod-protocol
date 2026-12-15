@@ -3691,12 +3691,14 @@ pub enum RoomRequest {
         owner: Option<Vec<u8>>,
     },
     /// The keys of history for a device that joined, as the due `due`
-    /// ([`due::Due::History`]) asked: a `HistoryBundle` sealed with
-    /// HPKE to the joiner's place in the group, `leaf`. A bundle larger
-    /// than [`MAX_HISTORY_BUNDLE`] goes in parts of whole days, `part`
-    /// of `parts` (at most [`MAX_HISTORY_PARTS`]), each its own request.
-    /// The server keeps the first whole set for a due for the joiner's
-    /// device, for 7 days or until it has it, and drops later ones.
+    /// ([`due::Due::History`]) asked, sealed with HPKE to the key it made
+    /// for the hand-off, for its place in the group, `leaf`. A bundle
+    /// larger than [`MAX_HISTORY_BUNDLE`] goes in parts, the newest
+    /// epochs first, `part` of `parts` (at most [`MAX_HISTORY_PARTS`]),
+    /// each its own request. Only the connection asked may send it. The
+    /// server keeps the first whole set for a due for the joiner's
+    /// account, for 7 days or until it has given it, and drops later
+    /// ones.
     HistoryBundle {
         room: String,
         due: u64,
@@ -3716,8 +3718,9 @@ pub enum RoomRequest {
         key: handoff::SignedHandoffKey,
     },
     /// The history bundle of due `due` holds a key that opens none of
-    /// the stored items of its epoch: the server asks another device,
-    /// once.
+    /// the stored items of its epoch: the device may send a new
+    /// [`RoomRequest::HistoryKey`], once, and the server asks another
+    /// device.
     HistoryBundleBad { room: String, due: u64 },
     /// Ask for stored text messages after `after` (a sequence number, 0
     /// for all), oldest first, at most `limit` ([`MAX_HISTORY_BATCH`]).
@@ -4195,9 +4198,10 @@ pub enum RoomEvent {
         more: bool,
     },
     /// A part of the history bundle a member's device made for this
-    /// device ([`RoomRequest::HistoryBundle`]): sent once the whole set
-    /// is in, and again when the device opens the room, until it has
-    /// had them all or 7 days have passed.
+    /// device ([`RoomRequest::HistoryBundle`]): sent to the account's
+    /// connections in the room once the whole set is in, or when one
+    /// opens the room, within 7 days. It is given once: a device whose
+    /// key it is not ignores it.
     HistoryBundle {
         room: String,
         due: u64,

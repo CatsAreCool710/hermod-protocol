@@ -646,7 +646,9 @@ under a rule the channel's staff set and the members' devices enforce.
 - **The joiner** opens the parts, checks that a member of the group now
   signed them, and keeps only the keys the window by its own rules
   allows, beside its own. A bundle whose keys open nothing is reported
-  (`history_bundle_bad`), and the server asks another device once.
+  (`history_bundle_bad`): the device sends a new key, once, and the
+  server asks another device. A device is handed history no more
+  often than that.
 - **What a joiner reads.** Epochs are handed whole, so a joiner may read
   a little past the window's start: the rest of the epoch that was
   current then.
