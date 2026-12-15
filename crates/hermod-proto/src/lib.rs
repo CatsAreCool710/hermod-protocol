@@ -4159,13 +4159,23 @@ pub enum RoomEvent {
         #[serde(with = "serde_with::As::<crate::B64>")]
         data: Vec<u8>,
     },
-    /// A text message, live. `seq` is 0 when it was not stored.
+    /// A text message, live: `data` is the MLS message. `seq` is 0 when
+    /// it was not stored. `kept` is the [`keys::item_hash`] of the
+    /// history item the server stored for it, by which a channel's staff
+    /// name it to delete it where another server hosts the channel; none
+    /// when nothing was stored.
     Message {
         room: String,
         seq: u64,
         at: i64,
         #[serde(with = "serde_with::As::<crate::B64>")]
         data: Vec<u8>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            with = "serde_with::As::<Option<crate::B64>>"
+        )]
+        kept: Option<Vec<u8>>,
     },
     /// Answer to `History`: stored messages, oldest first. `more` says
     /// there are others after the last.
@@ -7868,6 +7878,24 @@ mod tests {
             ClientMessage::from_json(&message.to_json()).unwrap(),
             message
         );
+        // Live, it is the MLS message, with the stored item's hash.
+        let live = wrap(RoomEvent::Message {
+            room: "r".into(),
+            seq: 3,
+            at: 4,
+            data: vec![1],
+            kept: Some(vec![5]),
+        });
+        assert!(live.to_json().contains(r#""data":"AQ","kept":"BQ""#));
+        assert_eq!(ServerMessage::from_json(&live.to_json()).unwrap(), live);
+        let unkept = wrap(RoomEvent::Message {
+            room: "r".into(),
+            seq: 0,
+            at: 4,
+            data: vec![1],
+            kept: None,
+        });
+        assert!(!unkept.to_json().contains("kept"));
         let bad = ClientMessage::Room {
             request: RoomRequest::HistoryBundleBad {
                 room: "r".into(),

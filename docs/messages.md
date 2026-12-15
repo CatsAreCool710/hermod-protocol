@@ -226,7 +226,7 @@ How to read the tables:
 | `talk_started` | `room`, `stream`, `from`, `note` (bytes) | Connection `from` started talking. |
 | `talk_ended` | `room`, `stream`, optional `reason` | The talk ended. With `reason`, the server ended it. |
 | `nudged` | `room`, `from`, `data` (bytes) | Connection `from` nudged the room. |
-| `message` | `room`, `seq`, `at`, `data` (bytes) | A text message, live. `seq` is 0 when it is not stored. |
+| `message` | `room`, `seq`, `at`, `data` (bytes), optional `kept` (bytes) | A text message, live: `data` is the MLS message. `seq` is 0 when it is not stored. `kept` is the hash of the history item stored for it (`keys::item_hash`), by which a channel's staff name it to delete it on another server. |
 | `history` | `room`, `messages`, `more` | Answer to `history`. Each message is a `StoredMessage`. |
 | `history_bundle` | `room`, `due`, `part`, `parts`, `data` (bytes) | A part of the keys of history a member's device sealed for this device. Sent once the whole set is in, and again when the device opens the room, until it has them or 7 days have passed. |
 | `missed` | `room`, `turns`, `more` | Answer to `missed`. Each voice message is a `TurnInfo`. |
