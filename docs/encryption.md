@@ -886,6 +886,42 @@ worked out (`Frontier`). `log_consistency` asks whether heads of a log
 at two sizes are of one log: the answer is the log's newest head and a
 consistency proof from each size to it.
 
+**Checking lookups.** A device checks every directory answer with an
+identity before it uses it: the head signed by a key the domain
+publishes (its own server's from `welcome`, another's from the
+`server_keys` the answer carries), the tag the VRF's output for the
+address under the log's VRF key, the identity and list given logged
+under that tag in that head, and the head grown from the newest head the
+device kept of that log. It keeps, for each domain, the VRF key and the
+newest head (`KnownLog`), in the saved lists, so every device of the
+account shares them. A lookup carries the size of the head kept
+(`log_size`), and its answer is checked against that head, though a
+newer one came meanwhile. An answer that does not check out is not used:
+the lookup counts as failed. A head that does not follow from the one
+kept is a log that went back: the device says so once, forgets the head,
+and looks the account up again from none. A restored backup looks the
+same as a log rewritten to hide a false key, so the device carries on
+with the log as it is; the keys it pinned are kept, so a key that
+changed with the log's past is still announced as a change.
+
+**Owners check themselves.** If a server gives someone a false key for
+an account, it must log it under the account's tag, or their device does
+not take it. The account's own devices read the log and find it. Each
+keeps, in the saved lists: the account's tag, from a lookup of itself;
+the log's frontier at the size read to; and hashes of the identities the
+account made and of the device lists its devices signed or saw. A device
+reads on after it logs in, every hour, and whenever a lookup shows a
+newer head of its server's log. It adds each entry to its frontier, and
+checks that the root it works out is the head's. An `identity` entry
+under its tag that the account did not make is said at once; a
+`devices` entry it does not know is checked against the list a lookup of
+the account gives now, and said if it is not that list. A server that
+will not give the entries up to a head it signed, or whose entries do
+not add up to it, is withholding them, which is said once a day. An
+account's first device, and one that starts over, starts at the log's
+newest head, from the frontier its server gives, checked against the
+head: what was logged for the account before is not its own.
+
 ## Channels
 
 A channel's room key comes from its name, normalized (see
@@ -1446,9 +1482,12 @@ the app opens them.
 ## Limits
 
 - The first time you add someone, you trust the identity key the server
-  gives for them. A hostile server could give a false one then.
-  Comparing safety words shows it. After that, a change of key is
-  announced.
+  gives for them. A hostile server could give a false one then. It has
+  to log it, where the account's own devices find it and say so, but
+  that warns them, not you: comparing safety words shows it to you.
+  After that, a change of key is announced. An account whose devices
+  are all offline learns of a false key only when one of them next
+  connects.
 - Members of a conversation share its audio keys, so one member could
   make audio that looks like another's. Who is talking comes from a
   signed note with the request to talk. Text is signed message by message
