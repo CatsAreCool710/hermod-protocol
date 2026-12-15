@@ -246,17 +246,24 @@ impl Device {
     }
 
     /// Seals for the device that made `key` the keys of `room`'s history
-    /// in `window` (from [`hermod_proto::handoff::window`], by the rules
-    /// this device holds) that this device holds, in parts that each fit
-    /// a `history_bundle` request. The device must be in the group now,
-    /// with the key signed by the device key in its place; only epochs
-    /// before its join are handed, the newest first if they do not all
-    /// fit.
+    /// that this device holds, in parts that each fit a
+    /// `history_bundle` request, the newest first if they do not all
+    /// fit. The device must be in the group now, with the key signed by
+    /// the device key in its place.
+    ///
+    /// When it joined is this device's own word, not the key's: the epoch
+    /// after the newest one this device holds without it. A key that names
+    /// an earlier epoch is refused. A join this device did not see is
+    /// taken to be as late as it can tell: its oldest epoch with the
+    /// device in it. `window` gives, for the time of that join (seconds
+    /// since 1970), what may be handed: [`hermod_proto::handoff::window`]
+    /// by the rules this device holds. Only epochs before the join are
+    /// handed.
     pub fn seal_history_bundle(
         &mut self,
         room: &str,
         key: &SignedHandoffKey,
-        window: Window,
+        window: impl FnOnce(u64) -> Window,
     ) -> anyhow::Result<SealedBundle> {
         let carrier = self.address.clone();
         let carrier_device = self.id.clone();
@@ -285,11 +292,31 @@ impl Device {
         if !key.verify(&joiner.device_key) {
             bail!("the hand-off key is not signed by the device in the group");
         }
-        let held: Vec<Held> = self
-            .held_epochs(room)
+        let all = self.held_epochs(room);
+        let there = |h: &Held| {
+            h.members.iter().any(|m| {
+                hermod_proto::same_address(&m.address, &key.address) && m.device == key.device
+            })
+        };
+        // This group's epochs, newest first: the join made the one after
+        // the newest without the device.
+        let mut ours: Vec<&Held> = all.iter().filter(|h| h.group == group).collect();
+        ours.sort_by_key(|h| std::cmp::Reverse(h.epoch));
+        let (joined, joined_at) = match ours.iter().find(|h| !there(h)) {
+            Some(before) => (before.epoch + 1, before.ended.unwrap_or_else(now_secs)),
+            None => match ours.last() {
+                Some(first) => (first.epoch, first.ended.unwrap_or_else(now_secs)),
+                None => (epoch, now_secs()),
+            },
+        };
+        if key.epoch < joined {
+            bail!("the hand-off key names an epoch before the device joined");
+        }
+        let window = window(u64::try_from(joined_at).unwrap_or(0));
+        let held: Vec<Held> = all
             .into_iter()
             // The joiner holds its own from its join on.
-            .filter(|h| h.group != group || h.epoch < key.epoch)
+            .filter(|h| h.group != group || h.epoch < joined)
             .filter_map(|h| {
                 let text = h.text.filter(|_| in_window(window.text_from, h.ended));
                 let voice = h.voice.filter(|_| in_window(window.voice_from, h.ended));

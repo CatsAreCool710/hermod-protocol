@@ -627,8 +627,14 @@ under a rule the channel's staff set and the members' devices enforce.
   joiner keeps). That device checks the key's signature against the
   device key in the joiner's place in the group, and that it names this
   room, this group and that device: the server can carry the key but
-  not make or change one. It works out the window from the rules it
-  holds, never from the server's word (`handoff::window`), and hands
+  not make or change one. When the device joined is the carrier's own
+  word, not the key's: the epoch after the newest one it holds without
+  that device. A key that names an earlier epoch is refused, so nobody
+  is handed history from before their join by claiming an earlier one.
+  A join the carrier did not see is taken to be as late as it can tell:
+  its oldest epoch with the device in it. It works out the window from
+  that join and the rules it holds, never from the server's word
+  (`handoff::window`), and hands
   every epoch's keys it holds that the window reaches: the text history
   key and the notes key, the SFrame base key and the wrap key, and who
   was where in the group. It signs them with its device key and seals

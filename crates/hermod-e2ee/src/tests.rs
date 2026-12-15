@@ -3327,7 +3327,7 @@ async fn a_joiner_is_handed_the_keys_of_history_sealed_to_its_own_key() {
     let mut forged = key.clone();
     forged.key = vec![9; 32];
     assert!(
-        bo.seal_history_bundle(&room(), &forged, Window::NONE)
+        bo.seal_history_bundle(&room(), &forged, |_| Window::NONE)
             .is_err()
     );
 
@@ -3335,7 +3335,7 @@ async fn a_joiner_is_handed_the_keys_of_history_sealed_to_its_own_key() {
         text_from: Some(0),
         voice_from: Some(0),
     };
-    let bundle = bo.seal_history_bundle(&room(), &key, all).unwrap();
+    let bundle = bo.seal_history_bundle(&room(), &key, |_| all).unwrap();
     assert_eq!(bundle.parts.len(), 1);
     // Epochs 0, 1 and 2: Rae has its own from 3 on.
     assert_eq!(bundle.epochs, 3);
@@ -3388,7 +3388,7 @@ async fn a_joiner_reads_stored_text_from_the_window_it_was_handed() {
         text_from: Some(now_secs() as u64 + 60),
         voice_from: None,
     };
-    let none = bo.seal_history_bundle(&room(), &key, later).unwrap();
+    let none = bo.seal_history_bundle(&room(), &key, |_| later).unwrap();
     assert_eq!((none.epochs, none.parts.len()), (0, 1));
     let opened = rae
         .open_history_bundle(&room(), &key, later, &none.parts[0])
@@ -3399,7 +3399,7 @@ async fn a_joiner_reads_stored_text_from_the_window_it_was_handed() {
         text_from: Some(0),
         voice_from: None,
     };
-    let bundle = bo.seal_history_bundle(&room(), &key, text).unwrap();
+    let bundle = bo.seal_history_bundle(&room(), &key, |_| text).unwrap();
     rae.open_history_bundle(&room(), &key, text, &bundle.parts[0])
         .unwrap();
     let item = rae.open_history_item(&room(), 0, &stored).unwrap();
@@ -3412,4 +3412,55 @@ async fn a_joiner_reads_stored_text_from_the_window_it_was_handed() {
         rae.open_history_bundle(&room(), &key, text, &bundle.parts[0])
             .is_err()
     );
+}
+
+/// When a device joined is the carrier's own word, not the joiner's. A
+/// key Rae's own device signs that names an epoch before its add is
+/// refused, so Rae gets nothing from before it joined; the window is
+/// worked out from when the carrier saw the join.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_hand_off_key_naming_an_epoch_before_the_join_gets_nothing() {
+    use hermod_proto::handoff::Window;
+    let (mut accounts, mut server) = (Accounts::default(), Server::default());
+    let mut bo = started(&mut accounts, &mut server, "bo@example.org").await;
+    bo.keep_history_keys(Duration::from_secs(3600), Duration::from_secs(3600));
+    new_epochs(&mut accounts, &mut server, 2).await;
+    server.catch_up(&mut bo);
+    let mut rae = accounts.device("rae@example.org").await;
+    join(&mut server, &mut rae);
+    server.catch_up(&mut bo);
+    let key = rae.make_handoff_key(&room()).unwrap();
+    assert_eq!(key.epoch, 3);
+
+    let all = Window {
+        text_from: Some(0),
+        voice_from: Some(0),
+    };
+    for epoch in [0, 1, 2] {
+        let mut early = key.clone();
+        early.epoch = epoch;
+        early.signature = rae
+            .device_key
+            .sign(&early.signed_message())
+            .to_bytes()
+            .to_vec();
+        assert!(early.verify(&rae.device_key.verifying_key().to_bytes()));
+        let refused = bo.seal_history_bundle(&room(), &early, |_| all);
+        assert!(refused.is_err(), "epoch {epoch} was taken");
+    }
+    // The key as made goes, and the window is asked for at the join Bo saw.
+    let before = now_secs() as u64;
+    let mut asked = None;
+    let bundle = bo
+        .seal_history_bundle(&room(), &key, |joined| {
+            asked = Some(joined);
+            Window::NONE
+        })
+        .unwrap();
+    let joined = asked.expect("the window was asked for");
+    assert!(
+        joined + 5 >= before && joined <= now_secs() as u64,
+        "{joined}"
+    );
+    assert_eq!(bundle.epochs, 0);
 }
