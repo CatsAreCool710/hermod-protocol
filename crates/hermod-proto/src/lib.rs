@@ -155,6 +155,16 @@ pub const MAX_NAME_CHARS: usize = 32;
 
 /// Largest GroupInfo or commit the server keeps, in bytes.
 pub const MAX_GROUP_MESSAGE: usize = 256 * 1024;
+
+/// Largest ratchet tree the server keeps, sealed, in bytes. A group's
+/// tree takes about 570 bytes for each member device, so this holds
+/// about 7,300 of them. The tree goes apart from the GroupInfo, in parts
+/// ([`RoomRequest::Tree`], [`RoomEvent::Tree`]).
+pub const MAX_TREE: usize = 4 * 1024 * 1024;
+
+/// Largest part of a ratchet tree in one message, in bytes: as base64, a
+/// part takes about 342 KiB, well within a frame.
+pub const TREE_PART: usize = 256 * 1024;
 /// Largest vault, in bytes.
 pub const MAX_VAULT: usize = 512 * 1024;
 /// Largest sealed note in an inbox, a room post or a talk note, in bytes.
@@ -3483,6 +3493,23 @@ pub enum RoomRequest {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         from_epoch: Option<u64>,
     },
+    /// A part of the sealed ratchet tree of the group that this
+    /// connection's next `Create` or `Commit` for the room makes: epoch 0
+    /// for a `Create`, the epoch after the commit's for a `Commit`. The
+    /// parts come in order, each at most [`TREE_PART`] bytes and in all
+    /// at most [`MAX_TREE`], and the last has `more` false. A `Create` or
+    /// `Commit` whose tree has not all come first is turned away. A tree
+    /// over the cap is dropped, but its `Commit` is taken, so a group
+    /// that has grown too large can still take people out; the room
+    /// keeps no tree until a later commit's fits.
+    Tree {
+        room: String,
+        epoch: u64,
+        #[serde(with = "serde_with::As::<crate::B64>")]
+        data: Vec<u8>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        more: bool,
+    },
     /// Start the group of an open room that has none yet, at epoch 0.
     /// A `closable` room may be deleted by anyone in it (two contacts);
     /// channels' rooms are not.
@@ -4000,6 +4027,8 @@ pub enum RoomEvent {
     /// The room was deleted, or does not exist any more.
     Closed { room: String },
     /// Answer to `Fetch`; `epoch` is `None` when the group does not exist.
+    /// With a GroupInfo, the group's ratchet tree follows, in `Tree`
+    /// events.
     State {
         room: String,
         epoch: Option<u64>,
@@ -4011,6 +4040,18 @@ pub enum RoomEvent {
             with = "serde_with::As::<Option<crate::B64>>"
         )]
         group_info: Option<Vec<u8>>,
+    },
+    /// A part of the sealed ratchet tree of the room's group at `epoch`,
+    /// right after a `State` with a GroupInfo. The parts come in order;
+    /// the last has `more` false. A room whose group has grown past
+    /// [`MAX_TREE`] has none: one empty part, and no one can join.
+    Tree {
+        room: String,
+        epoch: u64,
+        #[serde(with = "serde_with::As::<crate::B64>")]
+        data: Vec<u8>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        more: bool,
     },
     /// Your `Create` or `Commit` was accepted: the group is now in `epoch`.
     Accepted { room: String, epoch: u64 },
@@ -6744,6 +6785,24 @@ mod tests {
             r#"{"type":"room","request":{"type":"commit","room":"r","epoch":4,"commit":"_w","group_info":"_w"}}"#
         );
         assert_eq!(
+            room(RoomRequest::Tree {
+                room: "r".into(),
+                epoch: 5,
+                data: vec![0xff],
+                more: true,
+            }),
+            r#"{"type":"room","request":{"type":"tree","room":"r","epoch":5,"data":"_w","more":true}}"#
+        );
+        assert_eq!(
+            room(RoomRequest::Tree {
+                room: "r".into(),
+                epoch: 5,
+                data: vec![0xff],
+                more: false,
+            }),
+            r#"{"type":"room","request":{"type":"tree","room":"r","epoch":5,"data":"_w"}}"#
+        );
+        assert_eq!(
             room(RoomRequest::DueRefused {
                 room: "r".into(),
                 id: 2,
@@ -7630,6 +7689,18 @@ mod tests {
                 stream: 7,
                 reason: None,
             },
+            RoomEvent::Tree {
+                room: "r".into(),
+                epoch: 2,
+                data: vec![1; TREE_PART],
+                more: true,
+            },
+            RoomEvent::Tree {
+                room: "r".into(),
+                epoch: 2,
+                data: vec![2],
+                more: false,
+            },
             RoomEvent::Limits {
                 room: "r".into(),
                 talk_limit: 30,
@@ -7670,6 +7741,14 @@ mod tests {
             group_info: None,
         });
         assert!(!bare.to_json().contains("group_info"));
+        // A whole part of a tree fits in a frame with room to spare.
+        let part = wrap(RoomEvent::Tree {
+            room: "r".repeat(64),
+            epoch: u64::MAX,
+            data: vec![0xff; TREE_PART],
+            more: true,
+        });
+        assert!(part.to_json().len() < MAX_FRAME / 2);
         assert!(
             !wrap(RoomEvent::TalkEnded {
                 room: "r".into(),

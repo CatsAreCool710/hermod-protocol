@@ -375,10 +375,13 @@ messages, tagged with `"type"` in turn.
   in its rooms.
 - **The group.** Each room holds an MLS group (RFC 9420) of its members'
   devices. The server keeps the group's epoch, the commits that got it
-  there and its latest GroupInfo, all sealed with the wrapping key, and
-  accepts the first commit made in each epoch (`fetch`, `create`,
-  `commit`; `state`, `accepted`, `rejected`, `committed`). A GroupInfo or
-  commit is at most 256 KiB (`MAX_GROUP_MESSAGE`).
+  there, and its latest GroupInfo and ratchet tree, all sealed with the
+  wrapping key, and accepts the first commit made in each epoch (`fetch`,
+  `tree`, `create`, `commit`; `state`, `tree`, `accepted`, `rejected`,
+  `committed`). A GroupInfo or commit is at most 256 KiB
+  (`MAX_GROUP_MESSAGE`). The tree, which grows with the group, goes
+  apart from the GroupInfo, in parts of at most 256 KiB (`TREE_PART`),
+  and is at most 4 MiB (`MAX_TREE`).
 - **Dues.** The server says when a change to the group is due (`due`,
   with an `id`), with what backs it, and asks one device to carry it
   out (`carry`). That device checks the backing itself, and makes a

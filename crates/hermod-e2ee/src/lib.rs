@@ -257,6 +257,17 @@ pub struct Commit {
     pub commit: Vec<u8>,
     /// The GroupInfo for the next epoch, for devices that join later.
     pub group_info: Vec<u8>,
+    /// The group's ratchet tree in the next epoch, for devices that join
+    /// later ([`RoomKey::wrap_tree`]).
+    pub tree: Vec<u8>,
+}
+
+/// What [`Device::create`] hands the server for a new group: its
+/// GroupInfo and its ratchet tree at epoch 0, sealed with the room key.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Started {
+    pub group_info: Vec<u8>,
+    pub tree: Vec<u8>,
 }
 
 /// A member taken out of a group by another account's device, for the app
@@ -1280,6 +1291,7 @@ fn external_join<P: OpenMlsProvider>(
     room: &str,
     provider: &P,
     info: openmls::messages::group_info::VerifiableGroupInfo,
+    tree: RatchetTreeIn,
     credential: CredentialWithKey,
     signer: &SignatureKeyPair,
     note: &[u8],
@@ -1288,6 +1300,7 @@ fn external_join<P: OpenMlsProvider>(
     let (mut mls, bundle) = MlsGroup::external_commit_builder()
         .with_config(join_config())
         .with_aad(note.to_vec())
+        .with_ratchet_tree(tree)
         .skip_lifetime_validation()
         .build_group(provider, info, credential)
         .map_err(|e| anyhow!("the GroupInfo does not do: {e:?}"))?
@@ -1389,10 +1402,23 @@ fn is_room_group(room: &str, id: &GroupId) -> bool {
     id.len() == room.len() + 17 && id.starts_with(room) && id[room.len()] == 0
 }
 
+/// The ratchet tree of the commit `mls` has pending, as of the epoch it
+/// makes.
+fn next_tree(mls: &MlsGroup, crypto: &RustCrypto) -> anyhow::Result<Vec<u8>> {
+    let staged = mls
+        .pending_commit()
+        .ok_or_else(|| anyhow!("no commit waiting"))?;
+    let tree = staged
+        .export_ratchet_tree(crypto, mls.export_ratchet_tree())
+        .map_err(|e| anyhow!("could not export the next ratchet tree: {e:?}"))?
+        .ok_or_else(|| anyhow!("no ratchet tree for the next epoch"))?;
+    Ok(tree.tls_serialize_detached()?)
+}
+
 fn create_config() -> MlsGroupCreateConfig {
     MlsGroupCreateConfig::builder()
         .ciphersuite(CIPHERSUITE)
-        .use_ratchet_tree_extension(true)
+        .use_ratchet_tree_extension(false)
         // Handshakes are sealed with the room key before the server sees
         // them (`RoomKey::wrap`); text goes as application messages, which
         // MLS always encrypts; audio is SFrame.
@@ -1406,7 +1432,7 @@ fn create_config() -> MlsGroupCreateConfig {
 
 fn join_config() -> MlsGroupJoinConfig {
     MlsGroupJoinConfig::builder()
-        .use_ratchet_tree_extension(true)
+        .use_ratchet_tree_extension(false)
         .wire_format_policy(MIXED_PLAINTEXT_WIRE_FORMAT_POLICY)
         .padding_size(TEXT_PADDING)
         .max_past_epochs(TEXT_EPOCHS)
@@ -2552,11 +2578,12 @@ impl Device {
     }
 
     /// Makes a new group for the room with only this device in it. Returns
-    /// its GroupInfo, sealed with the room key, for the server to keep.
+    /// its GroupInfo and its ratchet tree, sealed with the room key, for
+    /// the server to keep.
     /// Until [`Device::accepted`], the group is not used, and the group the
     /// room had before is kept: if the server turns this one away, or the
     /// app stops before it answers, the room still has it.
-    pub fn create(&mut self, room: &RoomKey) -> anyhow::Result<Vec<u8>> {
+    pub fn create(&mut self, room: &RoomKey) -> anyhow::Result<Started> {
         let id = room.id();
         self.discard_unconfirmed(&id);
         let (signer, credential) = self.new_signer(&id)?;
@@ -2566,18 +2593,24 @@ impl Device {
         let mls =
             MlsGroup::new_with_group_id(&provider, &signer, &create_config(), group, credential)?;
         let info = mls
-            .export_group_info(provider.crypto(), &signer, true)?
+            .export_group_info(provider.crypto(), &signer, false)?
             .tls_serialize_detached()?;
         let epoch = mls.epoch().as_u64();
+        let tree = room.wrap_tree(epoch, &mls.export_ratchet_tree().tls_serialize_detached()?);
         self.groups.insert(
             id.clone(),
             Group::new(&id, mls, Some(Pending::Create), &self.crypto, self.now()),
         );
-        Ok(room.wrap_info(epoch, &info))
+        Ok(Started {
+            group_info: room.wrap_info(epoch, &info),
+            tree,
+        })
     }
 
-    /// Joins a room's group from the sealed GroupInfo the server keeps for
-    /// `epoch`, the epoch the server says the room is at. The seal only
+    /// Joins a room's group from the sealed GroupInfo and ratchet tree the
+    /// server keeps for `epoch`, the epoch the server says the room is at.
+    /// The tree comes apart from the GroupInfo, which would not hold it in
+    /// a large group; MLS checks that it is the tree the GroupInfo names. The seal only
     /// shows that some member made the GroupInfo for that epoch; the server
     /// could still offer an older one along with its older epoch. So this
     /// device remembers the highest epoch it has been in of each group, as
@@ -2597,12 +2630,18 @@ impl Device {
         room: &RoomKey,
         epoch: u64,
         group_info: &[u8],
+        tree: &[u8],
         note: &[u8],
     ) -> anyhow::Result<Commit> {
         let id = room.id();
         let info = room
             .unwrap_info(epoch, group_info)
             .context("the room's GroupInfo does not open with its key for this epoch")?;
+        let tree = room
+            .unwrap_tree(epoch, tree)
+            .context("the room's ratchet tree does not open with its key for this epoch")?;
+        let tree =
+            RatchetTreeIn::tls_deserialize_exact(&tree).context("unreadable ratchet tree")?;
         let MlsMessageBodyIn::GroupInfo(info) = MlsMessageIn::tls_deserialize_exact(&info)
             .context("unreadable GroupInfo")?
             .extract()
@@ -2633,25 +2672,34 @@ impl Device {
             // by one that works, so it is tried on a throwaway store first.
             let (signer, credential) = self.membership(&id)?;
             let scratch = openmls_rust_crypto::OpenMlsRustCrypto::default();
-            external_join(&id, &scratch, info.clone(), credential, &signer, note)?;
+            external_join(
+                &id,
+                &scratch,
+                info.clone(),
+                tree.clone(),
+                credential,
+                &signer,
+                note,
+            )?;
             self.forget(&id);
         }
         let (signer, credential) = self.new_signer(&id)?;
         set_unconfirmed(&mut self.conn, &id, &group)?;
         let provider = Provider::new(&mut self.conn, &self.crypto);
-        let (mls, bundle) = match external_join(&id, &provider, info, credential, &signer, note) {
-            Ok(done) => done,
-            Err(e) => {
-                let _ = SignatureKeyPair::delete(
-                    &Storage::new(&mut self.conn),
-                    signer.public(),
-                    CIPHERSUITE.signature_algorithm(),
-                );
-                let _ = clear_unconfirmed(&mut self.conn, &id);
-                scrub(&mut self.conn);
-                return Err(e);
-            }
-        };
+        let (mls, bundle) =
+            match external_join(&id, &provider, info, tree, credential, &signer, note) {
+                Ok(done) => done,
+                Err(e) => {
+                    let _ = SignatureKeyPair::delete(
+                        &Storage::new(&mut self.conn),
+                        signer.public(),
+                        CIPHERSUITE.signature_algorithm(),
+                    );
+                    let _ = clear_unconfirmed(&mut self.conn, &id);
+                    scrub(&mut self.conn);
+                    return Err(e);
+                }
+            };
         // The epoch is only counted as seen once the server takes the
         // join (`accepted`): anyone with the room key can seal a GroupInfo
         // of this group at a made-up epoch, and counting that would bar
@@ -2660,8 +2708,12 @@ impl Device {
         let commit = room.wrap(&bundle.commit().tls_serialize_detached()?);
         let group_info = room.wrap_info(
             mls.epoch().as_u64(),
-            &mls.export_group_info(provider.crypto(), &signer, true)?
+            &mls.export_group_info(provider.crypto(), &signer, false)?
                 .tls_serialize_detached()?,
+        );
+        let tree = room.wrap_tree(
+            mls.epoch().as_u64(),
+            &mls.export_ratchet_tree().tls_serialize_detached()?,
         );
         self.groups.insert(
             id.clone(),
@@ -2671,6 +2723,7 @@ impl Device {
             epoch,
             commit,
             group_info,
+            tree,
         })
     }
 
@@ -2731,6 +2784,7 @@ impl Device {
             .create_group_info(true)
             .build(provider.rand(), provider.crypto(), &signer, |_| true)?
             .stage_commit(&provider)?;
+        let tree = next_tree(&g.mls, crypto)?;
         let (commit, _, info) = bundle.into_messages();
         let info = info.ok_or_else(|| anyhow!("no GroupInfo for the next epoch"))?;
         g.pending = Some(Pending::Commit);
@@ -2738,6 +2792,7 @@ impl Device {
             epoch,
             commit: room.wrap(&commit.tls_serialize_detached()?),
             group_info: room.wrap_info(epoch + 1, &info.tls_serialize_detached()?),
+            tree: room.wrap_tree(epoch + 1, &tree),
         }))
     }
 
@@ -2772,6 +2827,7 @@ impl Device {
             .create_group_info(true)
             .build(provider.rand(), provider.crypto(), &signer, |_| true)?
             .stage_commit(&provider)?;
+        let tree = next_tree(&g.mls, crypto)?;
         let (commit, _, info) = bundle.into_messages();
         let info = info.ok_or_else(|| anyhow!("no GroupInfo for the next epoch"))?;
         g.pending = Some(Pending::Commit);
@@ -2779,6 +2835,7 @@ impl Device {
             epoch,
             commit: room.wrap(&commit.tls_serialize_detached()?),
             group_info: room.wrap_info(epoch + 1, &info.tls_serialize_detached()?),
+            tree: room.wrap_tree(epoch + 1, &tree),
         }))
     }
 
@@ -2829,6 +2886,7 @@ impl Device {
             .create_group_info(true)
             .build(provider.rand(), provider.crypto(), &signer, |_| true)?
             .stage_commit(&provider)?;
+        let tree = next_tree(&g.mls, crypto)?;
         let (commit, _, info) = bundle.into_messages();
         let info = info.ok_or_else(|| anyhow!("no GroupInfo for the next epoch"))?;
         g.pending = Some(Pending::Commit);
@@ -2836,6 +2894,7 @@ impl Device {
             epoch,
             commit: room.wrap(&commit.tls_serialize_detached()?),
             group_info: room.wrap_info(epoch + 1, &info.tls_serialize_detached()?),
+            tree: room.wrap_tree(epoch + 1, &tree),
         }))
     }
 

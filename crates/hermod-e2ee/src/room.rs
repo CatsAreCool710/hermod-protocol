@@ -101,6 +101,24 @@ impl RoomKey {
         open(&self.part(WRAP_LABEL), &self.info_aad(epoch), sealed)
     }
 
+    /// Seals a group's ratchet tree together with the epoch it is for, as
+    /// [`RoomKey::wrap_info`] a GroupInfo. A joiner gets the two apart
+    /// ([`crate::Device::join`]), and MLS checks that they match.
+    pub fn wrap_tree(&self, epoch: u64, tree: &[u8]) -> Vec<u8> {
+        seal(&self.part(WRAP_LABEL), &self.tree_aad(epoch), tree)
+    }
+
+    pub fn unwrap_tree(&self, epoch: u64, sealed: &[u8]) -> anyhow::Result<Vec<u8>> {
+        open(&self.part(WRAP_LABEL), &self.tree_aad(epoch), sealed)
+    }
+
+    fn tree_aad(&self, epoch: u64) -> Vec<u8> {
+        hermod_proto::keys::signed(
+            "ratchet tree",
+            &[self.id().as_bytes(), &epoch.to_be_bytes()],
+        )
+    }
+
     fn info_aad(&self, epoch: u64) -> Vec<u8> {
         hermod_proto::keys::signed("group info", &[self.id().as_bytes(), &epoch.to_be_bytes()])
     }

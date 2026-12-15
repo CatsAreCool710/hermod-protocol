@@ -91,8 +91,12 @@ identity key.
 ## What the server does
 
 For each room the server keeps the epoch, the commits that got it there,
-and the latest *GroupInfo*: the group's public half, which lets a device
-join without anyone else online. All of it is sealed with the room key.
+the latest *GroupInfo* and the group's *ratchet tree*: together, the
+group's public half, which lets a device join without anyone else
+online. All of it is sealed with the room key. The tree holds every
+member device, so in a large group it is large; it is kept and sent
+apart from the GroupInfo, in parts (see [Limits](#limits)). Whoever
+changes the group hands the server both for the new epoch.
 Commits are kept for 30 days, and at most the newest 64 per room.
 
 - It lets a connection work on a group only if the connection proved it
@@ -116,7 +120,7 @@ change), it fetches the group:
 - It is already in the group, a few epochs behind: it applies the
   commits it missed.
 - Otherwise (a new device, or too far behind): it joins with an
-  *external commit* from the GroupInfo.
+  *external commit* from the GroupInfo and the tree.
 
 A group the device made or joined counts only once the server says it
 took it. Until then, the group the room had before is kept. If the
@@ -125,10 +129,12 @@ the device carries on with the old one; the next start drops the
 unanswered group. Only when the server takes a new group is the old one
 left behind for good.
 
-Before joining, the device checks the GroupInfo. It must be sealed with
-the room key for the epoch the server names, for an epoch and group the
-device has not been past, and with at least one member whose certificate
-checks out. A GroupInfo that fails changes nothing.
+Before joining, the device checks the GroupInfo and the tree. Each must
+be sealed with the room key for the epoch the server names. The
+GroupInfo must be for an epoch and group the device has not been past,
+the tree must be the one the GroupInfo names (MLS checks its hash), and
+at least one member's certificate must check out. A GroupInfo or tree
+that fails changes nothing.
 
 ### Noticing a split group
 
@@ -428,9 +434,9 @@ Replays are refused:
 - **Talk notes** are signed by the sending device and carry the time. A
   note more than five minutes off, or not signed by a member, is
   ignored.
-- **GroupInfo.** The GroupInfo the server keeps is sealed together with
-  its room and epoch, so the server cannot pass an old one off under a
-  newer epoch. It could still offer an old one with its older epoch. So
+- **GroupInfo.** The GroupInfo and the tree the server keeps are each
+  sealed together with their room and epoch, so the server cannot pass
+  an old one off under a newer epoch, or one room's off as another's. It could still offer an old one with its older epoch. So
   each device remembers the highest epoch it has seen of each group,
   raised with every change it applies, and which groups a room left
   behind when it was started over, and refuses to join those.
@@ -1328,22 +1334,23 @@ the app opens them.
 - A device that joins while someone is talking may miss the start of
   that voice message.
 - **Large groups.** Every device keeps the group's whole ratchet tree,
-  about 570 bytes for each member device. Measured for a group of
-  2,000 member devices, built for release on a desktop computer
-  (`a_group_of_two_thousand` in hermod-e2ee's tests, ignored by
-  default; run it with `--release -- --ignored`):
-  - The tree is 1,138,736 bytes. A GroupInfo with the tree in it is
-    1,139,029 bytes, and 284 bytes without it.
-  - Joining from that GroupInfo takes about 300 ms.
-  - The join's commit is 81,128 bytes, and a member applies it in about
-    40 ms. A member's commit that removes someone is 85,083 bytes,
-    made in about 30 ms.
-  - Today the GroupInfo carries the tree, and a server takes a GroupInfo
-    or a commit of at most 256 KiB (`MAX_GROUP_MESSAGE`). So a group of
-    more than about 460 member devices cannot take anyone new. Its
-    commits stay well under the cap: at 2,000 member devices, under a
-    third of it. Sending the tree on its own, in parts, lifts the limit
-    on joining.
+  about 570 bytes for each member device. A joiner gets it from the
+  server apart from the GroupInfo, in parts of 256 KiB (`TREE_PART`),
+  and a server keeps a tree of at most 4 MiB (`MAX_TREE`): about 7,300
+  member devices. A larger group takes no one new, and says so. A
+  GroupInfo or commit is at most 256 KiB (`MAX_GROUP_MESSAGE`).
+  Measured for a group of 2,000 member devices, built for release on a
+  desktop computer (`a_group_of_two_thousand` in hermod-e2ee's tests,
+  ignored by default; run it with `--release -- --ignored`):
+  - The sealed tree is 1,138,776 bytes, and the sealed GroupInfo 324
+    bytes. A GroupInfo with the tree in it would be 1,139,029 bytes.
+  - Joining from them takes about 370 ms.
+  - The join's commit is 81,167 bytes sealed, and a member applies it in
+    about 30 ms. A member's commit that removes someone is 85,083
+    bytes, made in about 20 ms. So commits stay under a third of their
+    cap.
+  - Whoever changes the group sends the server the new tree with each
+    commit: about 1.1 MB at 2,000 member devices.
 - Someone who copies a device's keys from its key store can open
   everything in the current epoch, and everything after until that
   device next makes a commit: at most about a week and a day, or 100
