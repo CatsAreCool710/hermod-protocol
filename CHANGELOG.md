@@ -65,6 +65,7 @@ Start each server with an empty database and log in again from each app, so that
 - The vault is padded to a multiple of 16 KiB before it is sealed (`AccountSecret::seal_vault`), so its size says little of how many contacts and channels it holds. One that is not padded so does not open.
 - Commits, GroupInfos and ratchet trees are padded to the next power of two, at least 4 KiB, before they are sealed with the room key, within `MAX_GROUP_MESSAGE` and `MAX_TREE` (`RoomKey::wrap`, `RoomKey::wrap_info`, `RoomKey::wrap_tree`). One that is not padded so does not open. Epoch marks are sealed with a binding of their own.
 - A channel's welcome message and move note are padded to steps of 1 KiB before they are sealed, within `MAX_SEALED_WELCOME` and `MAX_MOVE_NOTE` (`Device::seal_welcome`, `Device::seal_move`); one too long for them is not sealed, and one that is not padded so does not open.
+- Devices renew their keys in a group after a random 80 to 120 sends instead of exactly 100, and post their epoch marks after a change a random 0 to 3 seconds later, so neither tells the server much about how much each device sends or when it applied a change. A mark that answers someone, or checks a split again, still goes at once.
 - `DeviceInfo` in `device_list` has `key_device`, the encryption device id of each login, so the apps can name a new device on the account's signed device list.
 
 ### Channels

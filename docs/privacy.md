@@ -265,8 +265,9 @@ A room is one conversation: a channel, or two contacts.
   one of them. Members that fail are taken out by whoever notices first.
   Taking out a member that passes these checks achieves nothing: it
   joins again, and everyone is told who did it. Devices also renew their
-  own keys in each group about once a week, and after every 100 messages
-  or voice messages they send.
+  own keys in each group about once a week, and after 80 to 120
+  messages or voice messages they send, a number drawn at random each
+  time, so how often a device renews does not say how much it sends.
 - **Presence and status** travel inside rooms, sealed with the group's
   keys like audio, and only once every member of the group checks out.
   The server only says that a connection opened or left a room, and not

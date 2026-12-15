@@ -176,7 +176,11 @@ and when its epoch changes:
 The mark is sealed with the room's key, not the epoch's, because the
 members who must read it are the ones who no longer share an epoch's
 keys. It starts with the four bytes `HEM1`, which tell it from a sealed
-note. The server passes it on like any note.
+note. The server passes it on like any note. After its epoch changes,
+and with its presence, a device posts its mark after a random wait of
+up to 3 seconds, so the marks do not all show the moment each device
+applied the change. A mark that answers someone, or checks a split
+again, goes at once.
 
 A device takes a mark only from a device in the group as it has it, not
 more than 5 minutes old. A mark for another epoch says nothing: one of
@@ -349,7 +353,9 @@ that changes nothing but the device's own place in the group (an MLS
 update path with no proposals). It does so a week after it last made a
 commit in the group or joined it, plus up to a day chosen at random by
 each device, so a room's devices do not all do it at once. It also does
-so after sending 100 text or voice messages there. It never renews while
+so after sending a number of text or voice messages there, drawn at
+random from 80 to 120 for each room after each renewal, so how often a
+device renews does not tell the server how much it sends. It never renews while
 it is talking. The device checks every ten minutes, so if another commit
 came first, it tries again at the next check. Someone who copied a
 device's keys once can read on only until that device's next commit.
