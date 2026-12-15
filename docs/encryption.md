@@ -409,7 +409,9 @@ Replays are refused:
   was on its way when the group changed, however many times it changed
   during one voice message. At most 16 past epochs are kept at once
   (`MOST_PAST_EPOCHS`), so a server that orders many changes in a moment
-  makes a device keep no more. A talker always seals with the newest
+  makes a device keep no more. The server holds joins and dues while
+  someone talks (see [Dues](protocol.md#dues)), so this is what keeps
+  audio when it does not. A talker always seals with the newest
   epoch. The device still knows who was where in those epochs, so it can
   tell whose they are. A device that never heard a packet has no counter for
   its key. For it, binding audio to its voice message is what keeps old

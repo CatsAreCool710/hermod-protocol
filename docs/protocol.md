@@ -525,6 +525,15 @@ carry out several dues. Or it answers `due_refused` (`room`, `id`,
 it has not fetched. A device not asked keeps the due, to judge the
 commit that carries it out.
 
+While someone talks, the server asks nobody to carry a due, and holds
+the commit of a device that joins with the GroupInfo, so that no change
+lands in the voice message. It lets them through when the voice message
+ends, or once it has gone on for the room's talk time limit, whichever
+comes first, the joins in the order they came. A server
+that does not hold them only costs the listeners audio, which keeping
+past epochs for a while covers (see
+[Voice messages](encryption.md#voice-messages)).
+
 What a `due` says, and what backs a removal it calls for:
 
 | Due | What backs it | What comes out |
