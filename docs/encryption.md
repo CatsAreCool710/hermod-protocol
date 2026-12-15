@@ -657,7 +657,18 @@ under a rule the channel's staff set and the members' devices enforce.
   joiner keeps). That device checks the key's signature against the
   device key in the joiner's place in the group, and that it names this
   room, this group and that device: the server can carry the key but
-  not make or change one. When the device joined is the carrier's own
+  not make or change one. It hands nothing, not even an empty bundle,
+  to a joiner that has not passed every check it runs on a join: a
+  ticket that checks out (not refused, and not made before a kick of
+  the account), the device on its account's newest signed list of
+  devices, and an identity key this account trusts for it. A joiner
+  that fails one is turned down (`bad_backing`) and taken out of the
+  group on that backing. One not checked yet waits on the carrier's
+  device until it is, and so does a verified member whose new keys the
+  user has not accepted, as their voice does: once the user accepts
+  them, the history is handed. A carrier that waits does not answer
+  the server, which asks again after 30 seconds. When the device joined
+  is the carrier's own
   word, not the key's: the epoch after the newest one it holds without
   that device. A key that names an earlier epoch is refused, so nobody
   is handed history from before their join by claiming an earlier one.
