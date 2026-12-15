@@ -417,9 +417,9 @@ async fn an_answer_is_never_taken_for_a_later_change() {
     server.catch_up(&mut kim);
     assert_eq!(kim.epoch(&room()), bo.epoch(&room()));
     let now = 1_000_000;
-    let mark = kim.seal_epoch_mark(&lobby(), now).unwrap();
+    let mark = kim.seal_epoch_mark(&lobby(), now, &[]).unwrap();
     assert_eq!(
-        bo.open_epoch_mark(&lobby(), &mark, now).unwrap().1,
+        bo.open_epoch_mark(&lobby(), &mark, now).unwrap().view,
         GroupView::Same
     );
     hears(&mut kim, &mut bo);
@@ -2078,16 +2078,17 @@ async fn members_given_different_changes_see_that_the_group_split() {
     let now = 1_000_000;
 
     // In the same group, each sees that the other is.
-    let mark = kim.seal_epoch_mark(&lobby(), now).unwrap();
+    let mark = kim.seal_epoch_mark(&lobby(), now, &[]).unwrap();
     assert!(Device::is_epoch_mark(&mark));
     assert!(!Device::is_epoch_mark(
         &kim.encrypt(&room(), b"a note").unwrap()
     ));
-    let (who, view, signed) = bo.open_epoch_mark(&lobby(), &mark, now + 7).unwrap();
-    assert_eq!(who.address, "kim@example.org");
-    assert_eq!(view, GroupView::Same);
+    let opened = bo.open_epoch_mark(&lobby(), &mark, now + 7).unwrap();
+    assert_eq!(opened.member.address, "kim@example.org");
+    assert_eq!(opened.view, GroupView::Same);
     // When it was signed, not when it was opened.
-    assert_eq!(signed, now);
+    assert_eq!(opened.at, now);
+    assert!(opened.heads.is_empty());
     // It names nobody and shows nothing to someone without the room's
     // key, and an old one, or one changed on the way, is not taken.
     assert!(!String::from_utf8_lossy(&mark).contains("example.org"));
@@ -2101,7 +2102,7 @@ async fn members_given_different_changes_see_that_the_group_split() {
     assert!(bo.open_epoch_mark(&lobby(), &bent, now).is_none());
     // Someone who is not in the group says nothing about it.
     let mut eve = accounts.device("eve@example.org").await;
-    assert!(eve.seal_epoch_mark(&lobby(), now).is_none());
+    assert!(eve.seal_epoch_mark(&lobby(), now, &[]).is_none());
 
     // A hostile server gives Kim one change for the epoch and Bo
     // another: Sam joins in what Kim sees, Ana in what Bo sees.
@@ -2129,19 +2130,19 @@ async fn members_given_different_changes_see_that_the_group_split() {
     // other why.
     let frame = kim.encrypt(&room(), b"opus frame").unwrap();
     assert!(bo.decrypt(&room(), &frame, |_| true).is_err());
-    let from_kim = kim.seal_epoch_mark(&lobby(), now).unwrap();
-    let from_bo = bo.seal_epoch_mark(&lobby(), now).unwrap();
+    let from_kim = kim.seal_epoch_mark(&lobby(), now, &[]).unwrap();
+    let from_bo = bo.seal_epoch_mark(&lobby(), now, &[]).unwrap();
     assert_eq!(
-        bo.open_epoch_mark(&lobby(), &from_kim, now).unwrap().1,
+        bo.open_epoch_mark(&lobby(), &from_kim, now).unwrap().view,
         GroupView::Split
     );
     assert_eq!(
-        kim.open_epoch_mark(&lobby(), &from_bo, now).unwrap().1,
+        kim.open_epoch_mark(&lobby(), &from_bo, now).unwrap().view,
         GroupView::Split
     );
     // A mark from the epoch before says nothing.
     assert_eq!(
-        kim.open_epoch_mark(&lobby(), &mark, now).unwrap().1,
+        kim.open_epoch_mark(&lobby(), &mark, now).unwrap().view,
         GroupView::OtherEpoch
     );
 }
@@ -3575,10 +3576,10 @@ async fn notes_and_epoch_marks_seal_to_padded_sizes() {
     assert!(kim.encrypt(&room(), &vec![1; most + 1]).is_err());
 
     // A mark signed at another time, of another epoch, is the same size.
-    let mark = kim.seal_epoch_mark(&lobby(), 1_000_000).unwrap();
+    let mark = kim.seal_epoch_mark(&lobby(), 1_000_000, &[]).unwrap();
     let c = join(&mut server, &mut accounts.device("rae@example.org").await);
     kim.apply(&lobby(), c.epoch, &c.commit).unwrap();
-    let later = kim.seal_epoch_mark(&lobby(), 9_999_999_999).unwrap();
+    let later = kim.seal_epoch_mark(&lobby(), 9_999_999_999, &[]).unwrap();
     assert_eq!(mark.len(), later.len());
 }
 
@@ -3601,4 +3602,54 @@ async fn commits_group_infos_and_trees_seal_to_padded_sizes() {
     }
     // And they open as they were.
     assert!(lobby().unwrap(&three.commit).unwrap().len() < 4096);
+}
+
+/// An epoch mark carries the newest heads of key logs its device has,
+/// under its signature: the server that knows a public channel's room key
+/// can open a mark and seal it again, and cannot change the heads in it.
+#[tokio::test(flavor = "multi_thread")]
+async fn epoch_marks_carry_key_log_heads_under_their_signature() {
+    let (mut accounts, mut server) = (Accounts::default(), Server::default());
+    let mut kim = started(&mut accounts, &mut server, "kim@example.org").await;
+    let mut bo = accounts.device("bo@example.org").await;
+    let c = join(&mut server, &mut bo);
+    kim.apply(&lobby(), c.epoch, &c.commit).unwrap();
+    let now = 1_000_000;
+    let head = |size| TreeHead {
+        domain: "example.org".into(),
+        size,
+        root: vec![size as u8; 32],
+        at: 5,
+        key: "k1".into(),
+        signature: vec![9; 64],
+    };
+    let heads: Vec<TreeHead> = (1..=10).map(head).collect();
+
+    // At most eight go, the first ones; they come back as sealed.
+    let mark = kim.seal_epoch_mark(&lobby(), now, &heads).unwrap();
+    let opened = bo.open_epoch_mark(&lobby(), &mark, now).unwrap();
+    assert_eq!(opened.heads, heads[..MAX_MARK_HEADS]);
+    // Eight heads make a mark of about 2 KiB.
+    let bare = kim.seal_epoch_mark(&lobby(), now, &[]).unwrap();
+    assert!(
+        mark.len() <= bare.len() + 2048,
+        "{} {}",
+        mark.len(),
+        bare.len()
+    );
+
+    // The server opens the mark with the room's key and changes a head.
+    let padded = lobby()
+        .unwrap_mark(mark.strip_prefix(EPOCH_MARK).unwrap())
+        .unwrap();
+    let mut json: serde_json::Value = serde_json::from_slice(unpad(&padded).unwrap()).unwrap();
+    json["heads"][0]["size"] = 99.into();
+    let mut bent = EPOCH_MARK.to_vec();
+    bent.extend(lobby().wrap_mark(&pad_note(&serde_json::to_vec(&json).unwrap()).unwrap()));
+    assert!(bo.open_epoch_mark(&lobby(), &bent, now).is_none());
+    // Nor can it add heads past eight.
+    json["heads"] = serde_json::to_value(&heads).unwrap();
+    let mut more = EPOCH_MARK.to_vec();
+    more.extend(lobby().wrap_mark(&pad_note(&serde_json::to_vec(&json).unwrap()).unwrap()));
+    assert!(bo.open_epoch_mark(&lobby(), &more, now).is_none());
 }

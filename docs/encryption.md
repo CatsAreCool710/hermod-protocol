@@ -171,6 +171,9 @@ and when its epoch changes:
 - a hash of that epoch's MLS epoch authenticator (RFC 9420, section
   8.7), which two members share only if every change reached them in the
   same order;
+- the newest heads of key logs the device has, at most 8
+  (`MAX_MARK_HEADS`), for the members to compare
+  ([split views](#key-transparency));
 - the time, and the device's signature over all of it and the room.
 
 The mark is sealed with the room's key, not the epoch's, because the

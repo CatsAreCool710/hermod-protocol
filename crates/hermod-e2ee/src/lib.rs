@@ -68,6 +68,7 @@ use ed25519_dalek::{Signer, SigningKey};
 pub use handoff::{OpenedBundle, SealedBundle};
 use hermod_proto::DeviceCert;
 use hermod_proto::due::{Backing, CommitBacking, Due, DueRefusal, SignedLeave};
+use hermod_proto::keylog::{MAX_MARK_HEADS, TreeHead};
 use openmls::prelude::tls_codec::{Deserialize as _, Serialize as _};
 use openmls::prelude::*;
 use openmls_basic_credential::SignatureKeyPair;
@@ -1808,12 +1809,24 @@ struct EpochMark {
     /// The signing key of the device that made it.
     #[serde(with = "serde_with::As::<hermod_proto::B64>")]
     device_key: Vec<u8>,
+    /// The newest heads of key logs the device has, at most
+    /// [`MAX_MARK_HEADS`]: for the members to compare with theirs, so a
+    /// server that shows two people two logs is found out.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    heads: Vec<TreeHead>,
     #[serde(with = "serde_with::As::<hermod_proto::B64>")]
     signature: Vec<u8>,
 }
 
 impl EpochMark {
-    fn signed_message(room: &str, epoch: u64, authenticator: &[u8], at: u64) -> Vec<u8> {
+    fn signed_message(
+        room: &str,
+        epoch: u64,
+        authenticator: &[u8],
+        at: u64,
+        heads: &[TreeHead],
+    ) -> Vec<u8> {
+        let heads = serde_json::to_vec(heads).unwrap_or_default();
         hermod_proto::keys::signed(
             "epoch mark",
             &[
@@ -1821,9 +1834,24 @@ impl EpochMark {
                 &epoch.to_be_bytes(),
                 authenticator,
                 &at.to_be_bytes(),
+                &heads,
             ],
         )
     }
+}
+
+/// Another member's epoch mark, opened ([`Device::open_epoch_mark`]).
+#[derive(Debug, Clone)]
+pub struct OpenedMark {
+    /// The member whose device made it.
+    pub member: Member,
+    /// What it says of the group, against this device's.
+    pub view: GroupView,
+    /// When it was signed, by that device's clock, seconds since 1970.
+    pub at: u64,
+    /// The newest heads of key logs that device has. Checked by nobody
+    /// yet: each is a server's word, to check against its keys.
+    pub heads: Vec<TreeHead>,
 }
 
 /// What another member's epoch mark says, against this device's own
@@ -2549,12 +2577,27 @@ impl Device {
     /// 1970) and sealed with the room's key, not the epoch's: members
     /// whose groups went different ways no longer share an epoch's keys,
     /// and they are the ones who must read it.
-    pub fn seal_epoch_mark(&mut self, key: &RoomKey, at: u64) -> Option<Vec<u8>> {
+    ///
+    /// With it go `heads`, the newest heads of key logs this device has,
+    /// at most [`MAX_MARK_HEADS`]; more are left out.
+    pub fn seal_epoch_mark(
+        &mut self,
+        key: &RoomKey,
+        at: u64,
+        heads: &[TreeHead],
+    ) -> Option<Vec<u8>> {
         let room = key.id();
         let (epoch, authenticator) = self.epoch_view(&room)?;
+        let heads = heads[..heads.len().min(MAX_MARK_HEADS)].to_vec();
         let signature = self
             .device_key
-            .sign(&EpochMark::signed_message(&room, epoch, &authenticator, at))
+            .sign(&EpochMark::signed_message(
+                &room,
+                epoch,
+                &authenticator,
+                at,
+                &heads,
+            ))
             .to_bytes()
             .to_vec();
         let mark = EpochMark {
@@ -2562,6 +2605,7 @@ impl Device {
             authenticator: authenticator.to_vec(),
             at,
             device_key: self.device_key(),
+            heads,
             signature,
         };
         let mut sealed = EPOCH_MARK.to_vec();
@@ -2578,9 +2622,11 @@ impl Device {
 
     /// Opens another member's epoch mark, at `now` (seconds since 1970):
     /// who made it, whether they see the same group as this device
-    /// does, and when they signed it, by their clock. `None` for one that
-    /// does not open, is not signed by a member of the group as this
-    /// device has it, or is older than [`EPOCH_MARK_SECONDS`].
+    /// does, when they signed it, by their clock, and the heads of key
+    /// logs they have. `None` for one that does not open, is not signed
+    /// by a member of the group as this device has it, is older than
+    /// [`EPOCH_MARK_SECONDS`], or carries more than [`MAX_MARK_HEADS`]
+    /// heads.
     ///
     /// A mark for another group is a claim that this device cannot
     /// check: it is not in that group. What it can check is the reverse.
@@ -2588,23 +2634,19 @@ impl Device {
     /// (RFC 9420, section 6.1), so one that opens here with the keys of
     /// this device's epoch, signed after the mark, shows that its sender
     /// is in this group, and that the mark was false.
-    pub fn open_epoch_mark(
-        &mut self,
-        key: &RoomKey,
-        data: &[u8],
-        now: u64,
-    ) -> Option<(Member, GroupView, u64)> {
+    pub fn open_epoch_mark(&mut self, key: &RoomKey, data: &[u8], now: u64) -> Option<OpenedMark> {
         let room = key.id();
         let padded = key.unwrap_mark(data.strip_prefix(EPOCH_MARK)?).ok()?;
         let mark: EpochMark = serde_json::from_slice(unpad(&padded)?).ok()?;
-        if mark.at.abs_diff(now) > EPOCH_MARK_SECONDS {
+        if mark.at.abs_diff(now) > EPOCH_MARK_SECONDS || mark.heads.len() > MAX_MARK_HEADS {
             return None;
         }
         let member = self
             .members(&room)
             .into_iter()
             .find(|m| m.device_key == mark.device_key)?;
-        let message = EpochMark::signed_message(&room, mark.epoch, &mark.authenticator, mark.at);
+        let message =
+            EpochMark::signed_message(&room, mark.epoch, &mark.authenticator, mark.at, &mark.heads);
         if !hermod_proto::keys::verify(&member.device_key, &message, &mark.signature) {
             return None;
         }
@@ -2616,7 +2658,12 @@ impl Device {
         } else {
             GroupView::Split
         };
-        Some((member, view, mark.at))
+        Some(OpenedMark {
+            member,
+            view,
+            at: mark.at,
+            heads: mark.heads,
+        })
     }
 
     /// The epoch this device is in and the hash of its authenticator.
