@@ -3440,7 +3440,9 @@ pub enum RoomRequest {
         room: String,
         action: due::SignedChannelAction,
     },
-    /// Leave a sealed note in an account's inbox.
+    /// Leave a sealed note in an account's inbox. Every inbox note is
+    /// padded to exactly [`MAX_NOTE`] bytes, so the server refuses one
+    /// of any other size.
     Deliver {
         to: String,
         #[serde(with = "serde_with::As::<crate::B64>")]

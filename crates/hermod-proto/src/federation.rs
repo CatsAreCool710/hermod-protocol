@@ -410,7 +410,8 @@ pub struct Note {
     pub to: String,
     /// The sender's address, on the sending server.
     pub from: String,
-    /// The sealed note, at most [`crate::MAX_NOTE`] bytes.
+    /// The sealed note, exactly [`crate::MAX_NOTE`] bytes: every inbox
+    /// note is padded to that size.
     #[serde(with = "serde_with::As::<crate::B64>")]
     pub data: Vec<u8>,
 }

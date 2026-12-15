@@ -53,6 +53,11 @@ calls it a turn (`turn`), and its id a turn id.
   first and zeros after. A note too long to fit in a room post once
   padded and sealed (4,096 bytes) is not sealed. A note that opens but
   is not padded so is not taken.
+  Every note left in an inbox (an invitation, a contact request, a
+  report to a channel's staff, a declined request to join) is padded so
+  that, sealed, it is exactly 4,096 bytes, and servers refuse one of
+  any other size. So an invitation to a channel looks like a contact
+  request, and a channel's name does not show in its length.
 - **Signatures** outside MLS are Ed25519: device certificates, device
   lists, channel staff lists and rules, staff actions, invitations and
   room proofs. Each is made over a structure built like MLS's

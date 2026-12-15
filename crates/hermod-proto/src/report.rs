@@ -290,9 +290,10 @@ impl std::fmt::Debug for NewReport {
 pub const CHANNEL_REPORT: &str = "channel_report";
 
 /// Largest [`ChannelReport`] as JSON, in bytes: what fits in one sealed
-/// inbox note ([`crate::MAX_NOTE`]) once it is sealed (an anonymous
-/// box adds a 32-byte key and a 16-byte tag).
-pub const MAX_CHANNEL_REPORT: usize = crate::MAX_NOTE - 48;
+/// inbox note ([`crate::MAX_NOTE`]) once it is padded (its length, 4
+/// bytes) and sealed (an anonymous box adds a 32-byte key and a 16-byte
+/// tag).
+pub const MAX_CHANNEL_REPORT: usize = crate::MAX_NOTE - 52;
 
 /// A report as it goes to a channel's staff: the same words its reporter
 /// read before sending, sealed to each staff member's inbox key like an

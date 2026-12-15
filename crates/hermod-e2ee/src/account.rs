@@ -400,10 +400,15 @@ impl AccountSecret {
             request: request.cloned(),
             signature: to_b64(&signature),
         };
-        let key =
-            BoxPublic::from_slice(&their_keys.inbox_key).map_err(|_| anyhow!("bad inbox key"))?;
-        key.seal(&mut rand::rngs::OsRng, &serde_json::to_vec(&invite)?)
-            .map_err(|_| anyhow!("could not seal the invitation"))
+        seal_to_inbox(&their_keys.inbox_key, &serde_json::to_vec(&invite)?)
+    }
+
+    /// Opens a note sealed to this account's inbox ([`seal_to_inbox`]):
+    /// what it holds, its padding taken off. `None` for one that is not
+    /// sealed to this account, or not padded so.
+    fn open_inbox(&self, sealed: &[u8]) -> Option<Zeroizing<Vec<u8>>> {
+        let plain = Zeroizing::new(self.inbox().unseal(sealed).ok()?);
+        Some(Zeroizing::new(crate::unpad(&plain)?.to_vec()))
     }
 
     /// Opens a report to a channel's staff from the inbox
@@ -414,7 +419,7 @@ impl AccountSecret {
         &self,
         sealed: &[u8],
     ) -> Option<hermod_proto::report::ChannelReport> {
-        let plain = Zeroizing::new(self.inbox().unseal(sealed).ok()?);
+        let plain = self.open_inbox(sealed)?;
         hermod_proto::report::ChannelReport::from_bytes(&plain)
     }
 
@@ -423,7 +428,7 @@ impl AccountSecret {
     /// not sealed to this account or is not such a note. Nothing in it
     /// is signed: the app takes it only for a request it still waits on.
     pub fn open_join_declined(&self, sealed: &[u8]) -> Option<hermod_proto::JoinDeclined> {
-        let plain = Zeroizing::new(self.inbox().unseal(sealed).ok()?);
+        let plain = self.open_inbox(sealed)?;
         hermod_proto::JoinDeclined::from_bytes(&plain)
     }
 
@@ -434,11 +439,9 @@ impl AccountSecret {
     /// sender's (`from`) is for the caller to check, against the directory
     /// or the key it knows for that contact.
     pub fn open_invite(&self, me: &str, sealed: &[u8]) -> anyhow::Result<Invite> {
-        let plain = Zeroizing::new(
-            self.inbox()
-                .unseal(sealed)
-                .map_err(|_| anyhow!("not sealed to this account"))?,
-        );
+        let plain = self
+            .open_inbox(sealed)
+            .ok_or_else(|| anyhow!("not sealed to this account"))?;
         let invite: Invite = serde_json::from_slice(&plain)?;
         if !hermod_proto::same_address(&invite.to, me) {
             bail!("an invitation for someone else");
@@ -614,9 +617,7 @@ pub fn seal_channel_report(
     let bytes = report
         .to_bytes()
         .ok_or_else(|| anyhow!("the report is too large for one note"))?;
-    let key = BoxPublic::from_slice(&their_keys.inbox_key).map_err(|_| anyhow!("bad inbox key"))?;
-    key.seal(&mut rand::rngs::OsRng, &bytes)
-        .map_err(|_| anyhow!("could not seal the report"))
+    seal_to_inbox(&their_keys.inbox_key, &bytes)
 }
 
 /// Seals the note that tells an account, whose published keys are
@@ -630,8 +631,25 @@ pub fn seal_join_declined(
     if !their_keys.verify() {
         bail!("the account's published keys do not check out");
     }
-    let key = BoxPublic::from_slice(&their_keys.inbox_key).map_err(|_| anyhow!("bad inbox key"))?;
-    key.seal(&mut rand::rngs::OsRng, &note.to_bytes())
+    seal_to_inbox(&their_keys.inbox_key, &note.to_bytes())
+}
+
+/// What sealing to an inbox adds: an anonymous box's 32-byte key and
+/// 16-byte tag.
+const INBOX_SEAL_BYTES: usize = 48;
+
+/// Seals `plain` to an account's inbox key, padded so that every inbox
+/// note is [`hermod_proto::MAX_NOTE`] bytes, whatever it is: an
+/// invitation, a contact request, a report or a declined request all
+/// look the same, and a channel's name does not show in its length.
+pub(crate) fn seal_to_inbox(inbox_key: &[u8], plain: &[u8]) -> anyhow::Result<Vec<u8>> {
+    let size = hermod_proto::MAX_NOTE - INBOX_SEAL_BYTES;
+    if plain.len() + 4 > size {
+        bail!("a note of {} bytes is too large for an inbox", plain.len());
+    }
+    let key = BoxPublic::from_slice(inbox_key).map_err(|_| anyhow!("bad inbox key"))?;
+    let padded = Zeroizing::new(crate::padded_to(plain, size));
+    key.seal(&mut rand::rngs::OsRng, &padded)
         .map_err(|_| anyhow!("could not seal the note"))
 }
 
@@ -968,18 +986,64 @@ mod tests {
 
         // The hub is signed: changed on the way, the invitation is void.
         let mut changed: Invite =
-            serde_json::from_slice(&sam.inbox().unseal(&invite(false, "c.example")).unwrap())
-                .unwrap();
+            serde_json::from_slice(&sam.open_inbox(&invite(false, "c.example")).unwrap()).unwrap();
         changed.hub = "d.example".into();
-        let sealed = BoxPublic::from_slice(&sam.identity_info().inbox_key)
-            .unwrap()
-            .seal(
-                &mut rand::rngs::OsRng,
-                &serde_json::to_vec(&changed).unwrap(),
-            )
-            .unwrap();
+        let sealed = seal_to_inbox(
+            &sam.identity_info().inbox_key,
+            &serde_json::to_vec(&changed).unwrap(),
+        )
+        .unwrap();
         let error = sam.open_invite("sam@b.example", &sealed).unwrap_err();
         assert!(error.to_string().contains("signature"), "{error}");
+    }
+
+    #[test]
+    fn every_inbox_note_seals_to_one_size() {
+        let kim = AccountSecret::generate();
+        let sam = AccountSecret::generate();
+        let room = random32();
+        let invite = |channel: Option<&str>| {
+            kim.invite(
+                "kim@a.example",
+                "sam@a.example",
+                &sam.identity_info(),
+                &room,
+                "a.example",
+                channel,
+                None,
+                None,
+                None,
+                None,
+            )
+            .unwrap()
+        };
+        let to_talk = invite(None);
+        let to_a_channel = invite(Some(&"A long channel name ".repeat(3)));
+        let declined = seal_join_declined(
+            &sam.identity_info(),
+            &hermod_proto::JoinDeclined::new(
+                "a.example",
+                "General",
+                hermod_proto::RequestToken::random(),
+            ),
+        )
+        .unwrap();
+        for note in [&to_talk, &to_a_channel, &declined] {
+            assert_eq!(note.len(), hermod_proto::MAX_NOTE);
+        }
+        assert_eq!(
+            sam.open_invite("sam@a.example", &to_a_channel)
+                .unwrap()
+                .channel
+                .as_deref(),
+            Some(&*"A long channel name ".repeat(3))
+        );
+        // One that was sealed unpadded does not open.
+        let unpadded = BoxPublic::from_slice(&sam.identity_info().inbox_key)
+            .unwrap()
+            .seal(&mut rand::rngs::OsRng, b"{}")
+            .unwrap();
+        assert!(sam.open_inbox(&unpadded).is_none());
     }
 
     #[test]
@@ -1003,13 +1067,11 @@ mod tests {
             .unwrap();
         let mut invite = sam.open_invite("sam@a.example", &sealed).unwrap();
         invite.profile = Some(ProfileShare::generate(2));
-        let sealed = BoxPublic::from_slice(&sam.identity_info().inbox_key)
-            .unwrap()
-            .seal(
-                &mut rand::rngs::OsRng,
-                &serde_json::to_vec(&invite).unwrap(),
-            )
-            .unwrap();
+        let sealed = seal_to_inbox(
+            &sam.identity_info().inbox_key,
+            &serde_json::to_vec(&invite).unwrap(),
+        )
+        .unwrap();
         assert!(sam.open_invite("sam@a.example", &sealed).is_err());
     }
 
@@ -1049,13 +1111,11 @@ mod tests {
             request: None,
             signature: to_b64(&signature),
         };
-        let sealed = BoxPublic::from_slice(&sam.identity_info().inbox_key)
-            .unwrap()
-            .seal(
-                &mut rand::rngs::OsRng,
-                &serde_json::to_vec(&invite).unwrap(),
-            )
-            .unwrap();
+        let sealed = seal_to_inbox(
+            &sam.identity_info().inbox_key,
+            &serde_json::to_vec(&invite).unwrap(),
+        )
+        .unwrap();
         assert!(sam.open_invite("sam@a.example", &sealed).is_err());
         // And its Debug gives no key away.
         let shown = format!("{invite:?}");
@@ -1227,7 +1287,7 @@ mod tests {
             at: 200,
         };
         let sealed = seal_channel_report(&sam.identity_info(), &report).unwrap();
-        assert!(sealed.len() <= hermod_proto::MAX_NOTE);
+        assert_eq!(sealed.len(), hermod_proto::MAX_NOTE);
         assert_eq!(sam.open_channel_report(&sealed), Some(report.clone()));
         // A declined request to join is its own kind of note: only the
         // one it is for opens it, and it reads as nothing else.
@@ -1245,9 +1305,9 @@ mod tests {
         // Nobody else opens it, and it does not read as an invitation.
         assert_eq!(kim.open_channel_report(&sealed), None);
         assert!(sam.open_invite("sam@a.example", &sealed).is_err());
-        // What is sealed is the report alone: no signature, no key of
-        // its sender, nothing that names who sealed it.
-        let plain = sam.inbox().unseal(&sealed).unwrap();
+        // What is sealed is the report alone, and padding: no signature,
+        // no key of its sender, nothing that names who sealed it.
+        let plain = sam.open_inbox(&sealed).unwrap().to_vec();
         assert_eq!(plain, report.to_bytes().unwrap());
         let json = String::from_utf8(plain).unwrap();
         assert!(

@@ -150,7 +150,7 @@ How to read the tables:
 | `revoke_tickets` | `room`, `signature` (bytes) | Answer: `tickets_revoked`. |
 | `keep_guest` | `room`, `action` | Makes a guest a member whose time does not end. `action` is a `SignedChannelAction` of kind `keep_guest`. Answer: `passes`. |
 | `clear_listener` | `room`, `action` | Forgets that the account joined with a listen-only ticket. `action` is a `SignedChannelAction` of kind `clear_listener`. Answer: `passes`. |
-| `deliver` | `to`, `data` (bytes) | Leaves a sealed note in an account's inbox. Answer: `delivered`. |
+| `deliver` | `to`, `data` (bytes) | Leaves a sealed note in an account's inbox. Every inbox note is padded to exactly 4,096 bytes (`MAX_NOTE`), and the server refuses one of any other size. Answer: `delivered`. |
 | `open` | `room`, optional `hub`, optional `at`, `auth_key` (bytes), `proof` (bytes), optional `watch`, optional `accept`, optional `keep` | Opens a room. `proof` is the server's challenge, signed with the room's auth key. `hub` and `at` are for a room that another server hosts. `watch` is this device's push watch. `accept` is what the device signed to join with a join ticket (`JoinAccept`). `keep` is the most history this device keeps (a `Retention`): history handed to it as a joiner is no more. Answer: `opened`, or `banned`, `restricted`, `channel_suspended`, `channel_full`, `ticket_refused`, `guest_ended` or `unreachable`. |
 | `leave` | `room` | Stops following a room. There is no answer. |
 | `leave_channel` | `room`, optional `leave` | Leaves the channel for good. `leave` is the `SignedLeave` of the device's place in the group. There is no answer. |

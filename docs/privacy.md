@@ -444,7 +444,9 @@ report is passed on.
 - The size of what each device sends, padded: text to steps of 256
   bytes; notes (talking, presence, status and nudges) and epoch marks to
   256 bytes, or past that to steps of 1 KiB. So it does not learn the
-  length of a status message, or which kind of note it is.
+  length of a status message, or which kind of note it is. Every note
+  left in an inbox is 4,096 bytes, so it cannot tell an invitation to a
+  channel from a contact request, or a report, by its size.
 - When a device changes a group: joins, takes a device out, or renews its
   own keys. In a public channel, whose room key it can work out, also
   which devices of which accounts are in the group.
