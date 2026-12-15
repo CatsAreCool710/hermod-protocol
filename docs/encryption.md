@@ -59,7 +59,11 @@ calls it a turn (`turn`), and its id a turn id.
   any other size. So an invitation to a channel looks like a contact
   request, and a channel's name does not show in its length.
   The vault is padded to a multiple of 16 KiB, so its size says little
-  of how many contacts and channels it holds.
+  of how many contacts and channels it holds. Commits, GroupInfos and
+  ratchet trees are padded to the next power of two, at least 4 KiB,
+  within what the server takes, so their size says only roughly how
+  many devices are in a group. Epoch marks are sealed with a binding of
+  their own, so a mark never opens as a commit.
 - **Signatures** outside MLS are Ed25519: device certificates, device
   lists, channel staff lists and rules, staff actions, invitations and
   room proofs. Each is made over a structure built like MLS's

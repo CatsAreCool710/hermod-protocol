@@ -3057,13 +3057,14 @@ async fn a_large_group_is_joined_with_its_tree_apart() {
         .tls_serialize_detached()
         .unwrap();
     assert!(whole.len() > hermod_proto::MAX_GROUP_MESSAGE);
-    assert!(info.len() < 1024, "{}", info.len());
+    // Without it, the GroupInfo is small: padded to the least size.
+    assert_eq!(info.len(), 4096 + 40);
     assert!(tree.len() <= hermod_proto::MAX_TREE);
 
     let mut bo = accounts.device("bo@example.org").await;
     let c = bo.join(&lobby(), epoch, &info, &tree, &[]).unwrap();
     assert!(c.commit.len() <= hermod_proto::MAX_GROUP_MESSAGE);
-    assert!(c.group_info.len() < 1024);
+    assert_eq!(c.group_info.len(), 4096 + 40);
     assert!(c.tree.len() <= hermod_proto::MAX_TREE);
     bo.accepted(&room(), epoch + 1).unwrap();
     // A member takes the join, and the two hear each other.
@@ -3567,4 +3568,25 @@ async fn notes_and_epoch_marks_seal_to_padded_sizes() {
     kim.apply(&lobby(), c.epoch, &c.commit).unwrap();
     let later = kim.seal_epoch_mark(&lobby(), 9_999_999_999).unwrap();
     assert_eq!(mark.len(), later.len());
+}
+
+/// Commits, GroupInfos and trees of groups of different sizes seal to
+/// one size, the next power of two and at least 4 KiB, so their size
+/// says little of how many devices are in a group.
+#[tokio::test(flavor = "multi_thread")]
+async fn commits_group_infos_and_trees_seal_to_padded_sizes() {
+    let (mut accounts, mut server) = (Accounts::default(), Server::default());
+    let mut kim = started(&mut accounts, &mut server, "kim@example.org").await;
+    let mut bo = accounts.device("bo@example.org").await;
+    let two = join(&mut server, &mut bo);
+    server.catch_up(&mut kim);
+    let mut rae = accounts.device("rae@example.org").await;
+    let three = join(&mut server, &mut rae);
+    for c in [&two, &three] {
+        assert_eq!(c.commit.len(), 4096 + 40);
+        assert_eq!(c.group_info.len(), 4096 + 40);
+        assert_eq!(c.tree.len(), 4096 + 40);
+    }
+    // And they open as they were.
+    assert!(lobby().unwrap(&three.commit).unwrap().len() < 4096);
 }

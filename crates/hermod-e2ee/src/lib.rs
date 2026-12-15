@@ -2563,7 +2563,7 @@ impl Device {
         };
         let mut sealed = EPOCH_MARK.to_vec();
         let padded = pad_note(&serde_json::to_vec(&mark).ok()?).ok()?;
-        sealed.extend(key.wrap(&padded));
+        sealed.extend(key.wrap_mark(&padded));
         Some(sealed)
     }
 
@@ -2592,7 +2592,7 @@ impl Device {
         now: u64,
     ) -> Option<(Member, GroupView, u64)> {
         let room = key.id();
-        let padded = key.unwrap(data.strip_prefix(EPOCH_MARK)?).ok()?;
+        let padded = key.unwrap_mark(data.strip_prefix(EPOCH_MARK)?).ok()?;
         let mark: EpochMark = serde_json::from_slice(unpad(&padded)?).ok()?;
         if mark.at.abs_diff(now) > EPOCH_MARK_SECONDS {
             return None;

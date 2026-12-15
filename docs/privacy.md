@@ -448,7 +448,10 @@ report is passed on.
   left in an inbox is 4,096 bytes, so it cannot tell an invitation to a
   channel from a contact request, or a report, by its size. The vault
   is padded to steps of 16 KiB, so its size says only roughly how many
-  contacts and channels an account has.
+  contacts and channels an account has. Commits, GroupInfos and ratchet
+  trees are padded to the next power of two, at least 4 KiB, so in an
+  invite-only channel their size says only roughly how many devices
+  are in it.
 - When a device changes a group: joins, takes a device out, or renews its
   own keys. In a public channel, whose room key it can work out, also
   which devices of which accounts are in the group.
