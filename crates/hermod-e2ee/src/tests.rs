@@ -596,6 +596,35 @@ async fn three_changes_during_a_voice_message_lose_no_frame() {
     }
 }
 
+/// A talker that took in a change before a listener did seals in the
+/// epoch after the listener's: the listener's device can tell, so the
+/// app keeps the frame until it has taken in the change, and then it
+/// opens. Frames of the epoch it is in, or of another, are not ahead.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_frame_of_the_next_epoch_is_known_for_one_and_opens_after_the_change() {
+    let (mut accounts, mut server) = (Accounts::default(), Server::default());
+    let mut kim = started(&mut accounts, &mut server, "kim@example.org").await;
+    let mut bo = accounts.device("bo@example.org").await;
+    join(&mut server, &mut bo);
+    server.catch_up(&mut kim);
+    let turn = new_turn();
+    let now = kim.encrypt_audio(&room(), &turn, b"now").unwrap();
+    assert!(!bo.audio_ahead(&room(), &now));
+    renewed(&mut server, &mut kim);
+    let next = kim.encrypt_audio(&room(), &turn, b"next").unwrap();
+    assert!(bo.audio_ahead(&room(), &next));
+    assert!(bo.decrypt_audio(&room(), &turn, &next, |_| true).is_err());
+    renewed(&mut server, &mut kim);
+    let after = kim.encrypt_audio(&room(), &turn, b"after").unwrap();
+    assert!(
+        !bo.audio_ahead(&room(), &after),
+        "two epochs on is not the next"
+    );
+    server.catch_up(&mut bo);
+    let opened = bo.decrypt_audio(&room(), &turn, &next, |_| true).unwrap();
+    assert_eq!(opened.payload, b"next");
+}
+
 /// A frame of an epoch this device moved past opens for
 /// `PAST_EPOCH_SECONDS` after it moved on, not a second more.
 #[tokio::test(flavor = "multi_thread")]

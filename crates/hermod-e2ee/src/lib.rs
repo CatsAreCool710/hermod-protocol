@@ -3693,6 +3693,21 @@ impl Device {
         self.open_frame(room, Kind::Audio, &audio_binding(turn), data, accept)
     }
 
+    /// Whether an audio frame for the room was sealed in the epoch after
+    /// the one this device is in: by a talker that took in a change to
+    /// the group before this device did. Over federation the audio and
+    /// the change come different ways, so the first frames of the new
+    /// epoch can come first. The app keeps such a frame a moment and
+    /// opens it once it has taken in the change.
+    pub fn audio_ahead(&mut self, room: &str, data: &[u8]) -> bool {
+        let Some(lsb) = frame_epoch(data) else {
+            return false;
+        };
+        self.group(room)
+            .filter(|g| g.mls.is_active())
+            .is_some_and(|g| (g.mls.epoch().as_u64().wrapping_add(1) & 0xff) as u8 == lsb)
+    }
+
     /// Seals a text message for the room as an MLS application message
     /// (RFC 9420 section 6.3): encrypted with a key used once, signed by
     /// this device's place in the group, padded, and with the sender
