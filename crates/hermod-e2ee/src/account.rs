@@ -49,6 +49,22 @@ pub(crate) const SEAL_BYTES: usize = 40;
 /// The vault is padded to a multiple of this many bytes.
 const VAULT_STEP: usize = 16 * 1024;
 
+/// The read marks are padded to a multiple of this many bytes.
+const MARKS_STEP: usize = 1024;
+
+/// `plaintext` with its length, padded to a multiple of `step` and, while
+/// it fits, to no more than `most` sealed bytes.
+fn padded_in_steps(plaintext: &[u8], step: usize, most: usize) -> Zeroizing<Vec<u8>> {
+    let most = most - SEAL_BYTES;
+    let len = plaintext.len().saturating_add(4);
+    let size = if len <= most {
+        (len.div_ceil(step) * step).min(most)
+    } else {
+        len
+    };
+    Zeroizing::new(crate::padded_to(plaintext, size))
+}
+
 /// Seals with XChaCha20-Poly1305 under a random nonce, which goes in front.
 pub(crate) fn seal(key: &[u8; 32], aad: &[u8], plaintext: &[u8]) -> Vec<u8> {
     let mut nonce = [0u8; 24];
@@ -118,6 +134,10 @@ impl AccountSecret {
 
     fn vault_key(&self) -> Zeroizing<[u8; 32]> {
         derive(&self.0, "hermod vault key v1")
+    }
+
+    fn marks_key(&self) -> Zeroizing<[u8; 32]> {
+        derive(&self.0, "hermod read marks key v1")
     }
 
     /// The public identity key.
@@ -354,15 +374,27 @@ impl AccountSecret {
     /// channels it holds. One too large for the server
     /// ([`hermod_proto::MAX_VAULT`]) the server refuses.
     pub fn seal_vault(&self, plaintext: &[u8]) -> Vec<u8> {
-        let most = hermod_proto::MAX_VAULT - SEAL_BYTES;
-        let len = plaintext.len().saturating_add(4);
-        let size = if len <= most {
-            (len.div_ceil(VAULT_STEP) * VAULT_STEP).min(most)
-        } else {
-            len
-        };
-        let padded = Zeroizing::new(crate::padded_to(plaintext, size));
+        let padded = padded_in_steps(plaintext, VAULT_STEP, hermod_proto::MAX_VAULT);
         seal(&self.vault_key(), b"hermod vault v1", &padded)
+    }
+
+    /// Seals the account's read marks for its devices, with a key of
+    /// their own, padded to a step of [`MARKS_STEP`] so their size says
+    /// little of how many conversations they cover. Marks too large for
+    /// the server ([`hermod_proto::MAX_MARKS`]) the server refuses.
+    pub fn seal_marks(&self, plaintext: &[u8]) -> Vec<u8> {
+        let padded = padded_in_steps(plaintext, MARKS_STEP, hermod_proto::MAX_MARKS);
+        seal(&self.marks_key(), b"hermod read marks v1", &padded)
+    }
+
+    pub fn open_marks(&self, sealed: &[u8]) -> anyhow::Result<Vec<u8>> {
+        let padded = Zeroizing::new(
+            open(&self.marks_key(), b"hermod read marks v1", sealed)
+                .map_err(|_| anyhow!("the read marks do not open with this account's key"))?,
+        );
+        crate::unpad(&padded)
+            .map(<[u8]>::to_vec)
+            .ok_or_else(|| anyhow!("the read marks are not padded as they should be"))
     }
 
     pub fn open_vault(&self, sealed: &[u8]) -> anyhow::Result<Vec<u8>> {
@@ -1391,5 +1423,29 @@ mod tests {
         // One sealed unpadded does not open.
         let unpadded = seal(&kim.vault_key(), b"hermod vault v1", b"{}");
         assert!(kim.open_vault(&unpadded).is_err());
+    }
+
+    #[test]
+    fn read_marks_seal_apart_from_the_vault() {
+        let kim = AccountSecret::generate();
+        let marks = kim.seal_marks(b"marks");
+        assert_eq!(kim.open_marks(&marks).unwrap(), b"marks");
+        assert!(AccountSecret::generate().open_marks(&marks).is_err());
+        // Neither opens as the other.
+        assert!(kim.open_vault(&marks).is_err());
+        assert!(kim.open_marks(&kim.seal_vault(b"marks")).is_err());
+        // Padded in steps of 1 KiB.
+        assert_eq!(marks.len(), MARKS_STEP + SEAL_BYTES);
+        assert_eq!(kim.seal_marks(&[b'm'; 1000]).len(), marks.len());
+        assert_eq!(
+            kim.seal_marks(&[b'm'; MARKS_STEP]).len(),
+            2 * MARKS_STEP + SEAL_BYTES
+        );
+        // The largest the server takes stays within it.
+        let most = kim.seal_marks(&vec![b'm'; hermod_proto::MAX_MARKS - SEAL_BYTES - 4]);
+        assert_eq!(most.len(), hermod_proto::MAX_MARKS);
+        assert!(
+            kim.seal_marks(&vec![b'm'; hermod_proto::MAX_MARKS]).len() > hermod_proto::MAX_MARKS
+        );
     }
 }

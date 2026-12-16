@@ -59,7 +59,10 @@ calls it a turn (`turn`), and its id a turn id.
   any other size. So an invitation to a channel looks like a contact
   request, and a channel's name does not show in its length.
   The vault is padded to a multiple of 16 KiB, so its size says little
-  of how many contacts and channels it holds. Commits, GroupInfos and
+  of how many contacts and channels it holds. The read marks are sealed
+  with a key of their own, made from the account secret apart from the
+  vault's, so neither opens as the other, and padded to a multiple of
+  1 KiB. Commits, GroupInfos and
   ratchet trees are padded to the next power of two, at least 4 KiB,
   within what the server takes, so their size says only roughly how
   many devices are in a group. Epoch marks are sealed with a binding of

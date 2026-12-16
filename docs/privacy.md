@@ -18,6 +18,7 @@ encrypts talk](encryption.md) covers the encryption itself.
 | Each device that stays logged in: a hash of its token, the name it gave, when it logged in and when it was last used, and its push endpoint if it asked for notifications about the inbox | So you can see your devices and log one out, and to wake a device for the inbox. |
 | Each account's public identity key, its devices' certificates and its signed device list | So others can find a person's devices and check them. The list is kept as the account signed it; the server cannot change it. |
 | Each account's vault: one encrypted blob | Contacts, channels, the keys and join tickets of invite-only channels, verification, status, display name, profile key, and each conversation's **Mute notifications**, **Mute voice**, volume, pin and read-aloud settings. It also holds whom your devices turned down in each invite-only channel: the accounts whose join they refused, each by address and identity key, up to 256 for a channel, until the account is out of the channel's encrypted group. So a refused account stays out after a device reconnects. Only the account's own devices can read the vault. |
+| Each account's read marks: one encrypted blob, its version and when it was last saved | How far the account has read and heard each conversation, so that what you read or hear on one device is not unread or missed on the others. Only the account's devices can read them: the server cannot tell which conversations or items they cover, how many were read, or that something was marked unread. It sees their size, rounded up to 1 KiB, how often they are saved, and which connection saved them. They are deleted with the account. |
 | Each account's profile: one sealed blob | The display name and status message, sealed with the account's profile key, which only its contacts and the members of its conversations get. The server hands it out with the account's keys but cannot open it. It sees when it changes, and its size, rounded up to 512 bytes. |
 | Each account's recovery copy: the account secret sealed with the recovery key | To get back in without another device. The server cannot open it. |
 | Each account's inbox: sealed notes, for up to 30 days | Contact requests and channel invitations. The server sees who sent them, not what they say. For a note from another server, it keeps that server's domain with the note, so the notes can go when its operator blocks that server. |
@@ -354,6 +355,16 @@ report is passed on.
   and when and for how long someone talks. Who leaves an invitation or
   contact request for whom, on this server or from another. Whom each
   account blocks.
+- When one of an account's devices saves its read marks, and the
+  marks' size in steps of 1 KiB. Devices gather changes and save at most
+  every 10 seconds, at once for a mark the person asked for, and when an
+  app goes to the background or quits, so a save follows reading or
+  listening by up to 10 seconds. Nothing in a save says which
+  conversation was read. The server could still guess it from timing: it
+  knows which rooms a connection has open and when something was said in
+  them, so when only one of them was busy just before a save, that is
+  likely the one read. It learns no more than that, and nobody else
+  learns that you read or heard anything: there are no read receipts.
 - Where federation is on: which accounts on other servers its own people
   look up, and which of its accounts and public channels each other
   server asks about, but not who there asked.

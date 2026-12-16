@@ -139,6 +139,7 @@ Start each server with an empty database and log in again from each app, so that
 ### Text and history
 
 - Messages, nudges, replies that name what they answer, reactions, missed voice messages, and stored history with deletion tokens, all sealed. A stored voice message is kept whole for a talk as long as the longest talk time limit at the highest quality, and travels in parts that each fit one frame of the connection.
+- Read marks: how far an account has read and heard each conversation, shared by its devices. They are sealed with a key of their own (`AccountSecret::seal_marks`, `open_marks`), padded to steps of 1 KiB, at most 64 KiB (`MAX_MARKS`), and kept by the account's server apart from the vault (`marks_get`, `marks_put`, `marks`, `marks_saved`, `marks_conflict`, `marks_changed`). The server sees when they are saved and their padded size, not which conversations they cover.
 
 ### Channel staff
 

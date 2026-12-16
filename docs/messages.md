@@ -48,6 +48,8 @@ How to read the tables:
 | `recovery_put` | `data` (bytes) | Keeps the account secret, sealed with a recovery key. |
 | `recovery_get` | none | Answer: `recovery`. |
 | `vault_put` | `version`, `data` (bytes) | Replaces the vault. `version` is the one the change was made from. Answer: `vault_saved` or `vault_conflict`. |
+| `marks_get` | none | Answer: `marks`. |
+| `marks_put` | `version`, `data` (bytes) | Replaces the account's read marks: how far it has read and heard each conversation, sealed with a key of the account's own (`AccountSecret::seal_marks`), at most 64 KiB (`MAX_MARKS`). `version` is the one the change was made from. Answer: `marks_saved` or `marks_conflict`; the account's other connections get `marks_changed`. |
 | `inbox_ack` | `id` | Deletes an inbox item. |
 | `link_start` | `message` (bytes) | A new device waits to be linked, with its SPAKE2 message. |
 | `link_fetch` | none | The linking device asks for that message. Answer: `link_pending`. |
@@ -80,6 +82,10 @@ How to read the tables:
 | `vault_saved` | `version` | `vault_put` was saved as `version`. |
 | `vault_conflict` | `version`, optional `data` (bytes) | Another device saved first. This is the current vault: merge and send `vault_put` again. |
 | `vault_changed` | `version` | Another device of the account saved the vault. |
+| `marks` | `version`, optional `data` (bytes) | The read marks. There is no `data` before anything was saved. |
+| `marks_saved` | `version` | `marks_put` was saved as `version`. |
+| `marks_conflict` | `version`, optional `data` (bytes) | Another device saved first. These are the current marks: merge and send `marks_put` again. |
+| `marks_changed` | `version` | Another device of the account saved the read marks. |
 | `inbox` | `items` | Sealed notes: all of them after login, then each new one. Each is an `InboxItem`. |
 | `link_waiting` | none | A new device waits to be linked. |
 | `link_pending` | `message` (bytes) | Answer to `link_fetch`. |

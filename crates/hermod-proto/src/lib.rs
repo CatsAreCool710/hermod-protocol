@@ -169,6 +169,10 @@ pub const MAX_TREE: usize = 4 * 1024 * 1024;
 pub const TREE_PART: usize = 256 * 1024;
 /// Largest vault, in bytes.
 pub const MAX_VAULT: usize = 512 * 1024;
+/// Largest sealed read marks, in bytes: how far an account has read and
+/// heard each conversation, kept apart from the vault so that marking
+/// something read does not rewrite the lists.
+pub const MAX_MARKS: usize = 64 * 1024;
 /// Largest sealed note in an inbox, a room post or a talk note, in bytes.
 pub const MAX_NOTE: usize = 4096;
 
@@ -2187,6 +2191,16 @@ pub enum ClientMessage {
         #[serde(with = "serde_with::As::<crate::B64>")]
         data: Vec<u8>,
     },
+    /// Ask for the account's sealed read marks; answered with `Marks`.
+    MarksGet,
+    /// Replace the read marks. `version` is the one this change was made
+    /// from; if another device saved since, the answer is
+    /// `MarksConflict`. At most [`MAX_MARKS`] bytes.
+    MarksPut {
+        version: u64,
+        #[serde(with = "serde_with::As::<crate::B64>")]
+        data: Vec<u8>,
+    },
     /// An inbox item was dealt with; delete it.
     InboxAck { id: i64 },
     /// New device: wait to be linked, with this device's SPAKE2 message.
@@ -2377,6 +2391,35 @@ pub enum ServerMessage {
     },
     /// Another of your devices saved the vault.
     VaultChanged {
+        version: u64,
+    },
+    /// The read marks. `data` is `None` before anything was saved.
+    Marks {
+        version: u64,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            with = "serde_with::As::<Option<crate::B64>>"
+        )]
+        data: Option<Vec<u8>>,
+    },
+    /// Your `MarksPut` was saved as `version`.
+    MarksSaved {
+        version: u64,
+    },
+    /// Your `MarksPut` lost to another device's: here are the current
+    /// marks. Merge and try again.
+    MarksConflict {
+        version: u64,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            with = "serde_with::As::<Option<crate::B64>>"
+        )]
+        data: Option<Vec<u8>>,
+    },
+    /// Another of your devices saved the read marks.
+    MarksChanged {
         version: u64,
     },
     /// Items in your inbox: all of them after login, then each new one.
@@ -2808,6 +2851,12 @@ impl std::fmt::Debug for ClientMessage {
                 .field("version", version)
                 .field("data", &data.len())
                 .finish(),
+            ClientMessage::MarksGet => f.write_str("MarksGet"),
+            ClientMessage::MarksPut { version, data } => f
+                .debug_struct("MarksPut")
+                .field("version", version)
+                .field("data", &data.len())
+                .finish(),
             ClientMessage::InboxAck { id } => f.debug_struct("InboxAck").field("id", id).finish(),
             ClientMessage::LinkStart { message } => f
                 .debug_struct("LinkStart")
@@ -2934,6 +2983,24 @@ impl std::fmt::Debug for ServerMessage {
                 .finish(),
             ServerMessage::VaultChanged { version } => f
                 .debug_struct("VaultChanged")
+                .field("version", version)
+                .finish(),
+            ServerMessage::Marks { version, data } => f
+                .debug_struct("Marks")
+                .field("version", version)
+                .field("data", &data.as_ref().map(Vec::len))
+                .finish(),
+            ServerMessage::MarksSaved { version } => f
+                .debug_struct("MarksSaved")
+                .field("version", version)
+                .finish(),
+            ServerMessage::MarksConflict { version, data } => f
+                .debug_struct("MarksConflict")
+                .field("version", version)
+                .field("data", &data.as_ref().map(Vec::len))
+                .finish(),
+            ServerMessage::MarksChanged { version } => f
+                .debug_struct("MarksChanged")
                 .field("version", version)
                 .finish(),
             ServerMessage::Inbox { items } => {
@@ -7810,6 +7877,58 @@ mod tests {
             r#"{"type":"vault_put","version":3,"data":"-_8"}"#
         );
         assert_eq!(ClientMessage::from_json(&put.to_json()).unwrap(), put);
+    }
+
+    #[test]
+    fn read_marks_go_as_json_and_show_no_contents() {
+        let put = ClientMessage::MarksPut {
+            version: 4,
+            data: vec![0xfb, 0xff],
+        };
+        assert_eq!(
+            put.to_json(),
+            r#"{"type":"marks_put","version":4,"data":"-_8"}"#
+        );
+        assert_eq!(ClientMessage::from_json(&put.to_json()).unwrap(), put);
+        assert_eq!(ClientMessage::MarksGet.to_json(), r#"{"type":"marks_get"}"#);
+        assert!(!format!("{put:?}").contains("251"));
+        for (message, json) in [
+            (
+                ServerMessage::Marks {
+                    version: 0,
+                    data: None,
+                },
+                r#"{"type":"marks","version":0}"#,
+            ),
+            (
+                ServerMessage::Marks {
+                    version: 2,
+                    data: Some(vec![0xfb, 0xff]),
+                },
+                r#"{"type":"marks","version":2,"data":"-_8"}"#,
+            ),
+            (
+                ServerMessage::MarksSaved { version: 3 },
+                r#"{"type":"marks_saved","version":3}"#,
+            ),
+            (
+                ServerMessage::MarksConflict {
+                    version: 5,
+                    data: Some(vec![1]),
+                },
+                r#"{"type":"marks_conflict","version":5,"data":"AQ"}"#,
+            ),
+            (
+                ServerMessage::MarksChanged { version: 6 },
+                r#"{"type":"marks_changed","version":6}"#,
+            ),
+        ] {
+            assert_eq!(serde_json::to_string(&message).unwrap(), json);
+            assert_eq!(
+                serde_json::from_str::<ServerMessage>(json).unwrap(),
+                message
+            );
+        }
     }
 
     #[test]
