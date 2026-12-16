@@ -387,6 +387,32 @@ impl AccountSecret {
         seal(&self.marks_key(), b"hermod read marks v1", &padded)
     }
 
+    /// Seals a read note: what one device read or heard a moment ago,
+    /// for the account's other devices. With the read marks' key, apart
+    /// from them, and always [`hermod_proto::MARKS_NOTE`] bytes. `None`
+    /// if `plaintext` does not fit.
+    pub fn seal_marks_note(&self, plaintext: &[u8]) -> Option<Vec<u8>> {
+        let size = hermod_proto::MARKS_NOTE - SEAL_BYTES;
+        if plaintext.len() + 4 > size {
+            return None;
+        }
+        let padded = Zeroizing::new(crate::padded_to(plaintext, size));
+        Some(seal(&self.marks_key(), b"hermod read note v1", &padded))
+    }
+
+    /// The most a read note holds, in bytes.
+    pub const MARKS_NOTE_ROOM: usize = hermod_proto::MARKS_NOTE - SEAL_BYTES - 4;
+
+    pub fn open_marks_note(&self, sealed: &[u8]) -> anyhow::Result<Vec<u8>> {
+        let padded = Zeroizing::new(
+            open(&self.marks_key(), b"hermod read note v1", sealed)
+                .map_err(|_| anyhow!("the read note does not open with this account's key"))?,
+        );
+        crate::unpad(&padded)
+            .map(<[u8]>::to_vec)
+            .ok_or_else(|| anyhow!("the read note is not padded as it should be"))
+    }
+
     pub fn open_marks(&self, sealed: &[u8]) -> anyhow::Result<Vec<u8>> {
         let padded = Zeroizing::new(
             open(&self.marks_key(), b"hermod read marks v1", sealed)
@@ -1447,5 +1473,25 @@ mod tests {
         assert!(
             kim.seal_marks(&vec![b'm'; hermod_proto::MAX_MARKS]).len() > hermod_proto::MAX_MARKS
         );
+    }
+
+    #[test]
+    fn read_notes_are_one_size_and_open_only_as_notes() {
+        let kim = AccountSecret::generate();
+        let note = kim.seal_marks_note(b"r").unwrap();
+        assert_eq!(note.len(), hermod_proto::MARKS_NOTE);
+        let full = kim
+            .seal_marks_note(&[b'n'; AccountSecret::MARKS_NOTE_ROOM])
+            .unwrap();
+        assert_eq!(full.len(), hermod_proto::MARKS_NOTE);
+        assert!(
+            kim.seal_marks_note(&[b'n'; AccountSecret::MARKS_NOTE_ROOM + 1])
+                .is_none()
+        );
+        assert_eq!(kim.open_marks_note(&note).unwrap(), b"r");
+        assert!(AccountSecret::generate().open_marks_note(&note).is_err());
+        // A note is not the marks, nor the marks a note.
+        assert!(kim.open_marks(&note).is_err());
+        assert!(kim.open_marks_note(&kim.seal_marks(b"r")).is_err());
     }
 }

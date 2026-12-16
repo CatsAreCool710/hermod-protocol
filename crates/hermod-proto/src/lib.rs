@@ -173,6 +173,10 @@ pub const MAX_VAULT: usize = 512 * 1024;
 /// heard each conversation, kept apart from the vault so that marking
 /// something read does not rewrite the lists.
 pub const MAX_MARKS: usize = 64 * 1024;
+/// Size of a sealed read note, in bytes: what one device read or heard
+/// a moment ago, for the account's other devices connected now. Every
+/// note is exactly this long, so its size says nothing of how much.
+pub const MARKS_NOTE: usize = 256;
 /// Largest sealed note in an inbox, a room post or a talk note, in bytes.
 pub const MAX_NOTE: usize = 4096;
 
@@ -2201,6 +2205,15 @@ pub enum ClientMessage {
         #[serde(with = "serde_with::As::<crate::B64>")]
         data: Vec<u8>,
     },
+    /// What this device read or heard a moment ago, sealed for the
+    /// account's other devices (`AccountSecret::seal_marks_note`), exactly
+    /// [`MARKS_NOTE`] bytes. Passed to the account's other connections as
+    /// `MarksNote` and kept nowhere: a device not connected learns it
+    /// from the read marks.
+    MarksNote {
+        #[serde(with = "serde_with::As::<crate::B64>")]
+        data: Vec<u8>,
+    },
     /// An inbox item was dealt with; delete it.
     InboxAck { id: i64 },
     /// New device: wait to be linked, with this device's SPAKE2 message.
@@ -2421,6 +2434,18 @@ pub enum ServerMessage {
     /// Another of your devices saved the read marks.
     MarksChanged {
         version: u64,
+    },
+    /// What another of your devices read or heard a moment ago, as it
+    /// sent it in `MarksNote`.
+    MarksNote {
+        #[serde(with = "serde_with::As::<crate::B64>")]
+        data: Vec<u8>,
+    },
+    /// Whether another of the account's devices is connected now, said
+    /// when that changes: a device sends read notes only while one is.
+    /// No count, and nothing of which devices.
+    AccountConnections {
+        others: bool,
     },
     /// Items in your inbox: all of them after login, then each new one.
     Inbox {
@@ -2857,6 +2882,10 @@ impl std::fmt::Debug for ClientMessage {
                 .field("version", version)
                 .field("data", &data.len())
                 .finish(),
+            ClientMessage::MarksNote { data } => f
+                .debug_struct("MarksNote")
+                .field("data", &data.len())
+                .finish(),
             ClientMessage::InboxAck { id } => f.debug_struct("InboxAck").field("id", id).finish(),
             ClientMessage::LinkStart { message } => f
                 .debug_struct("LinkStart")
@@ -3002,6 +3031,14 @@ impl std::fmt::Debug for ServerMessage {
             ServerMessage::MarksChanged { version } => f
                 .debug_struct("MarksChanged")
                 .field("version", version)
+                .finish(),
+            ServerMessage::MarksNote { data } => f
+                .debug_struct("MarksNote")
+                .field("data", &data.len())
+                .finish(),
+            ServerMessage::AccountConnections { others } => f
+                .debug_struct("AccountConnections")
+                .field("others", others)
                 .finish(),
             ServerMessage::Inbox { items } => {
                 f.debug_struct("Inbox").field("items", items).finish()
@@ -7892,6 +7929,12 @@ mod tests {
         assert_eq!(ClientMessage::from_json(&put.to_json()).unwrap(), put);
         assert_eq!(ClientMessage::MarksGet.to_json(), r#"{"type":"marks_get"}"#);
         assert!(!format!("{put:?}").contains("251"));
+        let note = ClientMessage::MarksNote {
+            data: vec![0xfb, 0xff],
+        };
+        assert_eq!(note.to_json(), r#"{"type":"marks_note","data":"-_8"}"#);
+        assert_eq!(ClientMessage::from_json(&note.to_json()).unwrap(), note);
+        assert!(!format!("{note:?}").contains("251"));
         for (message, json) in [
             (
                 ServerMessage::Marks {
@@ -7921,6 +7964,14 @@ mod tests {
             (
                 ServerMessage::MarksChanged { version: 6 },
                 r#"{"type":"marks_changed","version":6}"#,
+            ),
+            (
+                ServerMessage::MarksNote { data: vec![0xfb] },
+                r#"{"type":"marks_note","data":"-w"}"#,
+            ),
+            (
+                ServerMessage::AccountConnections { others: true },
+                r#"{"type":"account_connections","others":true}"#,
             ),
         ] {
             assert_eq!(serde_json::to_string(&message).unwrap(), json);

@@ -62,7 +62,9 @@ calls it a turn (`turn`), and its id a turn id.
   of how many contacts and channels it holds. The read marks are sealed
   with a key of their own, made from the account secret apart from the
   vault's, so neither opens as the other, and padded to a multiple of
-  1 KiB. Commits, GroupInfos and
+  1 KiB. A read note, what one device read or heard a moment ago for the
+  others, is sealed with the same key apart from the marks, and is
+  always 256 bytes. Commits, GroupInfos and
   ratchet trees are padded to the next power of two, at least 4 KiB,
   within what the server takes, so their size says only roughly how
   many devices are in a group. Epoch marks are sealed with a binding of

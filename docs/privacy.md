@@ -365,6 +365,15 @@ report is passed on.
   them, so when only one of them was busy just before a save, that is
   likely the one read. It learns no more than that, and nobody else
   learns that you read or heard anything: there are no read receipts.
+- While another of an account's devices is connected, when one of them
+  read or heard something: a device sends its other devices a read note
+  2 seconds after it reads or hears, so they update at once. Every note
+  is 256 bytes, and the server passes it on and keeps nothing. The
+  timing is sharper than a save's, so where only one room was busy
+  just before, the server can more surely guess which was read. It also
+  learns, as it does from the connections themselves, whether the
+  account has more than one device connected. A device alone sends no
+  notes.
 - Where federation is on: which accounts on other servers its own people
   look up, and which of its accounts and public channels each other
   server asks about, but not who there asked.
