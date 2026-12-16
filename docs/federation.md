@@ -519,6 +519,7 @@ not taken: the link is closed.
 |------|--------|--------|---------|
 | Follower | `conn` | `conn`, `account`, `challenge`, `hidden` | One device's connection, before its first request: the follower's number for it, the account's address, the challenge the follower gave it, and whether the account is invisible. |
 | Follower | `request` | `conn`, `request` | A room request from that device, as the device sent it. |
+| Follower | `talk_end` | `conn`, `frames` | That device let go of the floor, or gave up asking for it. `frames` is how many audio frames of the turn the follower sent on the voice link ([voice](#voice-between-servers)). |
 | Follower | `gone` | `conn` | The connection closed, or has no room open here any more. |
 | Hub | `events` | `to`, `event` | A room event for each of these connections. |
 | Hub | `deliver` | `deliveries` | As `/deliver`. |
@@ -540,12 +541,14 @@ not taken: the link is closed.
 - The hub takes these requests from a follower: `open`, `leave`,
   `leave_channel`, `visibility`, `close`, `fetch`, `create`, `commit`,
   `due_refused`, `keep_guest`, `clear_listener`, `post`, `nudge`,
-  `message`, `remove`, `set_retention`, `talk_start`, `talk_end`, and
+  `message`, `remove`, `set_retention`, `talk_start`, and
   for a channel `set_policy`, `set_admins`, `set_welcome`, `kick`,
   `close_channel` and `move_channel`. Everything else is answered with
   an error. History requests and push watches never reach the hub: the
   device's own server answers them, and a channel is made only on its
-  maker's own server.
+  maker's own server. A device's `talk_end` goes to the hub as the
+  link's own `talk_end`, never as a `request`: a `request` with it
+  closes the link.
 - The hub holds each account to the limits its own accounts have, and
   the follower as a whole to its own.
 - A follower passes an event on only when the connection has that room
@@ -693,7 +696,8 @@ take people from your server.", and answers `/channel` as above.
 ### Voice between servers
 
 The hub gives the floor, as it does for its own devices: `talk_start`
-and `talk_end` are requests on the live link, and `talk_granted`,
+is a request on the live link, the link's own `talk_end` lets go of
+it (below), and `talk_granted`,
 `busy`, `talk_started` and `talk_ended` are events on it. Audio never
 goes on the live link. It goes on the voice link, a QUIC connection
 (RFC 9000) beside it, as QUIC datagrams (RFC 9221): a lost packet costs
@@ -742,6 +746,25 @@ deliveries.
   of a hub a number of its own, in `talk_granted`, `talk_started`,
   `talk_ended` and the audio frames it passes to its devices.
 - No server buffers audio: each frame is passed on as it arrives.
+
+**Letting go.** A talker's audio and its letting go reach the hub on
+two connections, the voice link and the live link, and nothing orders
+one after the other: the end could come before the last frames, which
+would then be dropped, as audio from a connection without the floor.
+So the follower's `talk_end` says how many frames of the turn it sent
+on the voice link, `frames`, counting those that went on its stream.
+The hub counts the frames it reads for the connection from its
+`talk_start` on, and ends the turn when it has had `frames` of them.
+
+- A frame lost on the way never comes. The hub waits for the rest 250
+  milliseconds at most (`federation::TALK_END_WAIT_MS`) and then ends
+  the turn all the same: a lost frame costs the end of the turn no more
+  than that.
+- Until the turn ends, the hub takes nothing else from that
+  connection out of order: another frame on the live link from it ends
+  the turn first.
+- A follower that gave up asking for the floor before the answer came
+  sends `talk_end` with `frames` 0.
 
 When someone starts talking, the hub tells every follower of the room:
 `wake` on the link, or `/wake` for a follower with no link. The

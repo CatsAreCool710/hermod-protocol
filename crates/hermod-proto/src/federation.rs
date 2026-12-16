@@ -572,6 +572,14 @@ pub enum LinkFrame {
         conn: u64,
         request: crate::RoomRequest,
     },
+    /// From the follower: the device on `conn` let go of the floor, or
+    /// gave up asking for it. `frames` is how many of the turn's audio
+    /// frames the follower sent on the voice link, all of them. The
+    /// audio and this take two connections, so this can come first: the
+    /// hub ends the turn when it has had that many frames, or
+    /// [`TALK_END_WAIT_MS`] after this, whichever is sooner. A device's
+    /// own `talk_end` request is not taken on the link.
+    TalkEnd { conn: u64, frames: u32 },
     /// From the follower: the connection closed.
     Gone { conn: u64 },
     /// From the hub: an event for each of these connections.
@@ -597,6 +605,11 @@ pub enum LinkFrame {
     /// the link.
     Due { due: crate::due::Due },
 }
+
+/// How long a hub waits, after a follower's [`LinkFrame::TalkEnd`], for
+/// the turn's frames that have not come yet, in milliseconds. A frame
+/// lost on the way never comes: the turn ends then all the same.
+pub const TALK_END_WAIT_MS: u64 = 250;
 
 /// The body of `POST /s2s/1/wake`, for a follower with no live link:
 /// someone started talking in `room`, which the sender hosts. The answer
@@ -964,6 +977,10 @@ mod tests {
                 conn: 7,
                 request: crate::RoomRequest::Leave { room: "r".into() },
             },
+            LinkFrame::TalkEnd {
+                conn: 7,
+                frames: 12,
+            },
             LinkFrame::Gone { conn: 7 },
             LinkFrame::Events {
                 to: vec![7, 9],
@@ -1030,6 +1047,13 @@ mod tests {
         // The kind of frame is named, as a device's requests are.
         let json = serde_json::to_value(LinkFrame::Gone { conn: 7 }).unwrap();
         assert_eq!(json, serde_json::json!({"type": "gone", "conn": 7}));
+        let json = serde_json::to_value(LinkFrame::TalkEnd { conn: 7, frames: 3 }).unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!({"type": "talk_end", "conn": 7, "frames": 3})
+        );
+        // How many frames were sent is not left out.
+        assert!(serde_json::from_str::<LinkFrame>(r#"{"type":"talk_end","conn":7}"#).is_err());
         // What is sealed never shows in a log.
         let shown = format!(
             "{:?}",
