@@ -1961,6 +1961,13 @@ pub struct HistoryItem {
 /// device seals it again once it has taken in the change.
 pub const MESSAGE_EPOCH_LEFT: &str = "This conversation changed while you were sending. Try again.";
 
+/// Largest read receipt ([`RoomRequest::Seen`]), sealed: a history item
+/// of a short note and its signature, padded as text is.
+pub const MAX_SEEN_ITEM: usize = 1024;
+
+/// What the server says to a read receipt in a channel: there are none.
+pub const SEEN_CONTACTS_ONLY: &str = "Read receipts are for contact conversations only.";
+
 /// Largest history item: a text message of [`MAX_TEXT_CHARS`] at four
 /// bytes each, with its note, signature and padding.
 pub const MAX_HISTORY_ITEM: usize = 16 * 1024;
@@ -3821,6 +3828,18 @@ pub enum RoomRequest {
         )]
         admin: Option<Vec<u8>>,
     },
+    /// A read receipt, in a contact conversation only: how far this
+    /// account has read and heard it, sealed as a history item (`item`,
+    /// at most [`MAX_SEEN_ITEM`] bytes) so the other account's devices
+    /// open it now or later. Sent only by an account that turned receipts
+    /// on. It goes to the room's other connections as [`RoomEvent::Seen`],
+    /// and the server keeps the newest per room and account, in place of
+    /// the one before, for [`RoomRequest::SeenGet`]. Refused in a channel
+    /// with [`SEEN_CONTACTS_ONLY`].
+    Seen { room: String, item: HistoryItem },
+    /// The read receipts kept for a room, as [`RoomEvent::Seen`]: the
+    /// newest of each account but this one.
+    SeenGet { room: String },
     /// Post a sealed text message: `data`, the MLS message, goes to the
     /// room's connections, this one included, as [`RoomEvent::Message`];
     /// `item`, the same note sealed as a history item, is what the
@@ -4355,6 +4374,13 @@ pub enum RoomEvent {
         stream: u32,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reason: Option<String>,
+    },
+    /// A read receipt ([`RoomRequest::Seen`]), as it is sent, or kept
+    /// ([`RoomRequest::SeenGet`]). `at` is when the server took it.
+    Seen {
+        room: String,
+        at: i64,
+        item: HistoryItem,
     },
     /// Connection `from` nudged the room.
     Nudged {
@@ -7935,6 +7961,34 @@ mod tests {
         assert_eq!(note.to_json(), r#"{"type":"marks_note","data":"-_8"}"#);
         assert_eq!(ClientMessage::from_json(&note.to_json()).unwrap(), note);
         assert!(!format!("{note:?}").contains("251"));
+        let item = HistoryItem {
+            epoch: 3,
+            data: vec![0xfb, 0xff],
+        };
+        for (request, json) in [
+            (
+                RoomRequest::Seen {
+                    room: "r".into(),
+                    item: item.clone(),
+                },
+                r#"{"type":"seen","room":"r","item":{"epoch":3,"data":"-_8"}}"#,
+            ),
+            (
+                RoomRequest::SeenGet { room: "r".into() },
+                r#"{"type":"seen_get","room":"r"}"#,
+            ),
+        ] {
+            assert_eq!(serde_json::to_string(&request).unwrap(), json);
+            assert_eq!(serde_json::from_str::<RoomRequest>(json).unwrap(), request);
+        }
+        let seen = RoomEvent::Seen {
+            room: "r".into(),
+            at: 9,
+            item,
+        };
+        let json = r#"{"type":"seen","room":"r","at":9,"item":{"epoch":3,"data":"-_8"}}"#;
+        assert_eq!(serde_json::to_string(&seen).unwrap(), json);
+        assert_eq!(serde_json::from_str::<RoomEvent>(json).unwrap(), seen);
         for (message, json) in [
             (
                 ServerMessage::Marks {

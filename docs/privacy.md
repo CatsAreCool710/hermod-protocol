@@ -364,7 +364,8 @@ report is passed on.
   knows which rooms a connection has open and when something was said in
   them, so when only one of them was busy just before a save, that is
   likely the one read. It learns no more than that, and nobody else
-  learns that you read or heard anything: there are no read receipts.
+  learns that you read or heard anything, unless you turn on read
+  receipts (below).
 - While another of an account's devices is connected, when one of them
   read or heard something: a device sends its other devices a read note
   2 seconds after it reads or hears, so they update at once. Every note
@@ -374,6 +375,14 @@ report is passed on.
   learns, as it does from the connections themselves, whether the
   account has more than one device connected. A device alone sends no
   notes.
+- With read receipts on, which is off to start with, and only in
+  conversations with contacts: when you read or heard in which
+  conversation, to within 2 seconds, since a receipt goes in the
+  conversation's room; that you have receipts on; and the size of each,
+  one of a few. Not how far you read: that is sealed for the
+  conversation's members. The server keeps the newest receipt per
+  conversation and account, so the other account's devices get it later.
+  Your contact learns the same timing, which is the point of receipts.
 - Where federation is on: which accounts on other servers its own people
   look up, and which of its accounts and public channels each other
   server asks about, but not who there asked.

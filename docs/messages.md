@@ -179,6 +179,8 @@ How to read the tables:
 | `close_channel` | `room`, `signature` (bytes) | An Owner of the channel deletes it. The room gets `closed`. |
 | `kick` | `room`, `action` | `action` is a `SignedChannelAction` of kind `kick`. The account's connections get `kicked`, and the room a `due` of `kicked`. |
 | `talk_end` | none | Gives the floor back. |
+| `seen` | `room`, `item` (`epoch`, `data` bytes) | A read receipt, in a contact conversation only: how far this account read and heard it, sealed as a history item, at most 1024 bytes (`MAX_SEEN_ITEM`). The room's other connections get `seen`, and the server keeps the newest per room and account in place of the one before. Refused in a channel. |
+| `seen_get` | `room` | The read receipts kept for the room, each as `seen`: the newest of each account but this one. |
 | `nudge` | `room`, `data` (bytes), optional `admin` (bytes) | A sealed nudge, not stored. In a channel only its staff send one, with the signature `admin`. The others get `nudged`. |
 | `message` | `room`, `data` (bytes), `item` (a `HistoryItem`), optional `owner` (bytes) | A sealed text message: `data` is the MLS message, which everyone in the room, the sender included, gets as `message`; `item` is the same note as a history item, which is what the server stores. One sealed in an epoch the group has left is turned away with an `error` for its room, `request` `message` and the words of `MESSAGE_EPOCH_LEFT`; every refusal of a `message` is one, one for each, in the order they came. |
 | `history_bundle` | `room`, `due`, `leaf`, `part`, `parts`, `data` (bytes) | The keys of history for a joiner, as due `due` asked, sealed to the key it made for the hand-off, for its place `leaf`: part `part` of `parts`, each at most 256 KiB, at most 128 parts, the newest epochs first. Only the connection asked may send it. The server keeps the first whole set for 7 days and gives it to the joiner's account as `history_bundle`. |
@@ -239,6 +241,7 @@ How to read the tables:
 | `busy` | `room`, `note` (bytes) | The floor is taken. `note` is the talker's sealed talk note. |
 | `talk_started` | `room`, `stream`, `from`, `note` (bytes) | Connection `from` started talking. |
 | `talk_ended` | `room`, `stream`, optional `reason` | The talk ended. With `reason`, the server ended it. |
+| `seen` | `room`, `at`, `item` (`epoch`, `data` bytes) | A read receipt as sent, or as kept, with when the server took it. |
 | `nudged` | `room`, `from`, `data` (bytes) | Connection `from` nudged the room. |
 | `message` | `room`, `seq`, `at`, `data` (bytes), optional `kept` (bytes) | A text message, live: `data` is the MLS message. `seq` is 0 when it is not stored. `kept` is the hash of the history item stored for it (`keys::item_hash`), by which a channel's staff name it to delete it on another server. |
 | `history` | `room`, `messages`, `more` | Answer to `history`. Each message is a `StoredMessage`. |
