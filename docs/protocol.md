@@ -174,6 +174,14 @@ document gives, with ALPN `hermod/1` (`QUIC_ALPN`) and TLS 1.3.
   talking does not overtake its audio.
 - The server sends a QUIC Retry to a new connection whose address it has
   not checked yet. A connection must log in within 15 seconds.
+- The server sends a QUIC keep-alive every 25 seconds and drops a
+  connection silent for 90. QUIC uses the shorter of the two sides' idle
+  timeouts, so an app must ask for at least 50 seconds, two of the
+  server's keep-alives: a phone with its screen off sleeps and sends
+  nothing, not even its own keep-alives, and only the server's wake it
+  to answer. The apps ask for 60 seconds, send their own keep-alive
+  every 10 while awake, and take 20 seconds without a packet from the
+  server, counted only while the phone is awake, as a lost connection.
 
 ### WebSocket
 
@@ -322,7 +330,7 @@ lists each one with its fields.
 | Rooms | Everything about conversations, wrapped in `room` requests and events (below). |
 | Channel limits | How many channels the account has made on its server and still has, and how many it may have, for public and invite-only channels apart (`channel_limits`, answered by `channel_limits`). The answer has `public` and `private`, each with `allowed`, `used` and `most`. A `most` of 0 is no limit. A server counts only the channels its own accounts made on it. |
 | Echo | The built-in test contact, `Echo`, which plays back what you said (`echo_start`, `echo_end`; `echo_granted`, `echo_started`, `echo_ended`). |
-| Push | UnifiedPush or Web Push subscriptions for the inbox, for phones that are not connected (`push_subscribe`, `push_unsubscribe`). |
+| Push | UnifiedPush or Web Push subscriptions for the inbox, for phones that are not connected (`push_subscribe`, `push_unsubscribe`). A connected app needs no push: what comes reaches it on the connection. Push is for when the app's connection is gone: Android or the phone maker stopped it, the app was closed, or the phone restarted and it has not connected yet. |
 | Server invitations | Codes that let someone sign up (`invite`, with action `create`, `list` or `revoke`; answered by `invite_created` or `invites`). |
 | Contact links | Tickets that let their holder send the account a contact request (`contact_tickets`, answered by `contact_tickets`). See [Contact links](#contact-links). |
 | Local accounts | Keeping the account on its own server (`set_local_account`, answered by `local_account`). See [Local accounts](#local-accounts). |
