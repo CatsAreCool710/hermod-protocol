@@ -1241,7 +1241,28 @@ does, and there is no answer. The server hands `leave` to the room as
 a `left` due. An invite-only channel then takes the
 account back only with a new join ticket. An app sends it when its
 user leaves the channel, and plain `leave` when it only closes the
-room or disconnects the channel. An account the channel's rules ban
+room or disconnects the channel.
+
+When the last member of an invite-only channel leaves with
+`leave_channel`, the server deletes the channel, as `close_channel`
+does, and frees its place in the creator's count: nobody is left to let
+anyone in. A public or local channel stays for others to find.
+
+A channel is not left without an Owner among its members:
+
+- An app asks before it leaves, and says what leaving means.
+- Its only Owner, with others in it, first makes one of them an Owner
+  (a new staff list), or deletes the channel. An app does not offer to
+  just leave.
+- Nobody signs themself off the staff list: the rules that come with a
+  new list are signed by someone on it. An Owner who leaves stays on the
+  list until an Owner takes them off.
+- A channel whose Owners are all gone anyway, as when an account is
+  deleted, keeps its staff list. Its Admins carry on, and the server's
+  staff can delete it or suspend it. No one can name a new Owner, which
+  takes an Owner's signature.
+
+An account the channel's rules ban
 is no member from the moment the server takes the rules. And an
 account that this server's staff block from the channel does not
 count while it is blocked.
