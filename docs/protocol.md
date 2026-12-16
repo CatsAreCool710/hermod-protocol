@@ -811,6 +811,14 @@ one with `suspended`. Between servers, a server that hosts a suspended
 channel answers another server's `open` for it the same way, and that
 server passes `channel_suspended` on to the device.
 
+A server's staff suspend and lift a suspension, and delete a channel,
+but never take it over or give it to another account. A channel belongs
+to its Owners, named on its signed staff list, and only an Owner signs
+the next one (see [Encryption](encryption.md)). There is no request
+that changes a channel's Owners for the staff, and a server cannot make
+one that devices take. Lifting a suspension gives the channel back to
+its own Owners, who can hand it to a member themselves.
+
 An invite-only channel takes a new member only with a join ticket.
 `create_ticket` makes one for a `room` the connection has open: `hash`
 is the hash of a ticket the device made, and `key` is the ticket's
