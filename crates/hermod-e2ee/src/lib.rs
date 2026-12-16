@@ -1951,6 +1951,43 @@ pub fn cipher_pragma(key: &[u8; 32]) -> Zeroizing<String> {
     Zeroizing::new(format!("\"x'{}'\"", base16ct::lower::encode_string(key)))
 }
 
+/// How long opening the key store waits for another app to let go of it.
+pub const IN_USE_WAIT: Duration = Duration::from_secs(2);
+
+/// How often opening the key store tries again meanwhile.
+const IN_USE_RETRY: Duration = Duration::from_millis(25);
+
+/// One try at opening the key store at `path` and taking its lock: `None`
+/// while another connection holds it.
+async fn take(
+    options: &SqliteConnectOptions,
+    path: &Path,
+    keyed: bool,
+) -> anyhow::Result<Option<SqliteConnection>> {
+    let mut conn = match options.connect().await {
+        Err(e) if locked(&e) => return Ok(None),
+        other => other.with_context(|| format!("opening the key store {}", path.display()))?,
+    };
+    if keyed && !has_cipher(&mut conn).await {
+        return Err(NoCipher.into());
+    }
+    // Takes the lock now, so a second app is told at once.
+    match sqlx::query("BEGIN EXCLUSIVE").execute(&mut conn).await {
+        Err(e) if locked(&e) => {
+            let _ = conn.close().await;
+            return Ok(None);
+        }
+        other => other.with_context(|| {
+            format!(
+                "the key store {} does not open with this device's key: it was made by an older Hermod, or its key was lost",
+                path.display()
+            )
+        })?,
+    };
+    sqlx::query("COMMIT").execute(&mut conn).await?;
+    Ok(Some(conn))
+}
+
 /// Whether a database error means another connection holds the lock.
 fn locked(e: &sqlx::Error) -> bool {
     match e {
@@ -2184,11 +2221,10 @@ impl Device {
                     // Before anything else is read or written.
                     options = options.pragma("key", cipher_pragma(key).to_string());
                 }
-                let opened = options
+                let options = options
                     // The key is a statement too, and sqlx logs
                     // statements: each one at debug level, and one
-                    // that takes over a second as a warning. Opening a
-                    // store that another app holds takes two. The key
+                    // that takes over a second as a warning. The key
                     // never goes into a log, so none of this
                     // connection's statements do. (sqlx keeps the key
                     // as text for as long as the options live: it
@@ -2197,7 +2233,9 @@ impl Device {
                     // One app at a time: the lock is taken at the first
                     // write below and held until the store is closed.
                     .locking_mode(SqliteLockingMode::Exclusive)
-                    .busy_timeout(Duration::from_secs(2))
+                    // Another app holding the store is waited for below,
+                    // not by SQLite.
+                    .busy_timeout(Duration::ZERO)
                     // Deleted secrets are overwritten with zeros, not just
                     // marked free ([`scrub`] empties the log as well).
                     .pragma("secure_delete", "ON")
@@ -2206,28 +2244,31 @@ impl Device {
                     // A crash of the app loses nothing; a power cut may lose
                     // the last moments.
                     .journal_mode(SqliteJournalMode::Wal)
-                    .synchronous(SqliteSynchronous::Normal)
-                    .connect()
-                    .await;
-                let mut conn = match opened {
-                    Err(e) if locked(&e) => return Err(KeyStoreInUse.into()),
-                    other => other
-                        .with_context(|| format!("opening the key store {}", path.display()))?,
+                    .synchronous(SqliteSynchronous::Normal);
+                // An app closing lets go of the store in a moment: it is
+                // waited for, as long as IN_USE_WAIT by the clock.
+                // SQLite's own wait counts the pauses it means to take,
+                // not the time that passes, and in a write-ahead log
+                // each try costs more: its two seconds took over three
+                // on Windows.
+                let deadline = std::time::Instant::now() + IN_USE_WAIT;
+                let mut conn = loop {
+                    match take(&options, path, key.is_some()).await? {
+                        Some(conn) => break conn,
+                        None if std::time::Instant::now() < deadline => {
+                            tokio::time::sleep(IN_USE_RETRY).await;
+                        }
+                        None => return Err(KeyStoreInUse.into()),
+                    }
                 };
-                if key.is_some() && !has_cipher(&mut conn).await {
-                    return Err(NoCipher.into());
-                }
-                // Takes the lock now, so a second app is told at once.
-                match sqlx::query("BEGIN EXCLUSIVE").execute(&mut conn).await {
-                    Err(e) if locked(&e) => return Err(KeyStoreInUse.into()),
-                    other => other.with_context(|| {
-                        format!(
-                            "the key store {} does not open with this device's key: it was made by an older Hermod, or its key was lost",
-                            path.display()
-                        )
-                    })?,
-                };
-                sqlx::query("COMMIT").execute(&mut conn).await?;
+                // Held from here on; a statement that does find the
+                // store busy waits as it did.
+                sqlx::query(&format!(
+                    "PRAGMA busy_timeout = {}",
+                    IN_USE_WAIT.as_millis()
+                ))
+                .execute(&mut conn)
+                .await?;
                 conn
             }
             None => SqliteConnection::connect("sqlite::memory:").await?,
