@@ -2426,6 +2426,15 @@ impl Device {
         self.secret.as_ref()
     }
 
+    /// Closes the key store: its log is written back into it and its lock
+    /// let go before this returns, so another session, or another app, can
+    /// open it at once. Dropping a `Device` closes the store as well, but
+    /// later, on a thread of sqlx's own.
+    pub async fn close(self) -> anyhow::Result<()> {
+        let Device { conn, .. } = self;
+        conn.close().await.context("closing the key store")
+    }
+
     /// Deletes this device's keys for good, for logging out. The server is
     /// told separately; afterwards this install is a new device.
     pub async fn destroy(self) -> anyhow::Result<()> {
