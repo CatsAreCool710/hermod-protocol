@@ -500,7 +500,6 @@ impl std::fmt::Debug for ForwardedReport {
             .field("id", &self.id)
             .field("about", &self.about)
             .field("from", &self.from.is_some())
-            .field("room", &self.room)
             .field("channel", &self.channel)
             .field("category", &self.category)
             .field("note", &self.note.as_ref().map(String::len))
@@ -552,7 +551,7 @@ pub const LINK_PATH: &str = "/ws";
 /// devices send, each named by the number the follower knows the
 /// device's connection by. The hub answers with the events a device of
 /// its own would get, for the follower to pass back.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(derive_more::Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum LinkFrame {
     /// From the follower: a device's connection, before its first
@@ -596,7 +595,10 @@ pub enum LinkFrame {
     /// From the hub: someone started talking in `room`. The follower
     /// wakes its people's devices that watch the room and are not
     /// listening, as it does for a room of its own ([`Wake`]).
-    Wake { room: String },
+    Wake {
+        #[debug("<redacted>")]
+        room: String,
+    },
     /// From the follower: a due only it can back, for one of its own
     /// accounts: a `devices` due with the account's newest signed device
     /// list, or a `closed` due with its closure of the account. The hub
@@ -614,8 +616,9 @@ pub const TALK_END_WAIT_MS: u64 = 250;
 /// The body of `POST /s2s/1/wake`, for a follower with no live link:
 /// someone started talking in `room`, which the sender hosts. The answer
 /// is `{}`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(derive_more::Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Wake {
+    #[debug("<redacted>")]
     pub room: String,
 }
 
@@ -676,11 +679,12 @@ pub struct DeliveriesAnswer {
 }
 
 /// One thing that happened in a room, from its hub to a follower.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(derive_more::Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Delivery {
     /// The hub's number for it, rising: the follower acknowledges by it,
     /// and takes none twice.
     pub id: u64,
+    #[debug("<redacted>")]
     pub room: String,
     /// When it happened on the hub, seconds since 1970.
     pub at: i64,

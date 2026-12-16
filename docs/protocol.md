@@ -334,7 +334,7 @@ lists each one with its fields.
 | Server invitations | Codes that let someone sign up (`invite`, with action `create`, `list` or `revoke`; answered by `invite_created` or `invites`). |
 | Contact links | Tickets that let their holder send the account a contact request (`contact_tickets`, answered by `contact_tickets`). See [Contact links](#contact-links). |
 | Local accounts | Keeping the account on its own server (`set_local_account`, answered by `local_account`). See [Local accounts](#local-accounts). |
-| Server staff | `admin` requests, tagged with `"action"`. Each is answered by `admin_state`, `server_channels`, `pair_ticket_created`, `notice` or `error`. Each request needs a least role (`AdminRequest::needs`), and each role may do what the roles below it may. The server refuses a request from an account whose role is below the one the request needs. Moderators: the state (`state`), the server's channels (`channels`), **Delete channel** (`close_channel`), keeping an account out of a channel or letting it back in (`remove_from_channel`, `allow_in_channel`), suspending a channel (`suspend_channel`, `unsuspend_channel`), reports (`resolve_report`, `delete_report`, `forward_report`), and warning an account or keeping it out of public channels (`warn`, `restrict`, `unrestrict`). Admins: sign-ups (`approve`, `reject`), bots (`approve_bot`, `reject_bot`), `disable` and `enable`, suspending an account (`suspend`, `unsuspend`), `announce`, `set_motd`, blocked channel names (`block_name`, `unblock_name`), one account's number of invite-only channels (`set_private_channels`), one channel's number of members (`set_channel_members`), and making an account local (`set_local_account`). Owners: the server's settings (`set_settings`), its staff (`set_role`, for Moderators and Admins), restarts (`plan_restart`, `cancel_restart`), and pairing tickets (`pair_ticket`, see [Pairing two servers](federation.md#pairing-two-servers)). Owners themselves are made on the server, never from the apps. Warnings, suspensions and restrictions are [below](#warnings-suspensions-and-restrictions). |
+| Server staff | `admin` requests, tagged with `"action"`. Each is answered by `admin_state`, `case_detail`, `server_channels`, `pair_ticket_created`, `notice` or `error`. Each request needs a least role (`AdminRequest::needs`), and each role may do what the roles below it may. The server refuses a request from an account whose role is below the one the request needs. Moderators: the state (`state`), public channels (`public_channels`), channel decisions (`public_channel_action` or `report_channel_action`), reports (`case_detail`, `resolve_report`, `delete_report`, `forward_report`), and warning an account or keeping it out of public channels (`warn`, `restrict`, `unrestrict`). Admins: sign-ups (`approve`, `reject`), bots (`approve_bot`, `reject_bot`), `disable` and `enable`, suspending an account (`suspend`, `unsuspend`), `announce`, `set_motd`, blocked channel names (`block_name`, `unblock_name`), one account's number of invite-only channels (`set_private_channels`), one public channel's number of members (`set_channel_members`), and making an account local (`set_local_account`). Owners: the server's settings (`set_settings`), its staff (`set_role`, for Moderators and Admins), restarts (`plan_restart`, `cancel_restart`), and pairing tickets (`pair_ticket`, see [Pairing two servers](federation.md#pairing-two-servers)). Owners themselves are made on the server, never from the apps. Warnings, suspensions and restrictions are [below](#warnings-suspensions-and-restrictions). |
 | From the server | `announcement`, `motd`, `server_name`, `notice`, `error`, `admin_changed` (the account's role changed), `warning` (a warning to this account), `suspended`, `restart_planned`, `restart_cancelled` and `restarting`. |
 
 ### Server settings
@@ -664,10 +664,13 @@ them: what each was about, its category, when, and whether it is
 the server sends `report_reviewed` to the reporter's devices once, with
 the `id` and what it was about. It never says what the staff did.
 
-Staff get the open reports in `admin_state`, oldest first and
-without the recordings: a voice item says how many bytes the server
-keeps (`kept_audio`). If they do not all fit in one message,
-`more_reports` says how many wait behind them. They
+Staff get open case summaries in `admin_state`, oldest first. Each
+gives the case id, category, subject, time, state and forwarding consent.
+An invite-only channel has the generic subject `private_channel`.
+`more_reports` counts eligible cases that did not fit. Staff request
+`case_detail` with the case id to see submitted evidence. The server
+checks access again. A voice item gives the number of bytes held
+(`kept_audio`). Neither message carries a private room id. Staff
 answer one with `resolve_report` and an `outcome` of `acted`,
 `no_action` or `false`, delete one with `delete_report`, and pass one
 on with `forward_report`.
@@ -796,10 +799,19 @@ time has passed. While it is suspended the account is not in the
 directory, as a disabled account is not, so other people's apps take
 its devices out of their conversations until it is back.
 
-The staff suspend a channel their server hosts with `suspend_channel`
-(`room`, and a `reason` for the record) and lift it with
-`unsuspend_channel`. It works for public and invite-only channels
-alike: the server knows an invite-only channel by its room. While a
+Staff request `public_channels` to get `server_channels`. Each hosted
+public channel has a name, a random 16-byte `reference` in base64url and
+a `revision`. The reference expires with that channel. Listing an
+invite-only channel in the user directory gives staff no reference.
+
+`public_channel_action` takes that reference. `report_channel_action`
+takes the `id` of a verified case instead. Both take the current
+`revision`, an `operation` UUID for retries and a `change` of kind
+`suspend` (optional reason), `lift` or `delete` (explicitly confirmed).
+Only the case route can reach an invite-only channel. The host checks
+authority, binding and revision at the write. A contact complaint
+confers no channel authority. Server staff cannot change individual
+membership. While a
 channel is suspended, `open` for its room is answered with
 `channel_suspended` in place of `opened`, and everyone who has the room
 open when it is suspended gets `channel_suspended` too. It carries the
@@ -855,10 +867,8 @@ check it (below). A server that passes the request on therefore cannot
 change a ticket's terms, and cannot make a ticket in the name of a
 member, staff or not, that the members' devices take.
 
-A ticket ends with its maker's place: when the maker leaves the
-channel, is kicked from it, is banned by the channel's rules, or is
-blocked from the channel by the server's staff, the server revokes the
-tickets that account made.
+The server revokes a maker's tickets when the maker leaves the
+channel, is kicked or is banned by the channel's rules.
 
 `kick` (`room`, `action`) puts an account out of a channel's room,
 every connection of it. `action` is a `SignedChannelAction` of kind
@@ -1218,8 +1228,8 @@ which the server still holds it to.
 A channel has only so many members: the accounts that opened it in the
 last 30 days. The most is the hosting server's number for its kind, 100
 for an invite-only channel and 1,000 for a public one as a server
-starts, or the channel's own number, which the server's Admins set with
-`set_channel_members` (`room`, and `most`: 0 for no limit, left out for
+starts, or a public channel's own number. Admins set it with
+`set_channel_members` (`reference`, `revision`, `operation` and `most`, 0 for no limit, left out for
 the server's number again). When a channel has that many and an account
 that is not one of them opens it, `open` is answered with `channel_full`
 in place of `opened`, with the `room` and `members`, how many it has. An

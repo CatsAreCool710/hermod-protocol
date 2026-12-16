@@ -77,8 +77,9 @@ pub mod text;
 pub use security::{PasskeyInfo, SecurityEvent, SecurityRequest, SecurityStatus};
 
 pub use report::{
-    MAX_REPORT_ITEMS, MAX_REPORT_NOTE, MAX_REPORT_TEXT, NewReport, Report, ReportAbout,
-    ReportCategory, ReportOutcome, ReportState, ReportedItem, ReportedKind, SentReport,
+    CaseDetail, CaseSubject, CaseSummary, MAX_REPORT_ITEMS, MAX_REPORT_NOTE, MAX_REPORT_TEXT,
+    NewReport, Report, ReportAbout, ReportCategory, ReportOutcome, ReportState, ReportedItem,
+    ReportedKind, SentReport,
 };
 
 pub use address::{
@@ -2001,11 +2002,14 @@ pub struct TurnInfo {
 /// What a push notification says. Sent encrypted to the device (RFC 8291),
 /// so the push service in between only sees that something arrived. It
 /// names no one, so the notification itself gives nobody away.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(derive_more::Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum PushEvent {
     /// Someone started talking in a room this device watches.
-    Talk { room: String },
+    Talk {
+        #[debug("<redacted>")]
+        room: String,
+    },
     /// Something arrived in your inbox, such as a contact invitation.
     Inbox,
 }
@@ -2564,8 +2568,12 @@ pub enum ServerMessage {
         public: ChannelPool,
         private: ChannelPool,
     },
-    /// For server staff: the server's channels, answer to
-    /// [`AdminRequest::Channels`].
+    /// Submitted evidence for one case after a fresh permission check.
+    CaseDetail {
+        detail: Box<CaseDetail>,
+    },
+    /// Public channels hosted here, answer to
+    /// [`AdminRequest::PublicChannels`].
     ServerChannels {
         channels: Vec<ServerChannel>,
     },
@@ -2659,9 +2667,8 @@ pub enum ServerMessage {
         bots: Vec<PendingBot>,
         /// What the owners set from the apps.
         settings: ServerSettings,
-        /// Open reports waiting for the staff, oldest first, without
-        /// their recordings ([`ReportedItem::without_audio`]).
-        reports: Vec<Report>,
+        /// Open cases, oldest first, without evidence or reporter names.
+        reports: Vec<CaseSummary>,
         /// How many more open reports wait that did not fit in this
         /// message. They come as the ones before them are resolved.
         #[serde(default, skip_serializing_if = "report::is_zero")]
@@ -3123,6 +3130,7 @@ impl std::fmt::Debug for ServerMessage {
                 .field("public", public)
                 .field("private", private)
                 .finish(),
+            ServerMessage::CaseDetail { .. } => f.write_str("CaseDetail"),
             ServerMessage::ServerChannels { channels } => f
                 .debug_struct("ServerChannels")
                 .field("channels", channels)
@@ -3312,6 +3320,7 @@ pub enum RoomRequest {
     /// [`RoomEvent::ChannelListed`] to everyone in the room, or an
     /// `Error` naming `room` and `list_channel`.
     ListChannel {
+        #[debug("<redacted>")]
         room: String,
         name: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -3323,6 +3332,7 @@ pub enum RoomRequest {
     /// channel's owners' over [`UNLIST_CHANNEL_ACTION`]. Requests to
     /// join that still wait are dropped.
     UnlistChannel {
+        #[debug("<redacted>")]
         room: String,
         #[serde(with = "serde_with::As::<crate::B64>")]
         signature: Vec<u8>,
@@ -3347,6 +3357,7 @@ pub enum RoomRequest {
     /// not told whether the account was let in. The admin's device lets
     /// it in with an invitation, or leaves it a [`JoinDeclined`] note.
     AnswerJoinRequest {
+        #[debug("<redacted>")]
         room: String,
         who: String,
         #[serde(with = "serde_with::As::<crate::B64>")]
@@ -3376,6 +3387,7 @@ pub enum RoomRequest {
     /// channel (its admins, rules and bans) but never knows its name, and
     /// lists it nowhere. Answered with `PrivateChannel`.
     PrivateChannelCreate {
+        #[debug("<redacted>")]
         room: String,
         roster: moderation::SignedRoster,
         /// Its first rules, as for [`RoomRequest::ChannelCreate`].
@@ -3396,6 +3408,7 @@ pub enum RoomRequest {
     /// of them, so members check each against the hash the signed rules
     /// pin. Sent on to the room as [`RoomEvent::Welcome`].
     SetWelcome {
+        #[debug("<redacted>")]
         room: String,
         epoch: u64,
         #[serde(with = "serde_with::As::<crate::B64>")]
@@ -3435,7 +3448,9 @@ pub enum RoomRequest {
     /// other servers can reach. Without it the channel's reach stays as
     /// it was. Nothing makes a channel local again.
     MoveChannel {
+        #[debug("<redacted>")]
         room: String,
+        #[debug("<redacted>")]
         new_room: String,
         #[serde(with = "serde_with::As::<crate::B64>")]
         auth_key: Vec<u8>,
@@ -3498,6 +3513,7 @@ pub enum RoomRequest {
     /// ([`moderation::Policy::listeners`]) or one of its admins or
     /// owners clears it ([`RoomRequest::ClearListener`]).
     CreateTicket {
+        #[debug("<redacted>")]
         room: String,
         #[debug("<redacted>")]
         #[serde(with = "serde_with::As::<crate::B64>")]
@@ -3525,6 +3541,7 @@ pub enum RoomRequest {
     /// owners over [`TICKET_LIST_ACTION`], otherwise those this account
     /// made. Answered with [`RoomEvent::Tickets`].
     ListTickets {
+        #[debug("<redacted>")]
         room: String,
         #[serde(
             default,
@@ -3539,6 +3556,7 @@ pub enum RoomRequest {
     /// those who joined with it stay. Answered with
     /// [`RoomEvent::TicketsRevoked`].
     RevokeTicket {
+        #[debug("<redacted>")]
         room: String,
         id: u64,
         #[serde(
@@ -3552,6 +3570,7 @@ pub enum RoomRequest {
     /// channel's admins or owners' over [`TICKET_REVOKE_ALL_ACTION`].
     /// The channel's key stays, nobody is banned, and its members stay.
     RevokeTickets {
+        #[debug("<redacted>")]
         room: String,
         #[serde(with = "serde_with::As::<crate::B64>")]
         signature: Vec<u8>,
@@ -3565,6 +3584,7 @@ pub enum RoomRequest {
     /// check. Answered with [`RoomEvent::Passes`] to the room, or an
     /// `Error` naming `room` and `keep_guest`.
     KeepGuest {
+        #[debug("<redacted>")]
         room: String,
         action: due::SignedChannelAction,
     },
@@ -3575,6 +3595,7 @@ pub enum RoomRequest {
     /// [`RoomRequest::KeepGuest`]. Answered with [`RoomEvent::Passes`]
     /// to the room, or an `Error` naming `room` and `clear_listener`.
     ClearListener {
+        #[debug("<redacted>")]
         room: String,
         action: due::SignedChannelAction,
     },
@@ -3612,6 +3633,7 @@ pub enum RoomRequest {
     /// then carries the ticket as its maker signed it, for the device
     /// to put into its join ([`JoinNote`]).
     Open {
+        #[debug("<redacted>")]
         room: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         hub: Option<String>,
@@ -3635,7 +3657,10 @@ pub enum RoomRequest {
         keep: Option<Retention>,
     },
     /// Stop following a room.
-    Leave { room: String },
+    Leave {
+        #[debug("<redacted>")]
+        room: String,
+    },
     /// Leave the channel in `room` for good: its server forgets that
     /// this account is a member, so the account no longer counts
     /// among the channel's members ([`RoomEvent::ChannelFull`]), and
@@ -3659,6 +3684,7 @@ pub enum RoomRequest {
     /// at once. A device sends it again, after a restart, until it is
     /// sent.
     LeaveChannel {
+        #[debug("<redacted>")]
         room: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         leave: Option<due::SignedLeave>,
@@ -3673,10 +3699,14 @@ pub enum RoomRequest {
     /// server itself still knows it is connected and in which rooms.
     Visibility { hidden: bool },
     /// Delete a closable room for everyone, as when a contact is removed.
-    Close { room: String },
+    Close {
+        #[debug("<redacted>")]
+        room: String,
+    },
     /// Ask for the group's state: the commits since `from_epoch` if they are
     /// all still kept, otherwise the GroupInfo to join with.
     Fetch {
+        #[debug("<redacted>")]
         room: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         from_epoch: Option<u64>,
@@ -3691,6 +3721,7 @@ pub enum RoomRequest {
     /// that has grown too large can still take people out; the room
     /// keeps no tree until a later commit's fits.
     Tree {
+        #[debug("<redacted>")]
         room: String,
         epoch: u64,
         #[serde(with = "serde_with::As::<crate::B64>")]
@@ -3702,6 +3733,7 @@ pub enum RoomRequest {
     /// A `closable` room may be deleted by anyone in it (two contacts);
     /// channels' rooms are not.
     Create {
+        #[debug("<redacted>")]
         room: String,
         #[serde(with = "serde_with::As::<crate::B64>")]
         group_info: Vec<u8>,
@@ -3712,6 +3744,7 @@ pub enum RoomRequest {
     /// ([`RoomEvent::Due`]): once the server takes the commit, it
     /// counts them done.
     Commit {
+        #[debug("<redacted>")]
         room: String,
         epoch: u64,
         #[serde(with = "serde_with::As::<crate::B64>")]
@@ -3724,12 +3757,14 @@ pub enum RoomRequest {
     /// This device will not carry out the due `id` it was asked to
     /// ([`RoomEvent::Due`]), and why. The server asks another device.
     DueRefused {
+        #[debug("<redacted>")]
         room: String,
         id: u64,
         reason: due::DueRefusal,
     },
     /// A sealed note for the room's other connections, or only for `to`.
     Post {
+        #[debug("<redacted>")]
         room: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         to: Option<u32>,
@@ -3747,6 +3782,7 @@ pub enum RoomRequest {
     /// allow ([`moderation::Policy::quality`]), whatever its packet
     /// length, and holds the talk's sound to what that quality sends.
     TalkStart {
+        #[debug("<redacted>")]
         room: String,
         #[serde(with = "serde_with::As::<crate::B64>")]
         note: Vec<u8>,
@@ -3771,6 +3807,7 @@ pub enum RoomRequest {
     /// identity key under the channel's newest roster. The version must
     /// go up.
     SetPolicy {
+        #[debug("<redacted>")]
         room: String,
         policy: moderation::SignedPolicy,
     },
@@ -3780,6 +3817,7 @@ pub enum RoomRequest {
     /// rules signed again under it, by an admin it names, with the next
     /// version. The server checks both and keeps them together.
     SetAdmins {
+        #[debug("<redacted>")]
         room: String,
         roster: moderation::SignedRoster,
         policy: moderation::SignedPolicy,
@@ -3788,6 +3826,7 @@ pub enum RoomRequest {
     /// `close`, [`keys::channel_admin_message`]): its room, history and
     /// rules are deleted, and those in it told ([`RoomEvent::Closed`]).
     CloseChannel {
+        #[debug("<redacted>")]
         room: String,
         #[serde(with = "serde_with::As::<crate::B64>")]
         signature: Vec<u8>,
@@ -3808,6 +3847,7 @@ pub enum RoomRequest {
     /// keep a kicked device in the group once a member's device has
     /// the action.
     Kick {
+        #[debug("<redacted>")]
         room: String,
         action: due::SignedChannelAction,
     },
@@ -3818,6 +3858,7 @@ pub enum RoomRequest {
     /// `admin` signed by one of them (action `nudge`), and at most one
     /// a minute goes to it.
     Nudge {
+        #[debug("<redacted>")]
         room: String,
         #[serde(with = "serde_with::As::<crate::B64>")]
         data: Vec<u8>,
@@ -3836,15 +3877,23 @@ pub enum RoomRequest {
     /// and the server keeps the newest per room and account, in place of
     /// the one before, for [`RoomRequest::SeenGet`]. Refused in a channel
     /// with [`SEEN_CONTACTS_ONLY`].
-    Seen { room: String, item: HistoryItem },
+    Seen {
+        #[debug("<redacted>")]
+        room: String,
+        item: HistoryItem,
+    },
     /// The read receipts kept for a room, as [`RoomEvent::Seen`]: the
     /// newest of each account but this one.
-    SeenGet { room: String },
+    SeenGet {
+        #[debug("<redacted>")]
+        room: String,
+    },
     /// Post a sealed text message: `data`, the MLS message, goes to the
     /// room's connections, this one included, as [`RoomEvent::Message`];
     /// `item`, the same note sealed as a history item, is what the
     /// server stores, as the room's history settings allow.
     Message {
+        #[debug("<redacted>")]
         room: String,
         #[serde(with = "serde_with::As::<crate::B64>")]
         data: Vec<u8>,
@@ -3868,6 +3917,7 @@ pub enum RoomRequest {
     /// account, for 7 days or until it has given it, and drops later
     /// ones.
     HistoryBundle {
+        #[debug("<redacted>")]
         room: String,
         due: u64,
         leaf: u32,
@@ -3882,6 +3932,7 @@ pub enum RoomRequest {
     /// server keeps it with the due it sends ([`due::Due::History`]),
     /// for [`handoff::HANDOFF_SECONDS`].
     HistoryKey {
+        #[debug("<redacted>")]
         room: String,
         key: handoff::SignedHandoffKey,
     },
@@ -3889,24 +3940,38 @@ pub enum RoomRequest {
     /// the stored items of its epoch: the device may send a new
     /// [`RoomRequest::HistoryKey`], once, and the server asks another
     /// device.
-    HistoryBundleBad { room: String, due: u64 },
+    HistoryBundleBad {
+        #[debug("<redacted>")]
+        room: String,
+        due: u64,
+    },
     /// Ask for stored text messages after `after` (a sequence number, 0
     /// for all), oldest first, at most `limit` ([`MAX_HISTORY_BATCH`]).
     History {
+        #[debug("<redacted>")]
         room: String,
         after: u64,
         limit: u32,
     },
     /// Ask which stored voice turns came after `after`.
-    Missed { room: String, after: u64 },
+    Missed {
+        #[debug("<redacted>")]
+        room: String,
+        after: u64,
+    },
     /// Download one stored voice turn.
-    FetchTurn { room: String, seq: u64 },
+    FetchTurn {
+        #[debug("<redacted>")]
+        room: String,
+        seq: u64,
+    },
     /// Delete a stored message or turn: its sender with `token`, whose
     /// SHA-256 is the `owner` it was sent with; a channel admin any, with
     /// `admin` signed by that admin (action `remove <seq>`; for a room
     /// that another server hosts, [`keys::remote_remove_action`], which
     /// names the item by its hash).
     Remove {
+        #[debug("<redacted>")]
         room: String,
         seq: u64,
         #[serde(
@@ -3926,11 +3991,16 @@ pub enum RoomRequest {
     /// How much of a contact conversation's history to keep. Either person
     /// may set it, and the lower of the two settings holds for both.
     /// Channels' history is set in their signed rules instead.
-    SetRetention { room: String, retention: Retention },
+    SetRetention {
+        #[debug("<redacted>")]
+        room: String,
+        retention: Retention,
+    },
     /// Get a push notification when someone talks in this room while this
     /// device is not connected. `watch` is a random id this device also
     /// gives in `Open`, so it is not woken while it listens.
     Watch {
+        #[debug("<redacted>")]
         room: String,
         watch: String,
         #[debug("<redacted>")]
@@ -3941,7 +4011,11 @@ pub enum RoomRequest {
         auth: String,
     },
     /// Stop push notifications for a room.
-    Unwatch { room: String, watch: String },
+    Unwatch {
+        #[debug("<redacted>")]
+        room: String,
+        watch: String,
+    },
 }
 
 /// Most people and servers one account may block
@@ -4100,6 +4174,7 @@ pub enum RoomEvent {
     /// in the room when that changes, and after `Opened` for a channel
     /// that is listed. `listing` is `None` once it is off the list.
     ChannelListed {
+        #[debug("<redacted>")]
         room: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         listing: Option<Listing>,
@@ -4118,6 +4193,7 @@ pub enum RoomEvent {
     /// admins and owners in the room after `Opened` if any wait, and
     /// whenever the list changes.
     JoinRequests {
+        #[debug("<redacted>")]
         room: String,
         waiting: Vec<JoinRequest>,
     },
@@ -4127,6 +4203,7 @@ pub enum RoomEvent {
     /// those of the room's other connections, and `exists` whether it has a
     /// group yet.
     Opened {
+        #[debug("<redacted>")]
         room: String,
         sub: u32,
         exists: bool,
@@ -4169,6 +4246,7 @@ pub enum RoomEvent {
     /// shortest voice packets, as `opened` gives them. Sent to every
     /// connection in the room. A talk already on goes on as it started.
     Limits {
+        #[debug("<redacted>")]
         room: String,
         talk_limit: u32,
         quality: moderation::VoiceQuality,
@@ -4176,6 +4254,7 @@ pub enum RoomEvent {
     },
     /// A channel's admins or rules changed.
     ChannelChanged {
+        #[debug("<redacted>")]
         room: String,
         state: moderation::ChannelState,
         talk_limit: u32,
@@ -4184,6 +4263,7 @@ pub enum RoomEvent {
     /// likely because another admin changed them first. Here is what the
     /// channel has now, to make the change again on top of.
     RulesOutdated {
+        #[debug("<redacted>")]
         room: String,
         state: moderation::ChannelState,
         talk_limit: u32,
@@ -4192,6 +4272,7 @@ pub enum RoomEvent {
     /// server is not allowed. Sent instead of `Opened`, or when new rules
     /// rule it out; the room is then closed for this connection.
     Banned {
+        #[debug("<redacted>")]
         room: String,
         /// Instead of `Opened`, the channel's signed state, as `Opened`
         /// would have given it: the device need not take the server's
@@ -4206,13 +4287,21 @@ pub enum RoomEvent {
     /// channels there. Sent instead of `Opened`, or when the account is
     /// restricted while it has the room open; the room is then closed
     /// for this connection.
-    Restricted { room: String, server: String },
+    Restricted {
+        #[debug("<redacted>")]
+        room: String,
+        server: String,
+    },
     /// The staff of `server`, which hosts this channel, suspended it
-    /// ([`AdminRequest::SuspendChannel`]): nobody opens it until they
+    /// ([`ChannelAction::Suspend`]): nobody opens it until they
     /// lift that. Sent instead of `Opened`, or to everyone in the
     /// channel when it is suspended; the room is then closed for this
     /// connection. Its history and its encrypted group are kept.
-    ChannelSuspended { room: String, server: String },
+    ChannelSuspended {
+        #[debug("<redacted>")]
+        room: String,
+        server: String,
+    },
     /// The channel has as many members as the server that hosts it
     /// allows one channel ([`ChannelRules::private_members`],
     /// [`ChannelRules::public_members`], or the channel's own number
@@ -4226,6 +4315,7 @@ pub enum RoomEvent {
     /// can fill a channel. `members` is then how many accounts of that
     /// server the channel has.
     ChannelFull {
+        #[debug("<redacted>")]
         room: String,
         members: u32,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -4234,10 +4324,15 @@ pub enum RoomEvent {
     /// The channel is invite-only and this account is not one of its
     /// members: the join ticket it sent with `open`, or the lack of
     /// one, did not let it in. Sent instead of `Opened`.
-    TicketRefused { room: String, why: TicketRefusal },
+    TicketRefused {
+        #[debug("<redacted>")]
+        room: String,
+        why: TicketRefusal,
+    },
     /// Answer to [`RoomRequest::CreateTicket`]: the ticket whose hash is
     /// `hash` now lets people into `room`, and is listed as `id`.
     TicketCreated {
+        #[debug("<redacted>")]
         room: String,
         id: u64,
         #[debug("<redacted>")]
@@ -4246,12 +4341,17 @@ pub enum RoomEvent {
     },
     /// Answer to [`RoomRequest::ListTickets`].
     Tickets {
+        #[debug("<redacted>")]
         room: String,
         tickets: Vec<TicketInfo>,
     },
     /// Answer to [`RoomRequest::RevokeTicket`] and
     /// [`RoomRequest::RevokeTickets`]: how many were revoked.
-    TicketsRevoked { room: String, count: u32 },
+    TicketsRevoked {
+        #[debug("<redacted>")]
+        room: String,
+        count: u32,
+    },
     /// Who is in the channel on a guest pass, and until when, and who
     /// joined with a listen-only ticket: after `Opened` when there is
     /// anyone, and to the room whenever it changes. A guest reads its
@@ -4265,6 +4365,7 @@ pub enum RoomEvent {
     /// own signature ([`JoinAccept::holds`]), never on the server's
     /// word, so a server silences nobody.
     Passes {
+        #[debug("<redacted>")]
         room: String,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         guests: Vec<GuestInfo>,
@@ -4273,7 +4374,10 @@ pub enum RoomEvent {
     },
     /// This account is a Listener in the channel: its request for the
     /// floor, its message or its nudge was refused.
-    ListenOnly { room: String },
+    ListenOnly {
+        #[debug("<redacted>")]
+        room: String,
+    },
     /// A change to the room's encrypted group is due
     /// ([`due`](crate::due)), numbered `id` in the room. Sent to every
     /// connection in the room; with `carry`, this device is the one
@@ -4284,6 +4388,7 @@ pub enum RoomEvent {
     /// commit that carries it out. A device checks what backs a due
     /// itself: the server's word alone puts nobody out of the group.
     Due {
+        #[debug("<redacted>")]
         room: String,
         id: u64,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -4293,19 +4398,37 @@ pub enum RoomEvent {
     /// This account's guest pass for the channel ended: its connections
     /// are put out, and it opens the channel again only with a new join
     /// ticket. Also sent instead of `Opened`.
-    GuestEnded { room: String },
+    GuestEnded {
+        #[debug("<redacted>")]
+        room: String,
+    },
     /// A channel admin put this connection out of the room.
-    Kicked { room: String },
+    Kicked {
+        #[debug("<redacted>")]
+        room: String,
+    },
     /// Another connection opened the room.
-    Joined { room: String, sub: u32 },
+    Joined {
+        #[debug("<redacted>")]
+        room: String,
+        sub: u32,
+    },
     /// Another connection left the room.
-    Left { room: String, sub: u32 },
+    Left {
+        #[debug("<redacted>")]
+        room: String,
+        sub: u32,
+    },
     /// The room was deleted, or does not exist any more.
-    Closed { room: String },
+    Closed {
+        #[debug("<redacted>")]
+        room: String,
+    },
     /// Answer to `Fetch`; `epoch` is `None` when the group does not exist.
     /// With a GroupInfo, the group's ratchet tree follows, in `Tree`
     /// events.
     State {
+        #[debug("<redacted>")]
         room: String,
         epoch: Option<u64>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -4322,6 +4445,7 @@ pub enum RoomEvent {
     /// the last has `more` false. A room whose group has grown past
     /// [`MAX_TREE`] has none: one empty part, and no one can join.
     Tree {
+        #[debug("<redacted>")]
         room: String,
         epoch: u64,
         #[serde(with = "serde_with::As::<crate::B64>")]
@@ -4330,14 +4454,23 @@ pub enum RoomEvent {
         more: bool,
     },
     /// Your `Create` or `Commit` was accepted: the group is now in `epoch`.
-    Accepted { room: String, epoch: u64 },
+    Accepted {
+        #[debug("<redacted>")]
+        room: String,
+        epoch: u64,
+    },
     /// Your `Create` or `Commit` was turned away, usually because another
     /// came first. Fetch and try again.
-    Rejected { room: String, reason: String },
+    Rejected {
+        #[debug("<redacted>")]
+        room: String,
+        reason: String,
+    },
     /// Someone else's commit was accepted. `accept` is what the account
     /// whose device sent it signed when it joined the channel with a
     /// join ticket, if it did ([`JoinAccept`], [`JoinNote`]).
     Committed {
+        #[debug("<redacted>")]
         room: String,
         epoch: u64,
         #[serde(with = "serde_with::As::<crate::B64>")]
@@ -4347,21 +4480,28 @@ pub enum RoomEvent {
     },
     /// A note posted in the room by connection `from`.
     Posted {
+        #[debug("<redacted>")]
         room: String,
         from: u32,
         #[serde(with = "serde_with::As::<crate::B64>")]
         data: Vec<u8>,
     },
     /// You hold the floor; start sending audio.
-    TalkGranted { room: String, stream: u32 },
+    TalkGranted {
+        #[debug("<redacted>")]
+        room: String,
+        stream: u32,
+    },
     /// The floor is taken; `note` is the talker's.
     Busy {
+        #[debug("<redacted>")]
         room: String,
         #[serde(with = "serde_with::As::<crate::B64>")]
         note: Vec<u8>,
     },
     /// Connection `from` started talking.
     TalkStarted {
+        #[debug("<redacted>")]
         room: String,
         stream: u32,
         from: u32,
@@ -4370,6 +4510,7 @@ pub enum RoomEvent {
     },
     /// A talk turn ended. With `reason` set, the server ended it.
     TalkEnded {
+        #[debug("<redacted>")]
         room: String,
         stream: u32,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -4378,12 +4519,14 @@ pub enum RoomEvent {
     /// A read receipt ([`RoomRequest::Seen`]), as it is sent, or kept
     /// ([`RoomRequest::SeenGet`]). `at` is when the server took it.
     Seen {
+        #[debug("<redacted>")]
         room: String,
         at: i64,
         item: HistoryItem,
     },
     /// Connection `from` nudged the room.
     Nudged {
+        #[debug("<redacted>")]
         room: String,
         from: u32,
         #[serde(with = "serde_with::As::<crate::B64>")]
@@ -4395,6 +4538,7 @@ pub enum RoomEvent {
     /// name it to delete it where another server hosts the channel; none
     /// when nothing was stored.
     Message {
+        #[debug("<redacted>")]
         room: String,
         seq: u64,
         at: i64,
@@ -4410,6 +4554,7 @@ pub enum RoomEvent {
     /// Answer to `History`: stored messages, oldest first. `more` says
     /// there are others after the last.
     History {
+        #[debug("<redacted>")]
         room: String,
         messages: Vec<StoredMessage>,
         more: bool,
@@ -4420,6 +4565,7 @@ pub enum RoomEvent {
     /// opens the room, within 7 days. It is given once: a device whose
     /// key it is not ignores it.
     HistoryBundle {
+        #[debug("<redacted>")]
         room: String,
         due: u64,
         part: u32,
@@ -4430,6 +4576,7 @@ pub enum RoomEvent {
     /// Answer to `Missed`: stored voice turns, oldest first. `more` says
     /// there are others after the last.
     Missed {
+        #[debug("<redacted>")]
         room: String,
         turns: Vec<TurnInfo>,
         more: bool,
@@ -4440,6 +4587,7 @@ pub enum RoomEvent {
     /// the part's first frame, and `more` says another part follows. Sent
     /// on the connection's reliable stream, never as datagrams.
     Turn {
+        #[debug("<redacted>")]
         room: String,
         seq: u64,
         at: i64,
@@ -4452,14 +4600,20 @@ pub enum RoomEvent {
         more: bool,
     },
     /// A voice turn was stored: it is in the room's history now.
-    TurnStored { room: String, turn: TurnInfo },
+    TurnStored {
+        #[debug("<redacted>")]
+        room: String,
+        turn: TurnInfo,
+    },
     /// The channel in `room` moved to `new_room`: `version` and
     /// `signature` are an admin's signed word for it
     /// ([`keys::channel_move_message`]), and `data` its [`MoveNote`],
     /// sealed with the room's keys of `epoch`. Sent to the room when it
     /// moves, and after `Opened` to anyone who opens it later.
     Moved {
+        #[debug("<redacted>")]
         room: String,
+        #[debug("<redacted>")]
         new_room: String,
         version: u64,
         #[serde(with = "serde_with::As::<crate::B64>")]
@@ -4469,17 +4623,24 @@ pub enum RoomEvent {
         data: Vec<u8>,
     },
     /// Answer to `PrivateChannelCreate`: the invite-only channel is made.
-    PrivateChannel { room: String },
+    PrivateChannel {
+        #[debug("<redacted>")]
+        room: String,
+    },
     /// Other servers can reach the channel in `room`
     /// ([`Reach::Federated`]). Sent after `Opened` to an account of the
     /// channel's own server; a channel it is not sent for lives on that
     /// server only. Accounts of other servers are not sent it: every
     /// channel they open is one they can reach.
-    ChannelOpen { room: String },
+    ChannelOpen {
+        #[debug("<redacted>")]
+        room: String,
+    },
     /// A copy of a channel's welcome message, sealed with the room's keys
     /// of `epoch`: every copy kept, after `Opened`, and each new one as it
     /// is kept. Several may come for one room.
     Welcome {
+        #[debug("<redacted>")]
         room: String,
         epoch: u64,
         #[serde(with = "serde_with::As::<crate::B64>")]
@@ -4489,28 +4650,41 @@ pub enum RoomEvent {
     /// offering to fetch it, but keep their own copy unless its sender or
     /// a channel admin also says so in a signed note: the server alone
     /// cannot delete what a device kept.
-    Removed { room: String, seq: u64 },
+    Removed {
+        #[debug("<redacted>")]
+        room: String,
+        seq: u64,
+    },
     /// How much of the room's history is kept changed: the conversation's
     /// setting, or the server's.
-    RetentionChanged { room: String, retention: Retention },
+    RetentionChanged {
+        #[debug("<redacted>")]
+        room: String,
+        retention: Retention,
+    },
     /// The server that hosts the room, `hub`, cannot be reached, or does
     /// not talk to this one (`problem`): the room is not open. Nothing
     /// can be sent there, and nothing from there arrives, until
     /// [`RoomEvent::Reachable`].
     Unreachable {
+        #[debug("<redacted>")]
         room: String,
         hub: String,
         problem: LookupProblem,
     },
     /// The server that hosts the room answers again: open the room again,
     /// with a new proof.
-    Reachable { room: String },
+    Reachable {
+        #[debug("<redacted>")]
+        room: String,
+    },
     /// Messages in the room between `from` and `to` (seconds since 1970)
     /// may be missing: the server that hosts it, `hub`, could not reach
     /// this one for too long and stopped keeping them for it. Sent when
     /// it is found out, and again each time the room is opened while the
     /// history of that time is still kept.
     Gap {
+        #[debug("<redacted>")]
         room: String,
         hub: String,
         from: i64,
@@ -4523,6 +4697,7 @@ pub enum RoomEvent {
     Error {
         message: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[debug("<redacted>")]
         room: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         request: Option<String>,
@@ -4633,7 +4808,7 @@ impl SignupMode {
 }
 
 /// Server administration requests. Each is answered with `AdminState`
-/// (`Channels` with `ServerChannels`) or an `Error`. Each role may ask what
+/// (`PublicChannels` with `ServerChannels`, `CaseDetail` with one case) or an `Error`. Each role may ask what
 /// it and the roles below it may ([`AdminRequest::needs`]): moderators
 /// handle reports and channels, admins accounts and announcements, owners
 /// the server itself and its staff. Server staff never act as a channel's
@@ -4699,42 +4874,25 @@ pub enum AdminRequest {
     },
     /// Call off the planned restart. Owners only.
     CancelRestart,
-    /// List the server's channels.
-    Channels,
-    /// Close a channel for everyone: its room, history and rules are
-    /// deleted, and those in it told ([`RoomEvent::Closed`]). A public
-    /// channel's name may be made again unless it is blocked.
-    CloseChannel {
-        room: String,
+    /// Only hosted public channels, including those omitted from discovery.
+    PublicChannels,
+    /// Read one case. The case id alone conveys no authority.
+    CaseDetail {
+        id: String,
     },
-    /// Keep an account out of a channel: its connections are put out of
-    /// the room, and it cannot open it again until `AllowInChannel`. The
-    /// channel's own members still hold it in their encrypted group until
-    /// one of the channel's staff bans it. `name` is the name of an
-    /// account of this server, or the full address of an account of
-    /// another server, for a channel this server hosts.
-    RemoveFromChannel {
-        room: String,
-        name: String,
+    /// Change a public channel at the revision the actor saw.
+    PublicChannelAction {
+        reference: PublicChannelRef,
+        revision: u64,
+        operation: String,
+        change: ChannelAction,
     },
-    AllowInChannel {
-        room: String,
-        name: String,
-    },
-    /// Suspend a channel this server hosts, public or invite-only: the
-    /// server puts everyone out of its room
-    /// ([`RoomEvent::ChannelSuspended`]) and opens it for nobody, on
-    /// this server or another, until `UnsuspendChannel`. Nothing is
-    /// deleted. `reason` is for the record of what the staff did.
-    SuspendChannel {
-        room: String,
-        #[debug("<redacted>")]
-        #[serde(default, skip_serializing_if = "String::is_empty")]
-        reason: String,
-    },
-    /// Lift a channel's suspension.
-    UnsuspendChannel {
-        room: String,
+    /// A private channel can be acted on only through a verified case.
+    ReportChannelAction {
+        id: String,
+        revision: u64,
+        operation: String,
+        change: ChannelAction,
     },
     /// Stop anyone making a public channel with this name. A channel that
     /// has it already stays until it is closed.
@@ -4848,14 +5006,32 @@ pub enum AdminRequest {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         most: Option<u32>,
     },
-    /// Give one channel this server hosts its own number of members it
-    /// may have, in place of [`ChannelRules::private_members`] or
-    /// [`ChannelRules::public_members`]: `most` of 0 is no limit, and
-    /// none goes back to the server's number for its kind.
+    /// Override the public channel limit. None restores the server default.
     SetChannelMembers {
-        room: String,
+        reference: PublicChannelRef,
+        revision: u64,
+        operation: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         most: Option<u32>,
+    },
+}
+
+/// Random binding to one public channel. The host checks scope and revision again on write.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct PublicChannelRef(#[serde(with = "serde_with::As::<B64>")] pub [u8; 16]);
+
+/// The channel decisions allowed in both a public listing and a verified case.
+#[derive(derive_more::Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ChannelAction {
+    Suspend {
+        #[debug("<redacted>")]
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        reason: String,
+    },
+    Lift,
+    Delete {
+        confirmed: bool,
     },
 }
 
@@ -4893,14 +5069,13 @@ impl ServerRole {
     }
 }
 
-/// A channel as server staff see it: never what is said in it.
+/// A hosted public channel as server staff see it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ServerChannel {
-    pub room: String,
-    /// A public channel's name; invite-only ones have none the server
-    /// knows.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub name: Option<String>,
+    pub reference: PublicChannelRef,
+    pub revision: u64,
+    pub name: String,
     /// Unix time it was made.
     pub created_at: i64,
     /// Its owners, from its newest roster.
@@ -4914,10 +5089,6 @@ pub struct ServerChannel {
     pub members_most: Option<u32>,
     /// Connections in it now, not counting anyone invisible.
     pub online: u32,
-    /// Accounts the server keeps out of it: the names of this server's
-    /// accounts, then the full addresses of other servers' accounts.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub removed: Vec<String>,
     /// The server's staff suspended it: nobody opens it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub suspended: bool,
@@ -5101,12 +5272,10 @@ impl AdminRequest {
             | AdminRequest::SetLocalAccount { .. }
             | AdminRequest::SetChannelMembers { .. } => ServerRole::Admin,
             AdminRequest::State
-            | AdminRequest::Channels
-            | AdminRequest::CloseChannel { .. }
-            | AdminRequest::RemoveFromChannel { .. }
-            | AdminRequest::AllowInChannel { .. }
-            | AdminRequest::SuspendChannel { .. }
-            | AdminRequest::UnsuspendChannel { .. }
+            | AdminRequest::PublicChannels
+            | AdminRequest::CaseDetail { .. }
+            | AdminRequest::PublicChannelAction { .. }
+            | AdminRequest::ReportChannelAction { .. }
             | AdminRequest::ResolveReport { .. }
             | AdminRequest::DeleteReport { .. }
             | AdminRequest::ForwardReport { .. }
@@ -5918,7 +6087,9 @@ mod settings_tests {
         assert!(json.contains(r#""from_server":true"#), "{json}");
         assert_eq!(serde_json::from_str::<RoomEvent>(&json).unwrap(), share);
         let own = AdminRequest::SetChannelMembers {
-            room: "r".into(),
+            reference: PublicChannelRef([1; 16]),
+            revision: 1,
+            operation: "op".into(),
             most: None,
         };
         assert_eq!(own.needs(), ServerRole::Admin);
@@ -7679,26 +7850,45 @@ mod tests {
         assert_eq!(serde_json::from_str::<RoomEvent>(&json).unwrap(), suspended);
         // Moderators and up suspend a channel and lift it. The reason is
         // left out when there is none.
-        let ask = AdminRequest::SuspendChannel {
-            room: "r".into(),
-            reason: String::new(),
+        let reference = PublicChannelRef([7; 16]);
+        let ask = AdminRequest::PublicChannelAction {
+            reference,
+            revision: 3,
+            operation: "op".into(),
+            change: ChannelAction::Suspend {
+                reason: String::new(),
+            },
         };
         assert_eq!(ask.needs(), ServerRole::Moderator);
         let json = serde_json::to_string(&ask).unwrap();
-        assert!(
-            json.contains("suspend_channel") && !json.contains("reason"),
-            "{json}"
-        );
+        assert!(json.contains("suspend") && !json.contains("reason") && !json.contains("room"));
         assert_eq!(serde_json::from_str::<AdminRequest>(&json).unwrap(), ask);
         assert_eq!(
-            AdminRequest::UnsuspendChannel { room: "r".into() }.needs(),
+            AdminRequest::ReportChannelAction {
+                id: "case".into(),
+                revision: 1,
+                operation: "op".into(),
+                change: ChannelAction::Lift
+            }
+            .needs(),
             ServerRole::Moderator
         );
-        // A channel that is not suspended does not say so.
-        let channel: ServerChannel = serde_json::from_str(
-            r#"{"room":"r","created_at":1,"owners":[],"members":2,"online":1}"#,
-        )
-        .unwrap();
+        for action in [
+            "channels",
+            "close_channel",
+            "suspend_channel",
+            "unsuspend_channel",
+            "remove_from_channel",
+            "allow_in_channel",
+            "set_channel_members",
+        ] {
+            let request = serde_json::json!({"action":action, "room":"r", "name":"Sam"});
+            assert!(serde_json::from_value::<AdminRequest>(request).is_err());
+        }
+        let mut row = serde_json::json!({"reference":reference,"revision":1,"name":"Lobby","created_at":1,"owners":[],"members":2,"online":1});
+        let channel: ServerChannel = serde_json::from_value(row.clone()).unwrap();
+        row["room"] = "r".into();
+        assert!(serde_json::from_value::<ServerChannel>(row).is_err());
         assert!(!channel.suspended);
         assert_eq!(channel.members_most, None);
         assert!(
@@ -7771,9 +7961,13 @@ mod tests {
             ),
             format!(
                 "{:?}",
-                AdminRequest::SuspendChannel {
-                    room: "r".into(),
-                    reason: "secret two".into(),
+                AdminRequest::PublicChannelAction {
+                    reference: PublicChannelRef([0; 16]),
+                    revision: 2,
+                    operation: "op".into(),
+                    change: ChannelAction::Suspend {
+                        reason: "secret two".into()
+                    },
                 }
             ),
             format!(
@@ -8534,7 +8728,13 @@ mod tests {
             ServerRole::Admin
         );
         assert_eq!(
-            AdminRequest::CloseChannel { room: "r".into() }.needs(),
+            AdminRequest::PublicChannelAction {
+                reference: PublicChannelRef([2; 16]),
+                revision: 4,
+                operation: "op".into(),
+                change: ChannelAction::Delete { confirmed: true }
+            }
+            .needs(),
             ServerRole::Moderator
         );
         assert!(ServerRole::Moderator < ServerRole::Admin && ServerRole::Admin < ServerRole::Owner);
@@ -9019,7 +9219,7 @@ mod tests {
                 "{:?}",
                 ClientMessage::Room {
                     request: RoomRequest::Watch {
-                        room: "room".into(),
+                        room: "ROOM-SECRET".into(),
                         watch: "watch".into(),
                         endpoint: secret.into(),
                         p256dh: "P256DH-SECRET".into(),
@@ -9038,7 +9238,7 @@ mod tests {
             format!(
                 "{:?}",
                 RoomRequest::Remove {
-                    room: "room".into(),
+                    room: "ROOM-SECRET".into(),
                     seq: 4,
                     admin: None,
                     token: Some(hash.clone()),
@@ -9047,7 +9247,7 @@ mod tests {
             format!(
                 "{:?}",
                 RoomRequest::CreateTicket {
-                    room: "room".into(),
+                    room: "ROOM-SECRET".into(),
                     hash: hash.clone(),
                     key: vec![2; 32],
                     label: None,
@@ -9062,7 +9262,7 @@ mod tests {
             format!(
                 "{:?}",
                 RoomEvent::TicketCreated {
-                    room: "room".into(),
+                    room: "ROOM-SECRET".into(),
                     id: 1,
                     hash: hash.clone(),
                 }

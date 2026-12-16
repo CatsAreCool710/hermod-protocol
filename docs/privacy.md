@@ -7,6 +7,17 @@ has an account, which conversations they are in and when they talk.
 This page says what the server keeps and sees, and why. [How Hermod
 encrypts talk](encryption.md) covers the encryption itself.
 
+## What staff can see
+
+Staff tools list hosted public channels only. An invite-only channel
+can appear under a name its Owners published in the ordinary directory.
+The publication gives staff no link to its room. Private channel cases
+show a generic subject. Only authorized reviewers can open submitted
+evidence. A person can still include identifying information in what
+they choose to send. Case responses and audit entries omit private
+routing ids. A host operator with direct database access can see
+routing metadata.
+
 ## What the server keeps
 
 | Kept | Why |

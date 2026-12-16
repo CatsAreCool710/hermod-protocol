@@ -100,8 +100,8 @@ impl ReportCategory {
     }
 }
 
-/// Whom or what a report is about.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// Service routing for a report. Staff receive a CaseSubject instead.
+#[derive(derive_more::Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ReportAbout {
     /// A person, by full address.
@@ -110,15 +110,18 @@ pub enum ReportAbout {
     Channel { address: String },
     /// An invite-only channel: its room id, which is all a server knows
     /// of it.
-    PrivateChannel { room: String },
+    PrivateChannel {
+        #[debug("<redacted>")]
+        room: String,
+    },
 }
 
 impl ReportAbout {
-    /// The address or room id it names.
+    /// A label safe for audit. Never use the label to join cases.
     pub fn name(&self) -> &str {
         match self {
             ReportAbout::Person { address } | ReportAbout::Channel { address } => address,
-            ReportAbout::PrivateChannel { room } => room,
+            ReportAbout::PrivateChannel { .. } => "Invite-only channel",
         }
     }
 
@@ -277,7 +280,6 @@ impl std::fmt::Debug for NewReport {
             .field("category", &self.category)
             .field("note", &self.note.len())
             .field("items", &self.items.len())
-            .field("room", &self.room)
             .field("hub", &self.hub)
             .field("forward", &self.forward)
             .field("forward_with_name", &self.forward_with_name)
@@ -332,7 +334,6 @@ impl std::fmt::Debug for ChannelReport {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ChannelReport")
             .field("id", &self.id)
-            .field("room", &self.room)
             .field("category", &self.category)
             .field("note", &self.note.len())
             .field("items", &self.items.len())
@@ -525,9 +526,63 @@ impl ReportOutcome {
     }
 }
 
-/// A report as the server's staff see it. Its `Debug` form leaves out
-/// what the reporter wrote: that is for the staff, not for a log.
+/// The subject a staff member can see. Private cases carry no routing data.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum CaseSubject {
+    Person { address: String },
+    Channel { address: String },
+    PrivateChannel {},
+}
+
+impl From<&ReportAbout> for CaseSubject {
+    fn from(value: &ReportAbout) -> Self {
+        match value {
+            ReportAbout::Person { address } => Self::Person {
+                address: address.clone(),
+            },
+            ReportAbout::Channel { address } => Self::Channel {
+                address: address.clone(),
+            },
+            ReportAbout::PrivateChannel { .. } => Self::PrivateChannel {},
+        }
+    }
+}
+
+/// What the staff queue needs before a fresh access check.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CaseSummary {
+    pub id: String,
+    pub about: CaseSubject,
+    pub category: ReportCategory,
+    pub at: i64,
+    pub state: ReportState,
+    pub forward: bool,
+}
+
+/// Submitted evidence for one authorized reader. Recordings have a separate check.
 #[derive(derive_more::Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CaseDetail {
+    pub summary: CaseSummary,
+    #[debug("<redacted>")]
+    pub from: String,
+    #[debug("<redacted>")]
+    pub note: String,
+    #[debug("<redacted>")]
+    pub items: Vec<ReportedItem>,
+    pub forward_with_name: bool,
+    pub forward_note: bool,
+    pub destination: Option<String>,
+    pub forwarded_by: Option<String>,
+    pub passed_to: Option<String>,
+    /// Present only for a case authorized for a channel decision at this host.
+    pub revision: Option<u64>,
+}
+
+/// Internal service record. Never serialize it to a staff client.
+#[derive(derive_more::Debug, Clone, PartialEq, Eq)]
 pub struct Report {
     /// The id its reporter's app made. For one another server passed
     /// on, the id that server gave it.
@@ -538,42 +593,66 @@ pub struct Report {
     pub about: ReportAbout,
     pub category: ReportCategory,
     #[debug("<redacted>")]
-    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub note: String,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub items: Vec<ReportedItem>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[debug("<redacted>")]
     pub room: Option<String>,
     /// The name of the channel `room` is, if it is a public one.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub channel: Option<String>,
     /// When the server got it: Unix time.
     pub at: i64,
     pub state: ReportState,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub outcome: Option<ReportOutcome>,
     /// The reporter lets this server's staff pass it on to the staff of
     /// another server.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub forward: bool,
     /// If it is passed on, the reporter's address goes with it.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub forward_with_name: bool,
     /// If it is passed on, the note goes with it.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub forward_note: bool,
     /// The domain of the server that hosts `room`, if it is another.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hub: Option<String>,
     /// The domain of the server whose staff passed it on to this one.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub forwarded_by: Option<String>,
     /// The domain of the server it was passed on to.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub passed_to: Option<String>,
 }
 
 impl Report {
+    pub fn summary(&self) -> CaseSummary {
+        CaseSummary {
+            id: self.id.clone(),
+            about: (&self.about).into(),
+            category: self.category,
+            at: self.at,
+            state: self.state,
+            forward: self.forward,
+        }
+    }
+
+    pub fn detail(&self, domain: &str, revision: Option<u64>) -> CaseDetail {
+        CaseDetail {
+            summary: self.summary(),
+            from: self.from.clone(),
+            note: self.note.clone(),
+            items: self
+                .items
+                .iter()
+                .cloned()
+                .map(|mut item| {
+                    item.seq = None;
+                    item.without_audio()
+                })
+                .collect(),
+            forward_with_name: self.forward_with_name,
+            forward_note: self.forward_note,
+            destination: self.other_server(domain).filter(|_| self.forward),
+            forwarded_by: self.forwarded_by.clone(),
+            passed_to: self.passed_to.clone(),
+            revision,
+        }
+    }
+
     /// The domain of the server a report can be passed on to: the one
     /// the person or channel it is about is on or, if that is `domain`,
     /// this server's own, the one that hosts the conversation it
@@ -868,6 +947,38 @@ mod tests {
             forwarded_by: None,
             passed_to: None,
         }
+    }
+
+    #[test]
+    fn private_cases_have_no_staff_routing_or_log_identifiers() {
+        let room = "x".repeat(43);
+        let mut r = report();
+        r.room = Some(room.clone());
+        r.about = ReportAbout::PrivateChannel { room: room.clone() };
+        let queue = serde_json::to_string(&r.summary()).unwrap();
+        let evidence = r.detail("example.org", Some(7));
+        let detail = serde_json::to_string(&evidence).unwrap();
+        assert!(
+            evidence
+                .items
+                .iter()
+                .all(|i| i.seq.is_none() && i.audio_len() == 0)
+        );
+        assert!(!queue.contains(&r.from) && !queue.contains(&r.note));
+        assert!(detail.contains(&r.note));
+        let forwarded = r.to_forward("example.org").unwrap();
+        for text in [
+            queue,
+            detail,
+            format!("{r:?} {forwarded:?} {evidence:?}"),
+            r.about.name().into(),
+        ] {
+            assert!(!text.contains(&room));
+        }
+        assert!(
+            serde_json::from_str::<CaseSubject>(r#"{"kind":"private_channel","room":"id"}"#)
+                .is_err()
+        );
     }
 
     #[test]

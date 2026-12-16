@@ -1291,6 +1291,12 @@ join and read it like anyone else. In an invite-only channel, it cannot.
 
 ## Channel staff
 
+Server staff permissions give no room key, membership or access to
+history. A public channel reference or report id can authorize no
+MLS operation. The server receives only evidence a reporter chooses
+to share. Reports sealed for a channel's own staff remain separate.
+
+
 A channel's staff are accounts: its Owners, Admins and Moderators. Each
 signs what they do as staff with their own account's **identity key**.
 There is no key that staff share.
