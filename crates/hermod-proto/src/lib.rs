@@ -1947,6 +1947,12 @@ pub struct HistoryItem {
     pub data: Vec<u8>,
 }
 
+/// What the server says when it turns away a `message` sealed in an
+/// epoch its room's group has left ([`RoomRequest::Message`]): an
+/// [`RoomEvent::Error`] for the room, with `request` `message`. The
+/// device seals it again once it has taken in the change.
+pub const MESSAGE_EPOCH_LEFT: &str = "This conversation changed while you were sending. Try again.";
+
 /// Largest history item: a text message of [`MAX_TEXT_CHARS`] at four
 /// bytes each, with its note, signature and padding.
 pub const MAX_HISTORY_ITEM: usize = 16 * 1024;
@@ -4055,7 +4061,15 @@ pub enum RoomEvent {
     /// The channel's rules do not allow this account: it is banned, or its
     /// server is not allowed. Sent instead of `Opened`, or when new rules
     /// rule it out; the room is then closed for this connection.
-    Banned { room: String },
+    Banned {
+        room: String,
+        /// Instead of `Opened`, the channel's signed state, as `Opened`
+        /// would have given it: the device need not take the server's
+        /// word for the ban, which its staff signed. When new rules rule
+        /// the account out, they came just before, in `ChannelChanged`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        state: Option<moderation::ChannelState>,
+    },
     /// The admins of `server` keep this account out of public channels
     /// ([`AdminRequest::Restrict`]): its own server's, for every public
     /// channel, or those of the server that hosts this one, for the

@@ -171,7 +171,7 @@ How to read the tables:
 | `kick` | `room`, `action` | `action` is a `SignedChannelAction` of kind `kick`. The account's connections get `kicked`, and the room a `due` of `kicked`. |
 | `talk_end` | none | Gives the floor back. |
 | `nudge` | `room`, `data` (bytes), optional `admin` (bytes) | A sealed nudge, not stored. In a channel only its staff send one, with the signature `admin`. The others get `nudged`. |
-| `message` | `room`, `data` (bytes), `item` (a `HistoryItem`), optional `owner` (bytes) | A sealed text message: `data` is the MLS message, which everyone in the room, the sender included, gets as `message`; `item` is the same note as a history item, which is what the server stores. |
+| `message` | `room`, `data` (bytes), `item` (a `HistoryItem`), optional `owner` (bytes) | A sealed text message: `data` is the MLS message, which everyone in the room, the sender included, gets as `message`; `item` is the same note as a history item, which is what the server stores. One sealed in an epoch the group has left is turned away with an `error` for its room, `request` `message` and the words of `MESSAGE_EPOCH_LEFT`; every refusal of a `message` is one, one for each, in the order they came. |
 | `history_bundle` | `room`, `due`, `leaf`, `part`, `parts`, `data` (bytes) | The keys of history for a joiner, as due `due` asked, sealed to the key it made for the hand-off, for its place `leaf`: part `part` of `parts`, each at most 256 KiB, at most 128 parts, the newest epochs first. Only the connection asked may send it. The server keeps the first whole set for 7 days and gives it to the joiner's account as `history_bundle`. |
 | `history_key` | `room`, `key` (a `SignedHandoffKey`) | The key this device made to be handed history in the room, right after its join, or when it first opens a room its account is in. The server keeps it 7 days, and sends the `history` due once it has it. |
 | `history_bundle_bad` | `room`, `due` | The bundle of due `due` holds a key that opens nothing of its epoch. The device may send a new `history_key`, once, and the server asks another device. |
@@ -204,7 +204,7 @@ How to read the tables:
 | `limits` | `room`, `talk_limit`, `quality`, `packet_ms` | The hosting server changed what it allows in the room: the talk time limit, the highest voice quality, or `packet_ms`, the shortest voice packets the hosting server allows, in ms: 10, 20 or 40. |
 | `channel_changed` | `room`, `state`, `talk_limit` | The channel's staff or rules changed. `state` is a `ChannelState`. |
 | `rules_outdated` | `room`, `state`, `talk_limit` | Rules that this connection sent were not newer than the channel's. `state` is what the channel has now. |
-| `banned` | `room` | The rules do not allow this account. Sent in place of `opened`, or when new rules rule it out. |
+| `banned` | `room`, optional `state` (a `ChannelState`) | The rules do not allow this account. Sent in place of `opened`, with the channel's signed `state` so the device can check the ban itself, or when new rules rule it out, after the `channel_changed` that carries them. |
 | `restricted` | `room`, `server` | See [restrictions](protocol.md#warnings-suspensions-and-restrictions). |
 | `channel_suspended` | `room`, `server` | The staff of `server` suspended the channel. |
 | `channel_full` | `room`, `members`, `from_server` | The channel has as many members as it may have. With `from_server`, the asker's server has its share of them. |
@@ -223,7 +223,7 @@ How to read the tables:
 | `state` | `room`, optional `epoch`, `commits`, optional `group_info` (bytes) | Answer to `fetch`. There is no `epoch` when the room has no group. Each commit is a `RoomCommit`. With a `group_info`, the group's tree follows in `tree` events. |
 | `tree` | `room`, `epoch`, `data` (bytes), optional `more` | A part of the sealed ratchet tree of the room's group at `epoch`, right after a `state` with a `group_info`. Parts come in order; every part but the last has `more` true. A room whose group has grown past `MAX_TREE` has no tree: one empty part, and no one can join. |
 | `accepted` | `room`, `epoch` | This connection's `create` or `commit` was taken. The group is now in `epoch`. |
-| `rejected` | `room`, `reason` | It was not taken, usually because another came first. Send `fetch` and try again. |
+| `rejected` | `room`, `reason` | It was not taken, usually because another came first. Send `fetch` and try again. Every `create` or `commit` the server does not take gets one, whatever turned it away. |
 | `committed` | `room`, `epoch`, `commit` (bytes), optional `accept` | Another connection's commit was taken. |
 | `posted` | `room`, `from`, `data` (bytes) | A note that connection `from` posted. |
 | `talk_granted` | `room`, `stream` | This connection holds the floor. |
