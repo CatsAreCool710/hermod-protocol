@@ -59,6 +59,17 @@ what the server sees or what is encrypted, `privacy.md` and
 - **Never commit local data.** `dev/`, databases, `.env` files, keys and
   passwords stay out; the pre-commit hook refuses them.
 
+## Tests and failures
+
+- A failing test is a finding. Trace it to its real cause in the code or
+  the test, and fix that. Do not rerun until it passes, loosen what it
+  checks, or call it flaky without saying why it fails.
+- Tests wait for the event they expect, with a deadline; they never sleep
+  a fixed time and hope. Allow for a busy machine: timing that holds on an
+  idle one may not hold while other builds run.
+- Run one heavy build or full check at a time on a machine. Two at once
+  make each other's timing tests fail.
+
 ## How to work here
 
 - Conventional Commits (`feat(rooms): ...`, `fix: ...`, `!` for breaking).
