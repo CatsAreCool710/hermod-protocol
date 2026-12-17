@@ -326,6 +326,9 @@ pub enum ChannelNotice {
         until: Option<i64>,
         reason: MemberReason,
     },
+    HandoverLapsed {
+        offer: Digest,
+    },
     SuccessorLapsed {
         offer: Digest,
     },
@@ -336,6 +339,7 @@ pub enum ChannelNotice {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum MemberReason {
+    Ownership,
     Rules,
     JoinLimit,
     Suspension,

@@ -5,7 +5,7 @@
 use crate::{
     binding::{Account, Attempt, Authorization, Challenge, Id, Operation, Proof, Session},
     control::{
-        AccountStanding, Origin, OwnerChange,
+        AccountStanding, Assignment, Authority, Origin, OwnerChange,
         settlement::*,
         transfer::{ContinueRoster, TransferComplete},
     },
@@ -156,6 +156,12 @@ impl Mutation {
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Request {
+    /// Local only, scoped to the device binding's room. Owners may
+    /// look up an eligible candidate. Recipients can read their own offer.
+    Ownership {
+        candidate: Option<String>,
+        offer: Option<Digest>,
+    },
     Proposer {
         lookup: Lookup,
     },
@@ -213,9 +219,25 @@ pub enum Request {
     },
 }
 
+/// A private view for one party to an assignment, never staff or peers.
+/// Verify the head against the channel chain before signing a change.
+#[derive(derive_more::Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[debug("OwnershipView(<redacted>)")]
+#[serde(deny_unknown_fields)]
+pub struct OwnershipView {
+    pub head: Authority,
+    pub assignment: Assignment,
+    pub candidate: Option<Account>,
+    pub pending: Option<Signed<OwnerChange>>,
+    pub successor: Option<crate::control::Consent>,
+}
+
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "event", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Event {
+    Ownership {
+        view: Box<OwnershipView>,
+    },
     Proposer {
         proof: Box<ProposerProof>,
     },
@@ -458,6 +480,23 @@ mod tests {
         assert!(!format!("{frame:?}").contains(&room));
         let local = ClientMessage::Room { request };
         assert_eq!(ClientMessage::from_json(&local.to_json()).unwrap(), local);
+        let query = ClientMessage::Room {
+            request: RoomRequest::Group {
+                action: Box::new(Request::Ownership {
+                    candidate: Some("sam@example.org".into()),
+                    offer: None,
+                }),
+            },
+        };
+        assert_eq!(ClientMessage::from_json(&query.to_json()).unwrap(), query);
+        assert!(!format!("{query:?}").contains("sam@example.org"));
+        for kind in ["ownership", "registration"] {
+            assert!(serde_json::from_value::<Purpose>(kind.into()).is_err());
+        }
+        assert_eq!(
+            serde_json::from_str::<MemberReason>(r#""ownership""#).unwrap(),
+            MemberReason::Ownership
+        );
         let ask = ClientMessage::AccountControl {
             action: Box::new(AccountRequest::DeletionPlan {
                 request: Id::fresh(),

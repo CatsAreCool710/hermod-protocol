@@ -1317,6 +1317,12 @@ holds a place in this channel at offer, acceptance and execution.
 A contact, old account lifetime or place elsewhere gives no right.
 Leaving the channel or server lapses the offer and triggers a durable
 `SuccessorLapsed` notice to the Owner. Rejoining cannot revive it.
+After binding a device, use `Ownership` to read the current assignment
+and eligible candidate as the Owner, or an exact offer as its recipient.
+The host derives the room from the binding. It never accepts that query
+from peers or grants it by staff role. Notify members of an executed
+change with `MemberReason::Ownership`. Only the offering Owner sees
+`HandoverLapsed` or `SuccessorLapsed`.
 An offer to become a successor confers no rights. Accept the exact
 grant and keep its receipt. Cancellation, withdrawal or loss of place
 invalidates it. A transfer now needs its own separate acceptance.
