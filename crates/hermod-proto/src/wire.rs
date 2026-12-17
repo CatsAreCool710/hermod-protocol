@@ -175,6 +175,17 @@ impl Mutation {
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Request {
+    /// Resolve before creating an invitation. Carries no room or peer list.
+    ContactIdentity {
+        address: String,
+    },
+    /// Bound to the recipient's session. Retry the same signed bytes.
+    ConfirmContact {
+        agreement: Box<crate::contact::Agreement>,
+    },
+    ContactStatus {
+        invitation: Digest,
+    },
     /// Local only, scoped to the device binding's room. Owners may
     /// look up an eligible candidate. Recipients can read their own offer.
     Ownership {
@@ -292,6 +303,12 @@ pub struct OwnershipView {
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "event", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Event {
+    ContactIdentity {
+        account: Account,
+    },
+    ContactConfirmed {
+        confirmed: Box<crate::contact::Confirmed>,
+    },
     Ownership {
         view: Box<OwnershipView>,
     },

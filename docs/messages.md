@@ -167,6 +167,7 @@ How to read the tables:
 | `leave_channel` | `room` | Releases the channel membership. Send the signed departure for the occupied group place separately. |
 | `visibility` | `hidden` | Hides this connection from the others in its rooms, or shows it. |
 | `close` | `room` | Deletes a room of two contacts for both. |
+| `group` | `action` | [Contact confirmation](protocol.md#confirming-a-contact) uses `contact_identity` with an address, `confirm_contact` with the signed agreement and `contact_status` with the invitation digest. Answers are `contact_identity` with the account or `contact_confirmed` with the agreement and signed receipt. A `contact_ended` account notice carries both host and home proofs. |
 | `fetch` | `room`, optional `from_epoch` | Asks for the group's state. Answer: `state`. |
 | `tree` | `room`, `epoch`, `data` (bytes), optional `more` | A part of the sealed ratchet tree of the group that this connection's next `create` or `commit` for the room makes: epoch 0 for a `create`, the epoch after the commit's for a `commit`. Parts come in order, each at most 256 KiB (`TREE_PART`) and in all at most 4 MiB (`MAX_TREE`). Every part but the last has `more` true. There is no answer. A tree over the cap is dropped: its `commit` is still taken, and the room keeps no tree until a later one fits. |
 | `create` | `room`, `group_info` (bytes), `closable` | Starts the group of an open room at epoch 0. Its tree comes first, in `tree` requests. Answer: `accepted` or `rejected`. |

@@ -679,6 +679,29 @@ with `deliver`:
   staff member's account. They do not see what it says. The limits on
   notes from one account apply.
 
+### Confirming a contact
+
+Use `ContactIdentity` with the authenticated directory identity to
+resolve the current lifetime before offering a contact. The inviter
+starts the private group and seals a signed `Pair` into the invitation.
+It names the host, room, creation, generation and both accounts.
+A profile update carries no authority to establish a contact.
+
+After checking the expected pair and choosing to accept, the recipient
+signs the digest of the exact invitation. Submit both records with
+`ConfirmContact` on a bound session. The host verifies the current
+lifetimes, standing, scope and closure routing in the activation write.
+Both parties can recover the same `ContactConfirmed` result with
+`ContactStatus` and the invitation digest. Verify both signatures and
+the host receipt against the expected pair and trusted key history.
+Until then show “Waiting for contact confirmation.” Send only after
+ordinary admission also succeeds. A reply never starts a microphone.
+
+On account closure the surviving peer checks the `ContactEnded`
+notice against that invitation, notice id, host signature and the
+home's signed final standing for the exact other account. Acknowledge
+only after saving the result. Keep the peer's own copy of past messages.
+
 ### Contact links
 
 A contact link lets whoever holds it send one account a contact

@@ -5,6 +5,13 @@ device and opened only on the other members' devices. The server passes
 it on without being able to open it, and keeps the groups of devices in
 order without holding content keys.
 
+For contacts, the inviter places a signed offer inside the padded
+inbox seal. Its digest is also covered by the invitation signature.
+The other account signs that exact offer on acceptance. The host
+sees the two consents on confirmation. They grant no MLS secrets.
+Devices still check the joining credential and device list. Only
+the two confirmed account lifetimes may participate.
+
 The app side is in `crates/hermod-e2ee`. The server side is in
 `crates/hermod-server/src/rooms.rs` in the hermod-server repository.
 The messages are in `crates/hermod-proto` (protocol version 1, QUIC

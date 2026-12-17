@@ -4,6 +4,8 @@ What changed in each release of the Hermod protocol, the wire protocol and end-t
 
 ## [0.1.0] Unreleased
 
+- Bind contact invitations and acceptance to both account lifetimes and the exact room. Require a signed host confirmation and verify closure even after the last device leaves.
+
 - Retire name-only account closure messages. Verify a final closure against the exact account lifetime and the signing history of its home server. Keep this proof out of ordinary name lookups.
 
 - Retire requests for a device to choose whom to remove for a ban or kick. Verify the host's proposed targets against signed rules or the staff action at its epoch.

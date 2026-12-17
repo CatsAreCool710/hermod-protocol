@@ -191,7 +191,8 @@ routing metadata.
 | Reports: who reported whom or which channel, in which conversation, what kind of thing happened, the note and the items the reporter chose, at most the newest 1,000 with their contents | For the server's staff. A report's contents are kept for a limited time after it is resolved, and deleted at once if it is withdrawn. A summary without them is kept longer. |
 | Staff actions: who did what to which account or channel, when, and the reason | The server's record of what its staff did. Kept as long as the operator set. |
 | Warnings not yet given, suspensions and restrictions of accounts, and suspensions of channels | To enforce them. A warning is deleted once one of the account's apps has it. |
-| In memory only, while connected: which accounts have which rooms open | To pass conversations on, and to keep banned accounts out of channels. Never logged. For a room of two contacts, it is never stored either, and it is gone when they disconnect. |
+| Which accounts currently have rooms open | In memory while connected for routing and access checks. Never logged. |
+| Confirmed contact pair, account lifetimes and signed consent | The host knows both parties on confirmation, even before the recipient joins. Keep through device absence so closure ends the room. Remove on ending, apart from outstanding delivery and bounded replay. A remote home needs the route for its own account. Staff cannot list these pairings. |
 | Room id, current public MLS tree, device admissions, recent renewal observations, sealed joining snapshot and closure authority | These identify participants even in a private channel or a conversation between two contacts. Replace the previous state on acceptance. Drop departed admissions except for disputes and bounded replay. Delete on retirement. |
 | Current admission proof | Keep the device-signed joining head, sealed note and sealed copy with the occupied admission so a new device can verify it after replay expires. Erase this copy when that admission ends. The host can link the sealed note with a refusal. |
 | Public commits, signed external proposals, replay evidence, sealed join copies and attempt outcomes | Replay at most 64 accepted changes and at most 30 days. The byte limit can shorten that window. Prune complete changes together. Expire failed attempts within 30 days. Gaps are visible on recovery. |
@@ -211,9 +212,10 @@ routing metadata.
 | Apps registered to log in for people: each app's name, website and redirect addresses, and a hash of its secret if it has one | For logging in through the browser (see [Logging in](login.md)). |
 
 Your contact list and personal labels stay in your sealed vault.
-The host can still infer a contact relationship from the accounts
-and devices on a two-person room's public tree, including while
-both people are disconnected. Stored history omits sender names.
+The host knows who confirmed a contact and can see its public
+device tree while both people are disconnected. An unanswered
+invitation keeps the room binding inside its seal. Stored history
+omits sender names.
 Retirement removes live state. Backup copies can remain until
 their scheduled expiry.
 
@@ -322,8 +324,9 @@ connection it is.
   inside what you sign.
 - You can block a person, or everyone on another server. Your server
   then drops their notes. It keeps the list to do so. They are not told.
-- When they add you back, they join the room. Once both have, you can
-  talk. If both of you add each other at the same moment, the room with
+- When they add you back, both devices wait for the host to confirm
+  both signatures. Once admission checks also pass you can talk.
+  If both of you add each other at the same moment, the room with
   the smaller id wins on both sides.
 - **Verifying is optional.** Each pair of contacts has safety words: two
   rows of twelve words, one row worked out from each person's identity

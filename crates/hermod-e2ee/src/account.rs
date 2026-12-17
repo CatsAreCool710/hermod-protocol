@@ -10,8 +10,10 @@ use chacha20poly1305::aead::{Aead, KeyInit, Payload};
 use chacha20poly1305::{XChaCha20Poly1305, XNonce};
 use crypto_box::{PublicKey as BoxPublic, SecretKey as BoxSecret};
 use ed25519_dalek::{Signer, SigningKey};
+use hermod_proto::contact::{Acceptance, Agreement, Pair};
 use hermod_proto::keys::{DeviceEntry, DeviceList, SignedDeviceList, signed};
 use hermod_proto::moderation::{Policy, Roster, SignedPolicy, SignedRoster};
+use hermod_proto::record::Signed;
 use hermod_proto::{DeviceCert, IdentityInfo, from_b64, to_b64};
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
@@ -226,6 +228,67 @@ impl AccountSecret {
         let statement = review.decision(rules.as_ref())?;
         let decision = hermod_proto::record::Signed::sign(&statement, &self.identity())?;
         Some(hermod_proto::restart::approval::Approval { decision, rules })
+    }
+
+    /// Keep the signed offer with the pending contact in the sealed vault.
+    pub fn offer_contact(&self, pair: &Pair) -> Option<Signed<Pair>> {
+        if !pair.valid() || self.identity_key() != pair.inviter.identity {
+            return None;
+        }
+        Signed::sign(pair, &self.identity())
+    }
+
+    /// The app supplies the independently checked pair after the user accepts.
+    pub fn accept_contact(&self, pair: &Pair, invitation: &Signed<Pair>) -> Option<Agreement> {
+        if self.identity_key() != pair.recipient.identity
+            || !pair.valid()
+            || invitation.open(&pair.inviter.identity).as_ref() != Some(pair)
+        {
+            return None;
+        }
+        Some(Agreement {
+            invitation: invitation.clone(),
+            acceptance: Signed::sign(
+                &Acceptance {
+                    invitation: invitation.digest(),
+                },
+                &self.identity(),
+            )?,
+        })
+    }
+
+    pub fn contact_invite(
+        &self,
+        offer: &Signed<Pair>,
+        their_keys: &IdentityInfo,
+        room: &crate::RoomKey,
+        profile: Option<&ProfileShare>,
+        ticket: Option<&hermod_proto::JoinTicket>,
+    ) -> anyhow::Result<Vec<u8>> {
+        let pair = offer
+            .open(&self.identity_key())
+            .ok_or_else(|| anyhow!("Invalid contact offer"))?;
+        if !pair.valid()
+            || self.identity_key() != pair.inviter.identity
+            || their_keys.identity_key != pair.recipient.identity
+            || !room.private()
+            || room.id() != pair.room
+        {
+            bail!("Contact offer does not match the invitation");
+        }
+        self.seal_invite(
+            &pair.inviter.address,
+            &pair.recipient.address,
+            their_keys,
+            &room.to_bytes(),
+            &pair.channel.host,
+            None,
+            None,
+            profile,
+            ticket,
+            None,
+            Some(offer),
+        )
     }
 
     /// Only the actor's account can sign a change or accept an offer.
@@ -498,6 +561,27 @@ impl AccountSecret {
         ticket: Option<&hermod_proto::JoinTicket>,
         request: Option<&hermod_proto::RequestToken>,
     ) -> anyhow::Result<Vec<u8>> {
+        // Channel invitations and profile updates never authorize a contact.
+        self.seal_invite(
+            from, to, their_keys, room_key, hub, channel, maker, profile, ticket, request, None,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn seal_invite(
+        &self,
+        from: &str,
+        to: &str,
+        their_keys: &IdentityInfo,
+        room_key: &[u8; 32],
+        hub: &str,
+        channel: Option<&str>,
+        maker: Option<&str>,
+        profile: Option<&ProfileShare>,
+        ticket: Option<&hermod_proto::JoinTicket>,
+        request: Option<&hermod_proto::RequestToken>,
+        contact: Option<&Signed<Pair>>,
+    ) -> anyhow::Result<Vec<u8>> {
         if !their_keys.verify() {
             bail!("{to}'s published keys do not check out");
         }
@@ -505,7 +589,7 @@ impl AccountSecret {
         let signature = self
             .identity()
             .sign(&Invite::signed_message(
-                from, to, time, room_key, hub, channel, maker, profile, ticket, request,
+                from, to, time, room_key, hub, channel, maker, profile, ticket, request, contact,
             ))
             .to_bytes()
             .to_vec();
@@ -521,6 +605,7 @@ impl AccountSecret {
             profile: profile.cloned(),
             ticket: ticket.cloned(),
             request: request.cloned(),
+            contact: contact.cloned(),
             signature: to_b64(&signature),
         };
         seal_to_inbox(&their_keys.inbox_key, &serde_json::to_vec(&invite)?)
@@ -585,6 +670,7 @@ impl AccountSecret {
                     invite.profile.as_ref(),
                     invite.ticket.as_ref(),
                     invite.request.as_ref(),
+                    invite.contact.as_ref(),
                 ),
                 &signature,
             )
@@ -606,6 +692,24 @@ impl AccountSecret {
             && hermod_proto::split_address(&to).1 != hub
         {
             bail!("an invitation to talk on a server that is neither person's");
+        }
+        if let Some(offer) = &invite.contact {
+            let pair = offer
+                .open(&invite.identity.identity_key)
+                .ok_or_else(|| anyhow!("Invalid contact offer"))?;
+            if !pair.valid()
+                || invite.channel.is_some()
+                || invite.maker.is_some()
+                || invite.request.is_some()
+                || pair.channel.host != invite.hub
+                || pair.inviter.address != from
+                || pair.recipient.address != to
+                || invite.identity.identity_key != pair.inviter.identity
+                || self.identity_key() != pair.recipient.identity
+                || pair.room != crate::RoomKey::from_bytes(*room_key).id()
+            {
+                bail!("Contact offer does not match the invitation");
+            }
         }
         Ok(invite)
     }
@@ -657,6 +761,8 @@ pub struct Invite {
     /// it made. Signed with the rest.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub request: Option<hermod_proto::RequestToken>,
+    /// Present only for a contact offer, never for profile updates.
+    pub contact: Option<Signed<Pair>>,
     signature: String,
 }
 
@@ -673,6 +779,7 @@ impl Invite {
         profile: Option<&ProfileShare>,
         ticket: Option<&hermod_proto::JoinTicket>,
         request: Option<&hermod_proto::RequestToken>,
+        contact: Option<&Signed<Pair>>,
     ) -> Vec<u8> {
         // Always the same fields, each with its length: an empty channel is
         // none (a channel's name is never empty), so an invitation to talk
@@ -685,6 +792,7 @@ impl Invite {
         let ticket = ticket.map(|t| t.to_text()).unwrap_or_default();
         // And an empty request token is none.
         let request = request.map(|t| t.to_text()).unwrap_or_default();
+        let offer = contact.map(Signed::digest);
         signed(
             "invitation",
             &[
@@ -699,6 +807,7 @@ impl Invite {
                 // An empty maker is none: an address is never empty.
                 maker.unwrap_or_default().as_bytes(),
                 request.as_bytes(),
+                offer.as_ref().map_or(&[], |d| d.0.as_slice()),
             ],
         )
     }
@@ -932,6 +1041,90 @@ mod tests {
     use super::*;
 
     #[test]
+    fn only_the_exact_sealed_offer_can_be_accepted() -> anyhow::Result<()> {
+        use hermod_proto::{
+            binding::{Account, Channel, Id},
+            moderation::first_link,
+        };
+        let kim = AccountSecret::generate();
+        let sam = AccountSecret::generate();
+        let bo = AccountSecret::generate();
+        let room = crate::RoomKey::random();
+        let account = |address: &str, secret: &AccountSecret| Account {
+            address: address.into(),
+            identity: secret.identity_key().try_into().unwrap(),
+            incarnation: Id::fresh(),
+        };
+        let pair = Pair {
+            inviter: account("kim@example.org", &kim),
+            recipient: account("sam@example.net", &sam),
+            channel: Channel {
+                host: "example.org".into(),
+                creation: Id::fresh(),
+                origin_hash: first_link(&room.id()),
+            },
+            room: room.id(),
+            generation: 1,
+        };
+        let offer = kim.offer_contact(&pair).unwrap();
+        let sealed = kim.contact_invite(
+            &offer,
+            &sam.identity_info(),
+            &room,
+            Some(&ProfileShare::generate(2)),
+            Some(&hermod_proto::JoinTicket::random()),
+        )?;
+        assert_eq!(sealed.len(), hermod_proto::MAX_NOTE);
+        let mut note = sam.open_invite(&pair.recipient.address, &sealed)?;
+        assert_eq!(note.contact.take(), Some(offer.clone()));
+        let stripped = seal_to_inbox(&sam.identity_info().inbox_key, &serde_json::to_vec(&note)?)?;
+        assert!(sam.open_invite(&pair.recipient.address, &stripped).is_err());
+        assert!(
+            kim.contact_invite(&offer, &bo.identity_info(), &room, None, None)
+                .is_err()
+        );
+        assert!(
+            kim.contact_invite(
+                &offer,
+                &sam.identity_info(),
+                &crate::RoomKey::random(),
+                None,
+                None
+            )
+            .is_err()
+        );
+        assert!(sam.offer_contact(&pair).is_none());
+        assert!(bo.accept_contact(&pair, &offer).is_none());
+        let agreement = sam.accept_contact(&pair, &offer).unwrap();
+        assert!(agreement.matches(&pair));
+        for index in 0..7 {
+            let mut changed = pair.clone();
+            match index {
+                0 => changed.channel.creation = Id::fresh(),
+                1 => changed.generation += 1,
+                2 => changed.inviter.incarnation = Id::fresh(),
+                3 => changed.recipient.incarnation = Id::fresh(),
+                4 => changed.recipient = account("bo@example.net", &bo),
+                5 => {
+                    changed.room = crate::RoomKey::random().id();
+                    changed.channel.origin_hash = first_link(&changed.room);
+                }
+                _ => changed.channel.host = "example.net".into(),
+            }
+            assert!(!agreement.matches(&changed));
+            assert!(sam.accept_contact(&changed, &offer).is_none());
+            if let Some(other) = kim.offer_contact(&changed) {
+                let swapped = Agreement {
+                    invitation: other,
+                    acceptance: agreement.acceptance.clone(),
+                };
+                assert!(!swapped.matches(&changed));
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
     fn invitations_are_sealed_signed_and_addressed() {
         let kim = AccountSecret::generate();
         let sam = AccountSecret::generate();
@@ -1029,6 +1222,7 @@ mod tests {
                 "a.example",
                 Some("Book club"),
                 maker,
+                None,
                 None,
                 None,
                 None,
@@ -1218,6 +1412,7 @@ mod tests {
                 None,
                 None,
                 None,
+                None,
             ))
             .to_bytes();
         let invite = Invite {
@@ -1232,6 +1427,7 @@ mod tests {
             profile: None,
             ticket: None,
             request: None,
+            contact: None,
             signature: to_b64(&signature),
         };
         let sealed = seal_to_inbox(

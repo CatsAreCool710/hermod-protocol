@@ -322,6 +322,10 @@ pub struct MemberNotice {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ChannelNotice {
+    /// Stop the conversation and retain the peer's own history.
+    ContactEnded {
+        proof: Box<crate::contact::End>,
+    },
     ChannelChanged {
         joins_locked: bool,
         listed: bool,

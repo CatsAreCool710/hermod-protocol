@@ -64,6 +64,7 @@
 
 pub mod address;
 pub mod binding;
+pub mod contact;
 pub mod control;
 pub mod due;
 pub mod federation;
