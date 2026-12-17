@@ -2415,10 +2415,8 @@ pub enum ServerMessage {
         /// ([`AdminRequest::SetSettings`]).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         server_name: Option<String>,
-        /// The server's signing keys, as it publishes them
-        /// ([`federation::ServerKey`]): what a device checks the
-        /// server's closures of its own accounts with
-        /// ([`due::ServerAccountClosure`]).
+        /// The server's published signing keys for the key log and
+        /// signed control records ([`control::AccountStanding`]).
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         server_keys: Vec<federation::ServerKey>,
     },
@@ -4148,15 +4146,7 @@ pub enum RoomEvent {
         /// person.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         bot: bool,
-        /// The account's own server closed it, in its own words, signed
-        /// with its server key: a member's device takes the account's
-        /// devices out of every group they share.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        closed: Option<due::ServerAccountClosure>,
-        /// With `closed` or `log`, the keys the account's server
-        /// publishes, which the closure and the log's head are checked
-        /// against: the device's own server's from `welcome`, another
-        /// server's from its discovery document.
+        /// With a log proof, the issuing server's published signing keys.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         server_keys: Vec<federation::ServerKey>,
         /// That the keys and the device list given are in the account's
@@ -7342,7 +7332,7 @@ mod tests {
     }
 
     /// Dues, the requests that carry them out or refuse them, and the
-    /// portable actions, leaves and closures in requests and events.
+    /// portable staff actions in requests and events.
     #[test]
     fn dues_and_what_backs_them_are_written_as_documented() {
         let room = |request| ClientMessage::Room { request }.to_json();
@@ -7453,20 +7443,13 @@ mod tests {
             r#"{"type":"room","event":{"type":"due","room":"r","id":7,"due":"rules"}}"#
         );
         assert_eq!(ServerMessage::from_json(&event.to_json()).unwrap(), event);
-        let closed = RoomEvent::DirectoryEntry {
+        let entry = RoomEvent::DirectoryEntry {
             name: "sam@example.net".into(),
             identity: None,
             devices: Vec::new(),
             device_list: None,
             profile: None,
             bot: false,
-            closed: Some(due::ServerAccountClosure {
-                account: "sam@example.net".into(),
-                kind: due::ClosureKind::Deleted,
-                at: 5,
-                key: "k1".into(),
-                signature: vec![0xff],
-            }),
             log: None,
             server_keys: vec![federation::ServerKey {
                 id: "k1".into(),
@@ -7477,18 +7460,15 @@ mod tests {
             }],
             problem: None,
         };
-        let json = serde_json::to_string(&closed).unwrap();
+        let json = serde_json::to_string(&entry).unwrap();
         assert!(
             json.contains(
                 r#""server_keys":[{"id":"k1","key":"_g","generation":1,"since":0,"expires":9}]"#
             ),
             "{json}"
         );
-        assert!(
-            json.contains(r#""closed":{"account":"sam@example.net","kind":"deleted","at":5,"key":"k1","signature":"_w"}"#),
-            "{json}"
-        );
-        assert_eq!(serde_json::from_str::<RoomEvent>(&json).unwrap(), closed);
+        assert!(!json.contains("closed"));
+        assert_eq!(serde_json::from_str::<RoomEvent>(&json).unwrap(), entry);
     }
 
     #[test]
@@ -9132,7 +9112,6 @@ mod tests {
             device_list: None,
             profile: Some(vec![1, 2, 3]),
             bot: false,
-            closed: None,
             server_keys: Vec::new(),
             log: None,
             problem: None,
@@ -9151,7 +9130,6 @@ mod tests {
                 device_list: None,
                 profile: None,
                 bot: false,
-                closed: None,
                 server_keys: Vec::new(),
                 log: None,
                 problem: None,
@@ -9169,7 +9147,6 @@ mod tests {
             device_list: None,
             profile: None,
             bot: false,
-            closed: None,
             server_keys: Vec::new(),
             log: None,
             problem: Some(LookupProblem::NotFederating),

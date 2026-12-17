@@ -234,6 +234,64 @@ fn issuer() -> Issuance {
     }
 }
 #[test]
+fn a_closure_requires_the_home_signature_for_that_exact_lifetime() {
+    let (_, b) = example();
+    let place = &b.targets[0].place;
+    let home = Origin {
+        key: &origin(),
+        since: 0,
+        domain: "example.org",
+        generation: 1,
+    };
+    let now = issuer().at;
+    let event = AccountStanding {
+        issuer: Issuance {
+            domain: home.domain.into(),
+            ..issuer()
+        },
+        account: place.account.clone(),
+        event: Id::fresh(),
+        sequence: 1,
+        standing: Standing::Closed,
+    };
+    let close = |fact: &AccountStanding, signer| Cause::Closed {
+        event: Signed::sign(fact, &key(signer)).unwrap(),
+    };
+    let good = close(&event, 9);
+    assert!(good.covers_closure(place, &home, now));
+    assert!(!good.covers_closure(place, &home, now - 1));
+    assert!(!close(&event, 7).covers_closure(place, &home, now));
+    assert!(!good.covers_closure(
+        place,
+        &Origin {
+            domain: "hermod.test",
+            ..home
+        },
+        now
+    ));
+    assert!(!good.covers_closure(
+        place,
+        &Origin {
+            since: now + 1,
+            ..home
+        },
+        now + 1
+    ));
+    for change in 0..6 {
+        let mut other = event.clone();
+        match change {
+            0 => other.account.incarnation = Id::fresh(),
+            1 => other.account.identity = key(5).verifying_key().to_bytes(),
+            2 => other.account.address = "sam@example.org".into(),
+            3 => other.issuer.generation += 1,
+            4 => other.sequence = 0,
+            _ => other.standing = Standing::Suspended { until: None },
+        }
+        assert!(!close(&other, 9).covers_closure(place, &home, now));
+    }
+}
+
+#[test]
 fn a_signed_interval_alone_never_proves_idleness() {
     let (_, b) = example();
     let place = &b.targets[0].place;

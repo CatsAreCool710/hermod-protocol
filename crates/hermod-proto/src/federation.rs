@@ -361,10 +361,6 @@ pub struct RemoteAccount {
     pub profile: Option<Vec<u8>>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub bot: bool,
-    /// The answering server closed the account, in its own words,
-    /// signed with its server key ([`crate::due::ServerAccountClosure`]).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub closed: Option<crate::due::ServerAccountClosure>,
     /// That the keys and the list are in the answering server's key
     /// log, with the log's first entry always, and the consistency proof
     /// from the size asked with ([`crate::keylog::LogProof`]).
@@ -626,12 +622,8 @@ pub enum LinkFrame {
         #[debug("<redacted>")]
         room: String,
     },
-    /// From the follower: a due only it can back, for one of its own
-    /// accounts: a `devices` due with the account's newest signed device
-    /// list, or a `closed` due with its closure of the account. The hub
-    /// puts it in every room it hosts where the account has a device.
-    /// Any other due, or one for an account of another domain, closes
-    /// the link.
+    /// A device list for the follower's own account. A closure
+    /// requires a signed delivery for the exact account lifetime.
     Due { due: crate::due::Due },
 }
 
@@ -1113,7 +1105,6 @@ mod tests {
                 device_list: None,
                 profile: None,
                 bot: false,
-                closed: None,
                 log: None,
             }],
         };

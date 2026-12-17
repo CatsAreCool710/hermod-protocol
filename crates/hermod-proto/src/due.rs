@@ -4,9 +4,8 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::federation::ServerKey;
 use crate::keys::{self, DeviceList, SignedDeviceList};
-use crate::{JoinNote, account_key, same_domain, split_address};
+use crate::{JoinNote, account_key, split_address};
 
 /// Least seconds between two refreshes of a room's keys that one device
 /// carries out ([`Due::Refresh`]): a server that asks over and over
@@ -34,7 +33,7 @@ pub const MOST_REFRESH_HOURS: u32 = 7 * 24;
 /// bound to the group's epoch, not to the clock.
 pub const ACTION_SKEW_SECONDS: u64 = 300;
 
-/// Largest signed channel action, leave or closure, in bytes of JSON.
+/// Largest signed channel action, in bytes of JSON.
 pub const MAX_CHANNEL_ACTION: usize = 2048;
 
 /// Most bytes of a group's id: a room id and 16 random bytes.
@@ -140,73 +139,6 @@ impl SignedChannelAction {
     }
 }
 
-/// Why a server closed an account.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ClosureKind {
-    /// Its staff deleted the account.
-    Deleted,
-    /// Its staff banned the account from the server.
-    Banned,
-}
-
-impl ClosureKind {
-    fn label(self) -> &'static [u8] {
-        match self {
-            ClosureKind::Deleted => b"deleted",
-            ClosureKind::Banned => b"banned",
-        }
-    }
-}
-
-/// A server's word, signed with its server key, that one of its own
-/// accounts is closed: its devices leave every group. Taken only for an
-/// account on the domain whose key signed it, so it gives a server
-/// nothing over anyone else's account. A suspension, which ends, is no
-/// closure.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ServerAccountClosure {
-    /// `name@domain`, as [`crate::account_key`] spells it.
-    pub account: String,
-    pub kind: ClosureKind,
-    /// Unix time it was signed.
-    pub at: u64,
-    /// The id of the server key that signed it
-    /// ([`crate::federation::key_id`]).
-    pub key: String,
-    #[serde(with = "serde_with::As::<crate::B64>")]
-    pub signature: Vec<u8>,
-}
-
-impl ServerAccountClosure {
-    /// What the server key signs, under the label `account closed`.
-    pub fn signed_message(account: &str, kind: ClosureKind, at: u64) -> Vec<u8> {
-        keys::signed(
-            "account closed",
-            &[account.as_bytes(), kind.label(), &at.to_be_bytes()],
-        )
-    }
-
-    /// Whether `domain`'s server signed this closure with one of `keys`,
-    /// the keys it publishes, before that key expired, and the account
-    /// is on `domain`: a closure of another server's account counts for
-    /// nothing.
-    pub fn holds(&self, domain: &str, keys: &[ServerKey]) -> bool {
-        split_address(&self.account)
-            .1
-            .is_some_and(|d| same_domain(d, domain))
-            && keys.iter().any(|k| {
-                k.id == self.key
-                    && i64::try_from(self.at).is_ok_and(|at| k.valid_at(at))
-                    && keys::verify(
-                        &k.key,
-                        &Self::signed_message(&self.account, self.kind, self.at),
-                        &self.signature,
-                    )
-            })
-    }
-}
-
 /// A change to a room's encrypted group that its server says is due
 /// ([`crate::RoomEvent::Due`]). See the [module documentation](self).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -221,8 +153,6 @@ pub enum Due {
         address: String,
         list: SignedDeviceList,
     },
-    /// An account's own server closed it.
-    Closed { closure: ServerAccountClosure },
     /// Time for fresh keys: one device updates its own keys in the room,
     /// no more often than [`REFRESH_FLOOR_SECONDS`].
     Refresh,
@@ -392,55 +322,6 @@ mod tests {
         assert!(wrong.open("r").is_none());
     }
 
-    /// A closure holds only for an account on the domain whose key
-    /// signed it.
-    #[test]
-    fn a_closure_holds_only_for_the_servers_own_accounts() {
-        let server = SigningKey::from_bytes(&[5; 32]);
-        let keys = [ServerKey {
-            id: "k1".into(),
-            key: server.verifying_key().to_bytes().to_vec(),
-            generation: 1,
-            since: 0,
-            expires: i64::MAX,
-        }];
-        let closure = |account: &str| ServerAccountClosure {
-            account: account.into(),
-            kind: ClosureKind::Deleted,
-            at: 1000,
-            key: "k1".into(),
-            signature: server
-                .sign(&ServerAccountClosure::signed_message(
-                    account,
-                    ClosureKind::Deleted,
-                    1000,
-                ))
-                .to_bytes()
-                .to_vec(),
-        };
-        let ours = closure("sam@example.org");
-        assert!(ours.holds("example.org", &keys));
-        assert!(ours.holds("Example.org", &keys));
-        // Another server's account, though this server signed it.
-        assert!(!closure("sam@example.net").holds("example.org", &keys));
-        assert!(!closure("sam").holds("example.org", &keys));
-        // Signed by a key the server does not publish.
-        assert!(!ours.holds("example.org", &[]));
-        let expired = [ServerKey {
-            expires: 1000,
-            ..keys[0].clone()
-        }];
-        assert!(
-            !ours.holds("example.org", &expired),
-            "signed once its key expired"
-        );
-        let banned = ServerAccountClosure {
-            kind: ClosureKind::Banned,
-            ..ours.clone()
-        };
-        assert!(!banned.holds("example.org", &keys));
-    }
-
     /// A join on a pass that is over, a ticket from before a kick, or a
     /// device off its account's list uses backing up; others do not.
     #[test]
@@ -585,17 +466,9 @@ mod tests {
         assert!(kick.open("r").is_some());
         let retired = serde_json::json!({"kicked":{"action":kick}});
         assert!(serde_json::from_value::<Due>(retired).is_err());
-        let closure = ServerAccountClosure {
-            account: "sam@example.org".into(),
-            kind: ClosureKind::Banned,
-            at: 1000,
-            key: "k1".into(),
-            signature: vec![255],
-        };
-        assert_eq!(
-            json(&Due::Closed { closure }),
-            r#"{"closed":{"closure":{"account":"sam@example.org","kind":"banned","at":1000,"key":"k1","signature":"_w"}}}"#
-        );
+        assert!(serde_json::from_str::<Due>(
+            r#"{"closed":{"closure":{"account":"sam@example.org","kind":"deleted","at":1000,"key":"k1","signature":"_w"}}}"#
+        ).is_err());
         let list = SignedDeviceList {
             list: vec![255],
             signature: vec![255],

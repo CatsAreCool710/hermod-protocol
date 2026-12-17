@@ -4,6 +4,8 @@ What changed in each release of the Hermod protocol, the wire protocol and end-t
 
 ## [0.1.0] Unreleased
 
+- Retire name-only account closure messages. Verify a final closure against the exact account lifetime and the signing history of its home server. Keep this proof out of ordinary name lookups.
+
 - Retire requests for a device to choose whom to remove for a ban or kick. Verify the host's proposed targets against signed rules or the staff action at its epoch.
 
 - Retire bare guest, departure and idle removal requests. A device signs a departure for its exact group admission separately from leaving the channel.

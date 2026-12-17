@@ -275,6 +275,7 @@ impl Cause {
             e.account == place.account
                 && e.account.at_home(home.domain)
                 && home.issued(&e.issuer, now)
+                && e.sequence > 0
                 && e.standing == Standing::Closed
         })
     }

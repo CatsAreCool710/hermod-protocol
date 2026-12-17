@@ -164,7 +164,7 @@ How to read the tables:
 | `deliver` | `to`, `data` (bytes) | Leaves a sealed note in an account's inbox. Every inbox note is padded to exactly 4,096 bytes (`MAX_NOTE`), and the server refuses one of any other size. Answer: `delivered`. |
 | `open` | `room`, optional `hub`, optional `at`, `auth_key` (bytes), `proof` (bytes), optional `watch`, optional `accept`, optional `keep` | Opens a room. `proof` is the server's challenge, signed with the room's auth key. `hub` and `at` are for a room that another server hosts. `watch` is this device's push watch. `accept` is what the device signed to join with a join ticket (`JoinAccept`). `keep` is the most history this device keeps (a `Retention`): history handed to it as a joiner is no more. Answer: `opened`, or `banned`, `restricted`, `channel_suspended`, `channel_full`, `ticket_refused`, `guest_ended` or `unreachable`. |
 | `leave` | `room` | Stops following a room. There is no answer. |
-| `leave_channel` | `room`, optional `leave` | Leaves the channel for good. `leave` is the `SignedLeave` of the device's place in the group. There is no answer. |
+| `leave_channel` | `room` | Releases the channel membership. Send the signed departure for the occupied group place separately. |
 | `visibility` | `hidden` | Hides this connection from the others in its rooms, or shows it. |
 | `close` | `room` | Deletes a room of two contacts for both. |
 | `fetch` | `room`, optional `from_epoch` | Asks for the group's state. Answer: `state`. |
@@ -177,7 +177,7 @@ How to read the tables:
 | `set_policy` | `room`, `policy` | New signed rules. The room gets `channel_changed`. Rules that are not newer are answered with `rules_outdated`. |
 | `set_admins` | `room`, `roster`, `policy` | The next signed staff list, with the rules signed again under it. The room gets `channel_changed`. |
 | `close_channel` | `room`, `request` (signed `OwnerChange`) | The remaining local Owner confirms deletion at the current head. The room gets `closed`. |
-| `kick` | `room`, `action` | `action` is a `SignedChannelAction` of kind `kick`. The account's connections get `kicked`, and the room a `due` of `kicked`. |
+| `kick` | `room`, `action` | A `SignedChannelAction` of kind `kick`. The account’s connections get `kicked`. The host proposes Removes for the admissions covered at the action’s epoch. |
 | `talk_end` | none | Gives the floor back. |
 | `seen` | `room`, `item` (`epoch`, `data` bytes) | A read receipt, in a contact conversation only: how far this account read and heard it, sealed as a history item, at most 1024 bytes (`MAX_SEEN_ITEM`). The room's other connections get `seen`, and the server keeps the newest per room and account in place of the one before. Refused in a channel. |
 | `seen_get` | `room` | The read receipts kept for the room, each as `seen`: the newest of each account but this one. |
@@ -202,7 +202,7 @@ How to read the tables:
 | `type` | Fields | Meaning |
 |--------|--------|---------|
 | `ready` | `challenge` (bytes) | Sent once after login. The device signs `challenge` to open rooms. |
-| `directory_entry` | `name`, optional `identity`, `devices`, optional `device_list`, optional `profile` (bytes), `bot`, optional `closed`, `server_keys`, optional `log`, optional `problem` | Answer to `directory`. `log` is a `LogProof` that the keys and list are in the account's server's key log; with it, `server_keys` are the keys that server publishes, to check its head against. There is no `identity` when there is no such account. `profile` is the sealed profile. `closed` is the `ServerAccountClosure` of an account its server closed, and `server_keys` the keys that server publishes, to check it against. `problem` is a `LookupProblem`. |
+| `directory_entry` | `name`, optional `identity`, `devices`, optional `device_list`, optional `profile` (bytes), `bot`, `server_keys`, optional `log`, optional `problem` | Answer to `directory`. Check the `LogProof` against the published keys. An absent identity grants no removal authority. The profile stays sealed. |
 | `log_entries` | `head`, `from`, `entries` (each bytes: an entry's JSON as logged), optional `frontier` | Answer to `log_entries`: the server's newest `TreeHead`, and its entries from `from`, or its `Frontier` (`size`, `hashes`). |
 | `log_consistency` | `domain`, `sizes`, optional `head`, `proofs`, optional `problem` | Answer to `log_consistency`: `domain`'s newest head and a consistency proof from each size to it, in order; empty for a size bigger than the log. For a server that could not be asked, `problem`. |
 | `channel` | `query`, optional `name`, `created`, `invite_only`, `local`, optional `problem` | Answer to `channel_find` and `channel_create`. `query` is what was asked. There is no `name` when there is no such channel. `local` marks a channel that lives on the server only. |
@@ -416,17 +416,17 @@ See [reports](protocol.md#reports) for what each field means.
 | `Listing` | `listing` in `channel_listed` | `name`, optional `description`. |
 | `JoinRequest` | Each of `waiting` in `join_requests` | `from`, `at`, `token`. |
 | `RoomCommit` | Each of `commits` in `state` | `epoch`, `commit` (bytes), optional `accept`. |
-| `Due` | `due` in `due` | One of `guest_ended` (`account`, `accept`), `banned` (`version`), `rules`, `kicked` (`action`), `devices` (`address`, `list`, a `SignedDeviceList`), `left` (`leave`), `closed` (`closure`), `idle` (`days`), `refresh` and `history` (`address`, `device`, `epoch`, `key`, a `SignedHandoffKey`, and `keep`, a `Retention`). `rules` and `refresh` are written as bare strings. |
+| `Due` | `due` in `due` | `rules`, `devices` (`address`, `list`), `refresh` or `history` (`address`, `device`, `epoch`, `key`, `keep`). Rules and refresh are bare strings. |
 | `DueRefusal` | `reason` in `due_refused` | `bad_backing`, `not_in_group`, `too_old` or `not_yet`. |
-| `SignedChannelAction` | `action` in `kick`, `keep_guest` and `clear_listener`, and in a `kicked` due | `action` (a `ChannelAction`), `by` (bytes: the signer's identity key), `signature` (bytes). At most 2 KiB. |
+| `SignedChannelAction` | `action` in `kick`, `keep_guest` and `clear_listener` | `action` (a `ChannelAction`), `by` (the signer’s identity key), `signature` (bytes). At most 2 KiB. |
 | `ChannelAction` | `action` in a `SignedChannelAction` | `room`, `group` (bytes: the group's id, at most 64), `epoch`, `account`, `kind` (`kick`, `keep_guest` or `clear_listener`), `at`. Signed under the label `channel action`. |
-| `SignedLeave` | `leave` in `leave_channel`, and in a `left` due | `room`, `group` (bytes), `leaf`, `at`, `signature` (bytes, by the device's key). Signed under the label `leave`. |
+| `Departure` | `departure` in the group `leave` request | `place` (the exact `Admission`), `at`. The device signs under the label `leave admission`. |
 | `TreeHead` | `head` in a `LogProof`, `log_entries`, `log_consistency` and `KeyLogAnswer` | `domain`, `size`, `root` (bytes, 32), `at`, `key` (the id of the server key that signed it), `signature` (bytes). Signed under the label `tree head`. |
 | `LogProof` | `log` in `directory_entry` and `RemoteAccount` | `head` (a `TreeHead`), `tag` (bytes, 32), `vrf_proof` (bytes, 80), `identity` (an `Inclusion`), optional `devices` (an `Inclusion`), optional `consistency` (a list of hashes), optional `start` (an `Inclusion` of the log's first entry). |
 | `Inclusion` | in a `LogProof` | `index`, `entry` (bytes: the entry's JSON as logged), `path` (a list of hashes). |
-| `ServerAccountClosure` | `closed` in `directory_entry`, and `closure` in a `closed` due | `account`, `kind` (`deleted` or `banned`), `at`, `key` (the id of the server key that signed it), `signature` (bytes). Signed under the label `account closed`. Holds only for an account on the signing server's own domain. |
-| `CommitBacking` | The authenticated data of a commit | Optional `dues`, each a `leaf` and its `backing`, at most 64; optional `refresh`. A `backing` is one of `rules` (`version`), `kick` (`action`), `guest_ended` (`accept`), `devices` (`address`, `list`), `left` (`leave`), `closed` (`closure`), `idle` (`days`) and `refused`, written as a bare string. |
-| `ServerKey` | Each of `server_keys` in `welcome` | `id`, `key` (bytes), `expires`. |
+| `AccountStanding` | Signed home server record | `issuer`, `account`, `sequence`, `event`, `standing`. Only a final closure covering the exact account lifetime can authorize a removal. |
+| `Backing` | Authenticated removal batch | `batch`, `targets`, `evidence`. Each target names the OpenMLS proposal reference, occupied place, cause and overlaps. Evidence binds each id to its signed source. |
+| `ServerKey` | Each of `server_keys` in `welcome` | `id`, `key` (bytes), `generation`, `since`, `expires`. |
 | `StoredMessage` | Each of `messages` in `history` | `seq`, `at`, `epoch`, `data` (bytes): the history item, sealed in `epoch`. |
 | `SignedHandoffKey` | `key` in `history_key` and in a `history` due | `room`, `group` (bytes), `epoch`, `address`, `device`, `key` (bytes, an X25519 public key), `at`, `signature` (bytes): signed by the device key, label `history hand-off key`. |
 | `HistoryItem` | `item` in `message` | `epoch`, `data` (bytes): the note, sealed with the epoch's text history key, at most 16 KiB. |

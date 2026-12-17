@@ -194,12 +194,10 @@ answers with the usual `directory_entry`, whose `name` is then
   that exists.
 - The asking server keeps each answer for up to 5 minutes and asks
   again after that. It may send several names in one request.
-- An account its server deleted or disabled gets an entry with no
-  identity and with `closed`, the closure that server signed. The asking
-  server passes it on in `directory_entry`, with that server's published
-  keys from its discovery document in `server_keys`, for the device to
-  check the closure against. The device takes it only for an account on
-  the domain whose key signed it.
+- An ordinary directory lookup never publishes a former account's
+  closure. A missing entry gives no removal authority. A final
+  closure goes to the relevant hosts as a signed control delivery
+  bound to the account's home, identity and lifetime.
 - The asking server remembers, for each account, the identity key and
   the highest device list version it has passed on. If a later answer
   carries an older list under the same key, it keeps handing out the
@@ -528,7 +526,7 @@ not taken: the link is closed.
 | Hub | `deliver` | `deliveries` | As `/deliver`. |
 | Follower | `delivered` | `through` | As the answer to `/deliver`. |
 | Hub | `wake` | `room` | As `/wake`. |
-| Follower | `due` | `due` | A `devices` or `closed` due for one of the follower's own accounts ([dues](#dues)). |
+| Follower | `due` | `due` | A signed device list for one of the follower's own accounts ([dues](#dues)). |
 
 - A follower has one link to a hub. When the hub takes another from
   the same server, it closes the older one.
@@ -569,15 +567,11 @@ it came. The device's commit, its `due_refused` and its `leave_channel`
 go to the hub as any request does. The settings that time dues,
 `refresh_hours` and `idle_days`, are the hub's.
 
-Two kinds of due only the account's own server can back: a new signed
-device list (`devices`) and a closure (`closed`). A follower sends the
-hub such a due for its own accounts with `due` on the live link: a
-`devices` due when one of its accounts signs a new device list, and a
-`closed` due when its staff delete or disable one. The hub takes it only
-for an account on the follower's domain, and puts it in every room it
-hosts where the account is a member or has a connection open. Any other
-kind of due, or one for an account of another domain, closes the link,
-as an account that is not the follower's does in `conn`.
+Only a signed device list for the follower's own domain can be
+sent as a `due` on the link. A closure requires a signed
+`AccountStanding` and a delivery receipt. Match its home signing key,
+sequence, identity and lifetime before using it to propose removals.
+A suspension or disable never authorizes removal.
 
 A hub that cannot reach a follower lets the dues that wait for the
 follower's devices wait; they are carried out when the link is back, or
