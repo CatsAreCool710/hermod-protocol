@@ -1641,6 +1641,12 @@ limit, fetch the bounded `RemovalState` object. Bind the read to
 the announced group, epoch, both revisions, batch and snapshot.
 Devices cannot submit a removal announcement or replay evidence.
 
+An automatic nomination expires after at most 15 seconds or when
+the session expires, whichever comes first. Verify the refusal
+against that exact outstanding nomination and device. A volunteer
+can commit the same verified batch without waiting for the lease.
+Neither timeout nor refusal withdraws an item or changes its proof.
+
 ## A new group when every occupied leaf is due
 
 Freeze one snapshot and both revisions. Verify an independently

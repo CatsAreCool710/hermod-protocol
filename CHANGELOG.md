@@ -12,6 +12,8 @@ Start each server with an empty database and log in again from each app, so that
 
 ### Versions and connections
 
+- Limit a request to carry removals to one device session for up to 15 seconds. A signed refusal keeps the room paused.
+
 - Bind a ban or kick to the signed staff list in effect at the time. Fetch large removal announcements in bounded parts.
 
 - Prove the status of a group's installed Remove key at the same signed log head as the latest key. Revocation invalidates pending references and preserves their causes.

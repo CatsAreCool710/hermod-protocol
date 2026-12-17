@@ -578,6 +578,31 @@ pub struct Nominated {
     pub expires: i64,
 }
 
+/// A lease asks one device to work. It grants no right to commit.
+pub const NOMINATION_SECONDS: i64 = 15;
+impl Nominated {
+    /// The server checks this against its own outstanding lease and
+    /// the latest signed state. A refusal cannot cancel the cause.
+    pub fn for_device(
+        &self,
+        binding: &crate::binding::Binding,
+        place: &Admission,
+        now: i64,
+    ) -> bool {
+        let c = &binding.challenge;
+        self.session == c.session
+            && self.expires <= c.expires
+            && self.expires > now
+            && self.expires <= now.saturating_add(NOMINATION_SECONDS)
+            && self.position.contains(place)
+            && place.group.room == c.room
+            && place.account == c.account
+            && place.device == binding.membership.cert.device
+            && place.device_key.as_slice() == binding.membership.cert.key
+            && place.membership_key == binding.membership_key
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Reason {

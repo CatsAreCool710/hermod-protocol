@@ -8,7 +8,7 @@ use hermod_proto::{
     binding::{Account, Admission, Attempt, Binding, Challenge, Group, Proof},
     keylog::device_list_hash,
     keys::SignedDeviceList,
-    proposed::Departure,
+    proposed::{Departure, DueRefused, Nominated, Reason},
     record::Signed,
     wire::Mutation,
 };
@@ -215,6 +215,32 @@ impl Device {
             &Departure {
                 place: a.clone(),
                 at: self.now(),
+            },
+            &self.device_key,
+        )
+    }
+
+    /// A negative answer is scoped to this one request. It remains
+    /// possible during recovery when the MLS group is no longer usable.
+    pub fn refuse_nomination(
+        &mut self,
+        proof: &Proof,
+        by: &Admission,
+        nomination: &Nominated,
+        reason: Reason,
+    ) -> Option<Signed<DueRefused>> {
+        if !nomination.for_device(&proof.binding, by, self.now())
+            || by.device != self.id
+            || by.device_key.as_slice() != self.device_key()
+            || self.retained(by).is_err()
+        {
+            return None;
+        }
+        Signed::sign(
+            &DueRefused {
+                nomination: nomination.clone(),
+                by: by.clone(),
+                reason,
             },
             &self.device_key,
         )

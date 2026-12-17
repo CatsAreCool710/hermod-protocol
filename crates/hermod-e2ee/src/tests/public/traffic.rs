@@ -1933,7 +1933,33 @@ async fn the_exact_admission_and_signer_survive_loss_of_group_state() {
     let proof = retained
         .proof(&kim, "hermod.test", pending.challenge(), &list)
         .unwrap();
-    assert!(pending.accept(proof, &list, now).is_some());
+    use hermod_proto::proposed::{Nominated, Position, Reason};
+    let ask = Nominated {
+        position: Position {
+            group: place.group.clone(),
+            epoch: 1,
+            revision: 1,
+            control_revision: 0,
+        },
+        batch: Id::fresh(),
+        session: pending.challenge().session,
+        expires: now + 10,
+    };
+    let session = pending.accept(proof.clone(), &list, now).unwrap();
+    let answer = kim
+        .refuse_nomination(&proof, &place, &ask, Reason::NoLongerMember)
+        .unwrap();
+    let declined = answer.open(&place.device_key).unwrap();
+    assert_eq!(declined.nomination, ask);
+    assert_eq!(declined.by, place);
+    assert_eq!(declined.reason, Reason::NoLongerMember);
+    assert!(!ask.for_device(session.binding(), &place, ask.expires));
+    let mut wrong = ask.clone();
+    wrong.session = Id::fresh();
+    assert!(
+        kim.refuse_nomination(&proof, &place, &wrong, Reason::MissingProof)
+            .is_none()
+    );
     let mut other = place.clone();
     other.admitted = Some(4);
     assert!(kim.retained(&other).is_err());
@@ -1941,6 +1967,10 @@ async fn the_exact_admission_and_signer_survive_loss_of_group_state() {
     assert!(kim.retained(&place).is_ok());
     kim.retire_admission(&place).unwrap();
     assert!(kim.retained(&place).is_err());
+    assert!(
+        kim.refuse_nomination(&proof, &place, &ask, Reason::MissingProof)
+            .is_none()
+    );
     assert!(
         SignatureKeyPair::read(
             &Storage::new(&mut kim.conn),
