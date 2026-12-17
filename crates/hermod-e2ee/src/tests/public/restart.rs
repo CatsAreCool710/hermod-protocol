@@ -747,13 +747,13 @@ async fn private_restart(starter: &str, holder: &str) {
     let another = phone
         .grant_restart_key(&transition, &live, &room, &other, &recipient, &allowed)
         .unwrap();
-    sibling.skew = GRANT_SECONDS + 1;
+    sibling.test_now = Some(sibling.now() + GRANT_SECONDS + 1);
     assert!(
         sibling
             .open_restart_key(&transition, &allowed, &other, draft.actor(), &another)
             .is_err()
     );
-    sibling.skew = 0;
+    sibling.test_now = None;
     assert!(
         sibling
             .open_restart_key(&transition, &allowed, &other, draft.actor(), &another)

@@ -286,11 +286,21 @@ async fn a_frame_of_an_epoch_left_too_long_ago_is_dropped() {
     let turn = new_turn();
     let on_time = kim.encrypt_audio(&room(), &turn, b"on time").unwrap();
     let late = kim.encrypt_audio(&room(), &turn, b"late").unwrap();
+    let epoch = bo.epoch(&room()).unwrap();
     renewed(&mut server, &mut kim);
     server.catch_up(&mut bo);
-    bo.skew = PAST_EPOCH_SECONDS;
+    // A second can tick between recording departure and opening the
+    // frame. Test both sides of the boundary from that same instant.
+    let left = bo.groups[&room()]
+        .epochs
+        .iter()
+        .find(|keys| keys.epoch == epoch)
+        .unwrap()
+        .left
+        .unwrap();
+    bo.test_now = Some(left + PAST_EPOCH_SECONDS);
     assert!(bo.decrypt_audio(&room(), &turn, &on_time, |_| true).is_ok());
-    bo.skew = PAST_EPOCH_SECONDS + 1;
+    bo.test_now = Some(left + PAST_EPOCH_SECONDS + 1);
     assert!(bo.decrypt_audio(&room(), &turn, &late, |_| true).is_err());
     // The epoch it is in opens whatever the time.
     let now = kim.encrypt_audio(&room(), &turn, b"now").unwrap();
@@ -700,7 +710,7 @@ async fn stored_history_opens_after_the_group_moves_on_and_a_restart() {
     // Five more epochs, and longer than live audio keys are kept.
     new_epochs(&mut accounts, &mut server, 5).await;
     server.catch_up(&mut kim);
-    kim.skew = PAST_EPOCH_SECONDS + 1;
+    kim.test_now = Some(kim.now() + PAST_EPOCH_SECONDS + 1);
     assert!(
         kim.decrypt_audio(&room(), &turn, &frame, |_| true).is_err(),
         "live keys are gone"

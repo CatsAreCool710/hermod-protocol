@@ -1475,8 +1475,9 @@ pub struct Device {
     /// How long keys of past epochs are kept for stored history: text,
     /// then voice ([`Device::keep_history_keys`]).
     windows: (Duration, Duration),
-    /// Seconds added to the clock: tests move time on with it.
-    skew: i64,
+    /// Pin one device's clock without affecting other devices or tests.
+    #[cfg(test)]
+    test_now: Option<i64>,
 }
 
 /// The key store is open in another app (or another copy of this one):
@@ -2001,7 +2002,8 @@ impl Device {
             groups: HashMap::new(),
             joins: Vec::new(),
             windows,
-            skew: 0,
+            #[cfg(test)]
+            test_now: None,
         })
     }
 
@@ -2457,7 +2459,11 @@ impl Device {
 
     /// Seconds since 1970, by this device's clock.
     fn now(&self) -> i64 {
-        now_secs().saturating_add(self.skew)
+        #[cfg(test)]
+        if let Some(at) = self.test_now {
+            return at;
+        }
+        now_secs()
     }
 
     /// Observed joins awaiting independent app review. A refusal keeps the
