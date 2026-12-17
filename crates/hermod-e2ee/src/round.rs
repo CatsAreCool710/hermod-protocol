@@ -670,6 +670,24 @@ impl Device {
     /// The answer and the locally saved bytes must identify one request.
     /// An unknown or pending outcome never causes a retry or key erasure.
     pub fn settle(&mut self, status: &Status) -> Result<bool> {
+        self.settle_checked(status, None)
+    }
+
+    /// A host's acceptance cannot release a tentative private restart.
+    /// Bind the verified Owner approval and receipt to our stored draft.
+    pub fn settle_private_restart(
+        &mut self,
+        status: &Status,
+        transition: &crate::grant::Transition<'_>,
+    ) -> Result<bool> {
+        self.settle_checked(status, Some(transition))
+    }
+
+    fn settle_checked(
+        &mut self,
+        status: &Status,
+        transition: Option<&crate::grant::Transition<'_>>,
+    ) -> Result<bool> {
         let room = &status.attempt.group.room;
         let Some(draft) = self.draft(room)? else {
             return Ok(false);
@@ -683,6 +701,26 @@ impl Device {
             Outcome::Rejected { .. } => false,
         };
         let now = self.now();
+        if accepted
+            && draft.attempt().operation == Operation::StartOver
+            && self.restart_room(draft.attempt())?.private()
+        {
+            let Some(transition) = transition else {
+                return Ok(false);
+            };
+            let Change::StartOver { request, head } = draft.change()? else {
+                bail!("missing private restart");
+            };
+            ensure!(
+                transition.check(now)?.attempt == status.attempt
+                    && *transition.start == request
+                    && *transition.next == head
+                    && *transition.starter == draft.actor,
+                "different private restart"
+            );
+        } else if transition.is_some() {
+            return Ok(false);
+        }
         let id = GroupId::from_slice(&status.attempt.group.group);
         let mut tx = block(self.conn.begin())?;
         if draft.attempt().operation == Operation::Repair {

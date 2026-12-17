@@ -213,6 +213,21 @@ impl AccountSecret {
         hermod_proto::record::Signed::sign(request, &key)
     }
 
+    /// The caller has checked coverage, the starter's right and the MLS
+    /// result. Derive both signatures here from the trusted old rules.
+    pub fn approve_restart(
+        &self,
+        review: &hermod_proto::restart::approval::Review<'_>,
+    ) -> Option<hermod_proto::restart::approval::Approval> {
+        if review.assignment.owner.identity != self.identity().verifying_key().to_bytes() {
+            return None;
+        }
+        let rules = review.destination()?.map(|p| self.sign_policy(&p));
+        let statement = review.decision(rules.as_ref())?;
+        let decision = hermod_proto::record::Signed::sign(&statement, &self.identity())?;
+        Some(hermod_proto::restart::approval::Approval { decision, rules })
+    }
+
     /// Only the actor's account can sign a change or accept an offer.
     pub fn sign_owner_change(
         &self,

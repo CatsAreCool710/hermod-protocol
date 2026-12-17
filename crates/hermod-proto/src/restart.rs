@@ -13,6 +13,8 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 
+pub mod approval;
+
 #[derive(derive_more::Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[debug("Device(<redacted>)")]
 #[serde(deny_unknown_fields)]
@@ -403,7 +405,8 @@ impl Signed<StartOver> {
         let start = self.open(&device.key)?;
         let a = &start.create.attempt;
         let at = &snapshot.position;
-        (start.starter == *device
+        (snapshot.authority.private == private
+            && start.starter == *device
             && start.place == place.digest()
             && start.frozen == old.digest()
             && old.open(&hub.key.key).as_ref() == Some(snapshot)
@@ -429,6 +432,7 @@ pub struct Restarted {
     pub previous: Digest,
     pub accepted: Digest,
     pub next: Digest,
+    pub approval: Option<Digest>,
     pub attempt: Attempt,
 }
 impl Sealed for Restarted {}

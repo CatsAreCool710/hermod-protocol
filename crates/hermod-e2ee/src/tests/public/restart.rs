@@ -5,8 +5,9 @@ use crate::{
 };
 use hermod_mls::coverage::{Frozen, Review};
 use hermod_proto::{
-    control::{Assignment, Authority},
+    control::{Assignment, Authority, rules_hash},
     keys::{DeviceEntry, SignedDeviceList},
+    moderation::{Admin, ChannelState, Level, NextRoster, Policy},
     objects::{Manifest, Transfer},
     proposed::Content,
     record::Digest,
@@ -30,9 +31,21 @@ impl Review for Check<'_> {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_replacement_phone_checks_every_leaf_and_starts_a_fresh_private_group() {
+    private_restart("kim@example.org", "kim@example.org").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_local_or_remote_member_can_prepare_but_only_ana_can_release_the_restart() {
+    private_restart("kim@example.org", "ana@example.org").await;
+    private_restart("kim@example.net", "ana@example.org").await;
+}
+
+async fn private_restart(starter: &str, holder: &str) {
     let mut accounts = Accounts::default();
-    let mut old = accounts.device("kim@example.org").await;
-    let mut phone = accounts.device("kim@example.org").await;
+    let mut old = accounts.device(starter).await;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("starter.db");
+    let mut phone = accounts.open(Some(&path), starter).await;
     let old_key = RoomKey::random();
     let mut hub = Hub::create_in(&mut old, &old_key).await;
     let old_place = hub.roster[0].clone();
@@ -58,12 +71,52 @@ async fn the_replacement_phone_checks_every_leaf_and_starts_a_fresh_private_grou
     let (server, key, state) = announcement(&hub.base());
     let origin = origin(&key);
     let snapshot = Id::fresh();
+    let ana = accounts.secret(holder);
+    let admin = accounts.secret("bo@example.org");
+    let roster = ana.sign_roster(&NextRoster::first(&old_key.id()).roster(vec![
+        Admin {
+            address: holder.into(),
+            level: Level::Owner,
+            key: ana.identity_key(),
+        },
+        Admin {
+            address: "bo@example.org".into(),
+            level: Level::Admin,
+            key: admin.identity_key(),
+        },
+    ]));
+    let banned = "sam@example.net";
+    let rules = Policy {
+        room: old_key.id(),
+        private: true,
+        version: 3,
+        roster: 1,
+        banned: vec![banned.into()],
+        talk_limit: 30,
+        ..Default::default()
+    };
+    let policy = admin.sign_policy(&rules);
+    let channel =
+        ChannelState::start_with(&old_key.id(), roster.clone(), Some(policy.clone()), true)
+            .unwrap();
+    let assignment = Assignment {
+        owner: if holder == starter {
+            account.clone()
+        } else {
+            Account {
+                address: holder.into(),
+                identity: ana.identity_key().try_into().unwrap(),
+                incarnation: Id::fresh(),
+            }
+        },
+        holding: Id::fresh(),
+    };
     let authority = Authority {
         private: true,
         channel: hub.channel.clone(),
         revision: hub.at.control_revision,
-        roster: Digest([9; 32]),
-        policy: None,
+        roster: Digest(roster.hash()),
+        policy: Some(rules_hash(&policy)),
         transition: None,
     };
     let place = Place {
@@ -71,12 +124,17 @@ async fn the_replacement_phone_checks_every_leaf_and_starts_a_fresh_private_grou
         authority: authority.clone(),
         listener: false,
         guest_until: None,
-        basis: Basis::Owner {
-            assignment: Assignment {
-                owner: account.clone(),
-                holding: Id::fresh(),
-            },
-            acceptance: Digest([7; 32]),
+        basis: if holder == starter {
+            Basis::Owner {
+                assignment: assignment.clone(),
+                acceptance: Digest([7; 32]),
+            }
+        } else {
+            Basis::Admission {
+                place: old_place.clone(),
+                head: hub.head.as_ref().unwrap().0.digest(),
+                acceptance: Digest([7; 32]),
+            }
         },
     };
     let owner = Signed::sign(&place, &old.device_key).unwrap();
@@ -215,6 +273,11 @@ async fn the_replacement_phone_checks_every_leaf_and_starts_a_fresh_private_grou
         .is_err()
     );
 
+    assert!(
+        phone
+            .start_over(&recovery, &right, &hub.key, false, &mut check)
+            .is_err()
+    );
     let (room, draft) = phone
         .start_over(&recovery, &right, &hub.key, true, &mut check)
         .unwrap();
@@ -287,7 +350,74 @@ async fn the_replacement_phone_checks_every_leaf_and_starts_a_fresh_private_grou
         current: Position { epoch: 1, ..fresh },
         winner: Some(draft.attempt().attempt),
     };
-    assert!(phone.settle(&accepted).unwrap());
+    assert!(!phone.settle(&accepted).unwrap());
+    drop(phone);
+    let mut phone = accounts.open(Some(&path), starter).await;
+    assert_eq!(phone.restart_room(draft.attempt()).unwrap(), room);
+    assert!(!phone.settle(&accepted).unwrap());
+    assert!(phone.draft(&room.id()).unwrap().is_some());
+    assert!(!phone.is_ready(&room.id()));
+    let review = hermod_proto::restart::approval::Review {
+        state: &state,
+        channel: &channel,
+        assignment: &assignment,
+        frozen: signed.digest(),
+        request: &request,
+        next: draft.head(),
+        starter: &draft.actor().into(),
+    };
+    assert!(admin.approve_restart(&review).is_none());
+    if holder != starter {
+        assert!(secret.approve_restart(&review).is_none());
+    }
+    let approval = ana.approve_restart(&review).unwrap();
+    let next = review.approved(&approval).unwrap();
+    let expected = Policy {
+        room: room.id(),
+        ..rules.clone()
+    };
+    assert_eq!(next.rules_for(&room.id(), None), Some(expected.clone()));
+    assert!(!next.rules_for(&room.id(), None).unwrap().allows(banned));
+    let decision = approval.decision.open(&ana.identity_key()).unwrap();
+    let mut altered = approval.clone();
+    altered.decision = Signed::sign(&decision, &admin.identity()).unwrap();
+    assert!(review.approved(&altered).is_none());
+    let mut changed = expected.clone();
+    changed.banned.clear();
+    for wrong in [
+        changed,
+        rules,
+        Policy {
+            talk_limit: 35,
+            ..expected
+        },
+    ] {
+        let mut altered = approval.clone();
+        let policy = ana.sign_policy(&wrong);
+        let mut signed_change = decision.clone();
+        signed_change.rules = Some(rules_hash(&policy));
+        altered.rules = Some(policy);
+        altered.decision = Signed::sign(&signed_change, &ana.identity()).unwrap();
+        assert!(review.approved(&altered).is_none());
+    }
+    use hermod_proto::restart::approval::OwnerRestart;
+    for change in [
+        |s: &mut OwnerRestart| s.authority.channel.creation = Id::fresh(),
+        |s: &mut OwnerRestart| s.attempt.group.generation += 1,
+        |s: &mut OwnerRestart| s.attempt.group.room = hermod_proto::to_b64(&[22; 32]),
+        |s: &mut OwnerRestart| s.attempt.attempt = Id::fresh(),
+        |s: &mut OwnerRestart| s.assignment.holding = Id::fresh(),
+        |s: &mut OwnerRestart| s.next.0[0] ^= 1,
+        |s: &mut OwnerRestart| s.previous.0[0] ^= 1,
+        |s: &mut OwnerRestart| s.frozen.0[0] ^= 1,
+        |s: &mut OwnerRestart| s.request.0[0] ^= 1,
+    ] {
+        let mut forged = decision.clone();
+        change(&mut forged);
+        let mut altered = approval.clone();
+        altered.decision = Signed::sign(&forged, &ana.identity()).unwrap();
+        assert!(review.approved(&altered).is_none());
+    }
     assert!(
         old_key
             .unwrap_info(1, draft.object(Object::SealedInfo).unwrap())
@@ -299,7 +429,7 @@ async fn the_replacement_phone_checks_every_leaf_and_starts_a_fresh_private_grou
         grant::Transition,
     };
     use hermod_proto::restart::{Device as Recipient, GRANT_SECONDS, Restarted};
-    let mut sibling = accounts.device("kim@example.org").await;
+    let mut sibling = accounts.device(starter).await;
     let devices = vec![
         DeviceEntry {
             device: phone.id.clone(),
@@ -326,10 +456,14 @@ async fn the_replacement_phone_checks_every_leaf_and_starts_a_fresh_private_grou
         previous: head.digest(),
         accepted: request.digest(),
         next: draft.head().digest(),
+        approval: Some(approval.decision.digest()),
         attempt: draft.attempt().clone(),
     };
     let receipt = Signed::sign(&receipt, &server).unwrap();
     let transition = Transition {
+        channel: &channel,
+        assignment: &assignment,
+        approval: &approval,
         verified: &verified,
         origin: &origin,
         receipt: &receipt,
@@ -337,6 +471,22 @@ async fn the_replacement_phone_checks_every_leaf_and_starts_a_fresh_private_grou
         next: draft.head(),
         starter: draft.actor(),
     };
+    let wrong = Transition {
+        approval: &altered,
+        ..transition
+    };
+    assert!(phone.settle_private_restart(&accepted, &wrong).is_err());
+    assert!(sibling.request_restart_key(&wrong, &allowed).is_err());
+    assert!(
+        phone
+            .settle_private_restart(&accepted, &transition)
+            .unwrap()
+    );
+    assert!(
+        !phone
+            .settle_private_restart(&accepted, &transition)
+            .unwrap()
+    );
     assert!(old.request_restart_key(&transition, &old_right).is_err());
     assert!(sibling.request_restart_key(&transition, &right).is_err());
     let ask = sibling.request_restart_key(&transition, &allowed).unwrap();

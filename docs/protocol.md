@@ -1525,6 +1525,22 @@ public ones. Resolve a lost answer by attempt. Retain a minimal signed
 `Restarted` receipt and the generation floor. Discard temporary evidence
 under the replay limits.
 
+A private creation after an all-target pause needs both the eligible
+starter's submission and the current channel Owner's approval. Show
+`WaitingForOwner` once until the decision changes. `RestartReview`
+identifies the exact signed attempt and new head. Verify the old
+snapshot, authority, eligible starter and fresh group independently.
+Only the Owner can send `ApproveRestart`. Its account signature covers
+the creation, assignment, authority, frozen manifest, previous and new
+heads, starter request, attempt, destination generation and digest of
+the newly signed rules. Compare the whole policy including version and
+roster, changing only the room id. Sign an absent policy as absent.
+Finish a pending succession with the usual signed continuation first.
+Reject stale authority. Account closure invalidates the pending start.
+The private receipt binds the approval digest and travels with the
+approval for independent verification. Public restarts retain their
+room id and carry no approval.
+
 ## Staff decisions
 
 `PublicChannelAction` can suppress or restore discovery, lock or unlock

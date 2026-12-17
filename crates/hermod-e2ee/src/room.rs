@@ -21,6 +21,10 @@ impl std::fmt::Debug for RoomKey {
 }
 
 impl RoomKey {
+    pub(crate) fn private(&self) -> bool {
+        self.1 == RoomKind::Private
+    }
+
     /// A fresh room, for two contacts.
     pub fn random() -> RoomKey {
         RoomKey(random32(), RoomKind::Private)

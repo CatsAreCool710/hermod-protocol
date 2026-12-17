@@ -29,6 +29,9 @@ use zeroize::Zeroizing;
 /// The caller also verifies the new epoch and its successors against
 /// public state, and checks current access on each use of this record.
 pub struct Transition<'a> {
+    pub channel: &'a hermod_proto::moderation::ChannelState,
+    pub assignment: &'a hermod_proto::control::Assignment,
+    pub approval: &'a hermod_proto::restart::approval::Approval,
     pub verified: &'a Verified,
     pub receipt: &'a Signed<Restarted>,
     pub origin: &'a Origin<'a>,
@@ -38,12 +41,26 @@ pub struct Transition<'a> {
 }
 
 impl Transition<'_> {
-    fn check(&self, now: i64) -> Result<Restarted> {
+    pub(crate) fn check(&self, now: i64) -> Result<Restarted> {
         let receipt = self
             .receipt
             .open(&self.origin.key.key)
             .context("invalid restart receipt")?;
         let state = self.verified.state();
+        let owner = hermod_proto::restart::approval::Review {
+            channel: self.channel,
+            assignment: self.assignment,
+            state,
+            frozen: self.verified.frozen(),
+            request: self.start,
+            next: self.next,
+            starter: &self.starter.into(),
+        };
+        ensure!(
+            receipt.approval == Some(self.approval.decision.digest())
+                && owner.approved(self.approval).is_some(),
+            "missing or invalid channel Owner approval"
+        );
         let first = self
             .next
             .open(&self.starter.device_key)

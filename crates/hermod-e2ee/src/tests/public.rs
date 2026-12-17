@@ -68,6 +68,7 @@ impl Hub {
         };
         let e = kim.enroll(&account(kim), &at.group).unwrap();
         let mut hub = Self::empty(at, vec![e.admission(0, Some(0)).unwrap()]).await;
+        hub.channel.origin_hash = hermod_proto::moderation::first_link(&room.id());
         let draft = kim.start_group(room, &hub.base(), &e).unwrap();
         hub.accept(kim, &draft, None);
         hub

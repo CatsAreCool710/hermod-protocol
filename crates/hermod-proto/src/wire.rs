@@ -236,6 +236,12 @@ pub enum Request {
     RestartState {
         position: Position,
     },
+    RestartReview {
+        position: Position,
+    },
+    ApproveRestart {
+        approval: crate::restart::approval::Approval,
+    },
     RestartKey {
         request: Signed<RestartKeyRequest>,
     },
@@ -332,8 +338,18 @@ pub enum Event {
     RestartState {
         state: Signed<RestartState>,
     },
+    WaitingForOwner {
+        position: Position,
+        owner: Account,
+    },
+    RestartReview {
+        request: Signed<StartOver>,
+        head: Signed<Head>,
+        starter: crate::restart::Device,
+    },
     Restarted {
         receipt: Signed<Restarted>,
+        approval: Option<crate::restart::approval::Approval>,
     },
     RestartKeyRequested {
         request: Signed<RestartKeyRequest>,

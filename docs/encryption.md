@@ -298,6 +298,12 @@ An inclusion path proves the historical entry only.
 
 ### Restart grants
 
+Keep a private starter's draft tentative until the signed receipt and
+the channel Owner's independent approval agree with that exact draft.
+Check both signatures and the unchanged policy before requesting,
+issuing or accepting a restart key. The old room cannot release this
+wait. A delayed approval never resumes microphone capture.
+
 Use a fresh device-signed `RestartKeyRequest` with an independent HPKE
 recipient key, a challenge, the channel, new group and receipt digest.
 Only a verified current member can issue a `RestartKeyGrant` in answer

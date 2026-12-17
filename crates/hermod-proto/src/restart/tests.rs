@@ -327,7 +327,7 @@ fn a_start_cannot_switch_snapshot_or_revision_or_reuse_the_private_room() {
     let old = Signed::sign(&state, &key(7)).unwrap();
     let recipient = Device::from(&leaf(2));
     let proof = Signed::sign(&place(), &key(9)).unwrap();
-    let try_start = |revision, private| {
+    let try_start = |revision, private, frozen| {
         let room = if private {
             crate::to_b64(&[9; 32])
         } else {
@@ -356,7 +356,7 @@ fn a_start_cannot_switch_snapshot_or_revision_or_reuse_the_private_room() {
         .map(|o| Manifest::describe(attempt.clone(), Transfer::Submit, o, &[2; 32]).unwrap())
         .collect();
         let start = StartOver {
-            frozen: old.digest(),
+            frozen,
             previous: state.head.digest(),
             starter: recipient.clone(),
             place: proof.digest(),
@@ -364,7 +364,7 @@ fn a_start_cannot_switch_snapshot_or_revision_or_reuse_the_private_room() {
         };
         Signed::sign(&start, &key(2)).unwrap()
     };
-    let good = try_start(scope.revision, true);
+    let good = try_start(scope.revision, true, old.digest());
     assert!(
         good.checks(&old, &state, &hub, &recipient, &proof, true)
             .is_some()
@@ -374,18 +374,26 @@ fn a_start_cannot_switch_snapshot_or_revision_or_reuse_the_private_room() {
             .is_none()
     );
     assert!(
-        try_start(scope.revision - 1, true)
+        try_start(scope.revision - 1, true, old.digest())
             .checks(&old, &state, &hub, &recipient, &proof, true)
             .is_none()
     );
     assert!(
-        try_start(scope.revision, false)
+        try_start(scope.revision, false, old.digest())
             .checks(&old, &state, &hub, &recipient, &proof, true)
             .is_none()
     );
     assert!(
-        try_start(scope.revision, false)
+        try_start(scope.revision, false, old.digest())
             .checks(&old, &state, &hub, &recipient, &proof, false)
+            .is_none()
+    );
+    let mut public = state.clone();
+    public.authority.private = false;
+    let signed = Signed::sign(&public, &key(7)).unwrap();
+    assert!(
+        try_start(scope.revision, false, signed.digest())
+            .checks(&signed, &public, &hub, &recipient, &proof, false)
             .is_some()
     );
 }

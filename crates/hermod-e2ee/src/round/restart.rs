@@ -232,6 +232,10 @@ impl Device {
             right.allows(&verified, &who, self.now()),
             "ineligible restart"
         );
+        ensure!(
+            private == recovery.old_room.private() && private == verified.state().authority.private,
+            "different restart kind"
+        );
         let at = verified.coverage().position();
         let room = if private {
             RoomKey::random()

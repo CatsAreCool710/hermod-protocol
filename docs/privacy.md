@@ -127,6 +127,10 @@ prior public tree, signed evidence and still-sealed GroupInfo.
 A reviewer needs independent continuity evidence. The former group
 gets no new room key.
 
+The host can tell when the private channel Owner approves the prepared
+restart. The signed decision binds existing authority and the fresh
+room id. It contains neither a room key nor invitation labels.
+
 ## Restart recipients
 
 The host can see which device asks for a private restart grant, its
