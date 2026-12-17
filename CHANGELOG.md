@@ -12,6 +12,9 @@ Start each server with an empty database and log in again from each app, so that
 
 ### Versions and connections
 
+- Verify the signed roster and unchanged rules when a local account
+  accepts promotion to co-owner of a public channel.
+
 - Check channel closure independently on each returning device. Ask
   before erasing an old copy that cannot be identified with certainty.
 

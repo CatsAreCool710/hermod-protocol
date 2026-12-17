@@ -97,20 +97,35 @@ impl TransferComplete {
             || offered.roster != head.roster
             || offered.policy != head.policy
             || offered.transition != head.transition
-            || self
-                .consent
-                .check(current.assignment, incoming, offered, head, member)
-                != Some(Accepted::Handover {
-                    next_roster: Digest(self.next.roster.hash()),
-                    carried_rules: self.next.rules.as_ref().map(rules_hash),
-                })
         {
             return false;
         }
+        let next_roster = Digest(self.next.roster.hash());
+        let carried_rules = self.next.rules.as_ref().map(rules_hash);
+        let promote = match self
+            .consent
+            .check(current.assignment, incoming, offered, head, member)
+        {
+            Some(Accepted::Handover {
+                next_roster: n,
+                carried_rules: r,
+            }) if n == next_roster && r == carried_rules => false,
+            Some(Accepted::Promotion {
+                next_roster: n,
+                carried_rules: r,
+            }) if n == next_roster
+                && r == carried_rules
+                && !head.private
+                && !current.effective.iter().any(|a| is_owner(a, incoming)) =>
+            {
+                true
+            }
+            _ => return false,
+        };
         let mut expected: Vec<_> = current
             .effective
             .iter()
-            .filter(|a| !is_owner(a, &current.assignment.owner))
+            .filter(|a| promote || !is_owner(a, &current.assignment.owner))
             .cloned()
             .collect();
         if let Some(a) = expected

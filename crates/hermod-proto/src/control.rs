@@ -112,11 +112,12 @@ pub enum Change {
     },
     PromoteOwner {
         candidate: Account,
-        next_roster: Digest,
+        next_roster: SignedRoster,
     },
     AcceptPromotion {
         offer: Digest,
         answer: Reply,
+        carried_rules: Option<Digest>,
     },
     LeaveWithOwners {
         remaining: Vec<Account>,
@@ -190,8 +191,20 @@ impl Signed<OwnerChange> {
                             && !next.admins.iter().any(|a| is_owner(a, actor))
                     })
             }
-            Change::PromoteOwner { candidate, .. } => {
-                !expected.private && owner && other(candidate)
+            Change::PromoteOwner {
+                candidate,
+                next_roster,
+            } => {
+                !expected.private
+                    && owner
+                    && other(candidate)
+                    && next_roster.by == actor.identity
+                    && next_roster.read().is_some_and(|next| {
+                        next.prev == expected.roster.0
+                            && valid_owners(&next.admins, &expected.channel.host, false)
+                            && next.admins.iter().any(|a| is_owner(a, candidate))
+                            && next.admins.iter().any(|a| is_owner(a, actor))
+                    })
             }
             Change::SuccessorReply { .. } | Change::HandoverReply { .. } => other(actor),
             Change::AcceptPromotion { .. } => !expected.private && other(actor),
@@ -234,6 +247,7 @@ pub enum Accepted {
     },
     Promotion {
         next_roster: Digest,
+        carried_rules: Option<Digest>,
     },
 }
 
@@ -305,8 +319,12 @@ impl Consent {
                 Change::AcceptPromotion {
                     offer,
                     answer: Reply::Accept,
+                    carried_rules,
                 },
-            ) if c == *candidate && offer == exact => Some(Accepted::Promotion { next_roster }),
+            ) if c == *candidate && offer == exact => Some(Accepted::Promotion {
+                next_roster: Digest(next_roster.hash()),
+                carried_rules,
+            }),
             _ => None,
         }
     }

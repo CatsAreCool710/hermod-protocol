@@ -1717,3 +1717,12 @@ local copy, channel creation and origin, generation and MLS group digest
 before erasing. Ignore contradictory answers. A confirmed closure for
 an old copy lacking a binding closes it locally. Persist that choice and
 ask once before erasing, checking the copy id again on confirmation.
+
+## Accepting a public co-owner
+
+The current Owner signs the proposed next roster and includes it
+in the promotion offer. The local candidate signs acceptance of
+that exact offer and the digest of any rules carried to the new
+roster index. Check the complete transfer against the current
+authority. A promotion adds one Owner, retains every existing Owner
+and changes no other staff or rules. Private channels reject it.

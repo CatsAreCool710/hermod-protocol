@@ -701,6 +701,63 @@ fn even_a_willing_pair_cannot_edit_rules_or_staff_during_a_handover() {
         );
     }
 
+    // A promotion keeps all current Owners, and the new one signs
+    // both the exact offer and any rules carried to the new index.
+    let public = Authority {
+        private: false,
+        ..head.clone()
+    };
+    let public_current = Current {
+        authority: &public,
+        ..current
+    };
+    for change in 0..5 {
+        let mut promoted = new.clone();
+        if change != 1 {
+            promoted.admins.push(admin(&kim.owner));
+        }
+        if change == 2 {
+            promoted.admins.push(admin(&person("ana", 3)));
+        }
+        let next = Carried {
+            roster: roster(1, promoted),
+            rules: Some(rules(2, carried.clone())),
+        };
+        let offer = sign(
+            1,
+            &kim.owner,
+            &kim,
+            &public,
+            Change::PromoteOwner {
+                candidate: sam.clone(),
+                next_roster: next.roster.clone(),
+            },
+        );
+        let reply = sign(
+            2,
+            &sam,
+            &kim,
+            &public,
+            Change::AcceptPromotion {
+                offer: offer.digest(),
+                answer: if change == 3 {
+                    Reply::Decline
+                } else {
+                    Reply::Accept
+                },
+                carried_rules: next.rules.as_ref().map(rules_hash).filter(|_| change != 4),
+            },
+        );
+        let done = TransferComplete {
+            consent: Consent { offer, reply },
+            next,
+        };
+        assert_eq!(
+            done.valid(&public_current, &public, &sam, None),
+            change == 0
+        );
+        assert!(!done.valid(&current, &head, &sam, None));
+    }
     let incoming = Assignment {
         owner: sam.clone(),
         holding: Id::fresh(),
@@ -780,7 +837,11 @@ fn owners_are_local_even_when_moderators_are_remote() {
             },
             Change::PromoteOwner {
                 candidate: foreign.clone(),
-                next_roster: Digest([0; 32]),
+                next_roster: SignedRoster {
+                    roster: Vec::new(),
+                    by: Vec::new(),
+                    signature: Vec::new(),
+                },
             },
         ] {
             let op = OwnerChange {

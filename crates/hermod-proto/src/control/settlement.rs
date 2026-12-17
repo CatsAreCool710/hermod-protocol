@@ -326,6 +326,9 @@ pub enum ChannelNotice {
         until: Option<i64>,
         reason: MemberReason,
     },
+    PromotionLapsed {
+        offer: Digest,
+    },
     HandoverLapsed {
         offer: Digest,
     },
