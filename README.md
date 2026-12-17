@@ -24,6 +24,11 @@ AI help; see [How Hermod is made](#how-hermod-is-made).
 - `crates/hermod-opaque`: password logins with OPAQUE (RFC 9807), both
   sides. The apps and the web pages run the client side, the server the
   rest.
+- `crates/hermod-mls` contains the shared public verifier, observer
+  and transaction storage for MLS handshakes.
+- `crates/hermod-proposer` holds the host's external sender and
+  exposes only a checked Remove operation. The full check builds
+  the valid API and checks that prohibited calls fail to compile.
 - `crates/hermod-e2ee`: end-to-end encryption for the apps: the account
   secret and linking devices, MLS groups (RFC 9420), SFrame audio
   (RFC 9605), invitations, recovery keys, safety words, sealed profiles
