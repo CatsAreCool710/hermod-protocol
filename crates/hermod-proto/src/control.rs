@@ -488,6 +488,14 @@ pub struct AccountStanding {
 }
 
 impl Sealed for AccountStanding {}
+impl AccountStanding {
+    /// A suspension is active through the signed interval unless an
+    /// independently checked later event has already released it.
+    pub fn suspends_at(&self, at: i64) -> bool {
+        self.issuer.at <= at
+            && matches!(self.standing, Standing::Suspended { until } if until.is_none_or(|end| at < end))
+    }
+}
 impl Statement for AccountStanding {
     const PURPOSE: &'static str = "account standing";
 }
@@ -640,27 +648,22 @@ impl Signed<OwnershipDecision> {
             return None;
         }
         let suspension = if current.head.private {
-            if let Some(active) = current.suspension {
-                if active.account != closure.account
+            if let Some(active) = current.suspension
+                && (active.account != closure.account
                     || active.issuer.domain != origin.domain
-                    || active.issuer.at > closure.issuer.at
+                    || !active.suspends_at(closure.issuer.at)
                     || active.sequence == 0
                     || !previous.is_some_and(|p| {
                         (p == active
                             || (active.sequence < p.sequence && active.issuer.at <= p.issuer.at))
                             && p.standing != Standing::Resumed { hold: active.event }
-                    })
-                    || !matches!(active.standing, Standing::Suspended {until}
-                        if until.is_none_or(|end| end > closure.issuer.at))
-                {
-                    return None;
-                }
+                    }))
+            {
+                return None;
             }
-            if previous.is_some_and(|p| {
-                matches!(p.standing,Standing::Suspended{until}
-                 if until.is_none_or(|end|end>closure.issuer.at))
-                    && current.suspension != Some(p)
-            }) {
+            if previous
+                .is_some_and(|p| p.suspends_at(closure.issuer.at) && current.suspension != Some(p))
+            {
                 return None;
             }
             current.suspension.map(|active| active.event)
