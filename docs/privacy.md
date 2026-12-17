@@ -42,6 +42,11 @@ without disclosing whether an actionable channel was found.
 
 ## Removal records
 
+The host observes a renewal when a device commits a new path. A
+signed inactivity observation discloses that admission's last renewal
+time and the host's idle interval to the group. A member checks its
+own record of the interval before acting.
+
 The host learns which certified admissions are due, the reporter,
 their signed reasons and timing. The batch and commit carry the proof
 for members to audit later. Keep invitation labels and original join

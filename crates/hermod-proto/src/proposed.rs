@@ -70,6 +70,17 @@ impl Statement for Idle {
     const PURPOSE: &'static str = "unrenewed admission";
 }
 
+impl Idle {
+    /// Derive the expected policy from the independently verified host
+    /// and the idle setting in effect when the observation was issued.
+    pub fn policy(domain: &str, days: u32) -> Digest {
+        Digest::of(
+            "room idle policy",
+            &[domain.as_bytes(), &days.to_be_bytes()],
+        )
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FailedRule {
@@ -273,6 +284,8 @@ impl Cause {
         idle.place == *place
             && hub.issued(&idle.issuer, now)
             && idle.policy == policy
+            && policy == Idle::policy(hub.domain, idle.days)
+            && idle.since >= 0
             && (LEAST_IDLE_DAYS..=MOST_IDLE_DAYS).contains(&idle.days)
             && observed_since.is_some_and(|since| since <= idle.since)
             && idle

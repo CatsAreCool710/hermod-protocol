@@ -160,7 +160,7 @@ fn issuer() -> Issuance {
 fn a_signed_interval_alone_never_proves_idleness() {
     let (_, b) = example();
     let place = &b.targets[0].place;
-    let policy = Digest([1; 32]);
+    let policy = Idle::policy("hermod.test", 30);
     let hub = Origin {
         key: &origin(),
         since: 0,
@@ -183,6 +183,24 @@ fn a_signed_interval_alone_never_proves_idleness() {
     assert!(!cause.covers_idle(place, &hub, policy, Some(11), now));
     assert!(!cause.covers_idle(place, &hub, Digest([2; 32]), Some(10), now));
     assert!(!cause.covers_idle(place, &hub, policy, Some(10), now - 1));
+    for (since, days, claim) in [
+        (10, 29, Idle::policy(hub.domain, 29)),
+        (10, 30, Idle::policy("example.org", 30)),
+        (10, 30, Idle::policy(hub.domain, 90)),
+        (11, 30, policy),
+        (-1, 30, policy),
+    ] {
+        let changed = Idle {
+            since,
+            days,
+            policy: claim,
+            ..idle.clone()
+        };
+        let false_claim = Cause::Idle {
+            observation: Signed::sign(&changed, &key(9)).unwrap(),
+        };
+        assert!(!false_claim.covers_idle(place, &hub, claim, Some(0), now));
+    }
 }
 #[test]
 fn an_incomplete_or_canceled_batch_is_only_for_audit() {
