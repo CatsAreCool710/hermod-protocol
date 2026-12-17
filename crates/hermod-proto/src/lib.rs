@@ -8557,6 +8557,7 @@ mod tests {
                 quality: moderation::VoiceQuality::Medium,
                 packet_ms: moderation::PacketLength::Ms20,
                 channel: Some(moderation::ChannelState {
+                    inheritance: None,
                     rosters: vec![moderation::SignedRoster {
                         roster: vec![1; 8],
                         by: vec![2; 32],

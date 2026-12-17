@@ -12,6 +12,8 @@ Start each server with an empty database and log in again from each app, so that
 
 ### Versions and connections
 
+- Require verified inheritance before using a successor's authority. Continue enforcing the original signed policy until the effective Owner signs the next roster and unchanged rules.
+
 - Bind each ownership change after a final closure to its predecessor, accepted designation and exact account event. An unresolved place cannot transfer or end a channel.
 
 - Check a signed release against the matching active restriction and the latest account event. A suspension can end while a disable remains in effect.

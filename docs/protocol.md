@@ -1449,6 +1449,14 @@ consecutive closures. The effective Owner signs `ContinueRoster`
 against that proof and the old roster hash. The new roster must match
 the exact effective roles before ordinary editing resumes.
 
+While a transition is outstanding, `ChannelState.inheritance` carries
+only the signed decision's digest. A reader with that digest alone
+has no verified roster. Replay the proof chain from the verified prior
+head, match its final digest and check the inherited policy under the
+original roster. A verified continuation starts the next roster chain.
+Retain the previous signatures and continuation for devices that still
+have a pin on the previous chain.
+
 ## Starting a channel over
 
 Keep a device-signed `Head` over the accepted change, prior head, group,

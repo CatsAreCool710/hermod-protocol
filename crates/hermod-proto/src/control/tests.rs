@@ -1075,9 +1075,106 @@ fn even_a_willing_pair_cannot_edit_rules_or_staff_during_a_handover() {
         owner: sam.clone(),
         holding: Id::fresh(),
     };
-    let mut after = head.clone();
-    after.revision += 1;
-    after.transition = Some(Digest([1; 32]));
+    let mut source = public;
+    source.channel.origin_hash = crate::moderation::first_link(&room);
+    let mut state = crate::moderation::ChannelState::start_with(
+        &room,
+        old.clone(),
+        Some(old_rules.clone()),
+        false,
+    )
+    .unwrap();
+    let offer = sign(
+        1,
+        &kim.owner,
+        &kim,
+        &source,
+        Change::SuccessorOffer {
+            candidate: sam.clone(),
+        },
+    );
+    let reply = sign(
+        2,
+        &sam,
+        &kim,
+        &source,
+        Change::SuccessorReply {
+            offer: offer.digest(),
+            answer: Reply::Accept,
+        },
+    );
+    let grant = Consent { offer, reply };
+    let active = Some(grant.digest());
+    let event = Signed::sign(&event(Standing::Closed, 1), &key(7)).unwrap();
+    let decision = Signed::sign(
+        &OwnershipDecision {
+            issuer: issuer(),
+            authority: source.clone(),
+            holding: kim.holding,
+            event: event.digest(),
+            grant: active,
+            operation: Id::fresh(),
+        },
+        &key(7),
+    )
+    .unwrap();
+    let proof = closure::ClosureProof {
+        event,
+        decision,
+        consent: Some(grant),
+    };
+    let before = || closure::Before {
+        holding: Holding {
+            assignment: &kim,
+            head: &source,
+            grant: active,
+        },
+        effective: &effective,
+        standing: None,
+        resolved: true,
+        successor: Some(closure::Designation {
+            member: CurrentMember {
+                account: &sam,
+                channel: &source.channel,
+            },
+            offered: &source,
+            accepted: &source,
+        }),
+    };
+    let k = server();
+    let at = origin(&k);
+    let Some(closure::Resolution::Inherit { head: after, .. }) =
+        state.apply_closure(&room, &proof, before(), &at, &at, 101)
+    else {
+        panic!()
+    };
+    assert_eq!(state.rosters.as_slice(), std::slice::from_ref(&old));
+    assert_eq!(state.policy.as_ref(), Some(&old_rules));
+    assert_eq!(state.admins(None).unwrap().roster.admins, new.admins);
+    assert!(
+        !state
+            .rules_for(&room, None)
+            .unwrap()
+            .allows("ana@example.org")
+    );
+    assert!(!state.extend(roster(1, new.clone())));
+    assert!(
+        state
+            .apply_closure(&room, &proof, before(), &at, &at, 101)
+            .is_none()
+    );
+    let mut unverified: crate::moderation::ChannelState =
+        serde_json::from_slice(&serde_json::to_vec(&state).unwrap()).unwrap();
+    assert_eq!(
+        unverified.inheritance.as_ref().unwrap().digest(),
+        proof.decision.digest()
+    );
+    assert!(unverified.admins(None).is_none());
+    assert!(unverified.rules_for(&room, None).is_none());
+    assert!(!unverified.extend(roster(1, new.clone())));
+    let mut tampered = state.clone();
+    tampered.policy = None;
+    assert!(tampered.admins(None).is_none());
     let next = Carried {
         roster: roster(2, new.clone()),
         rules: Some(rules(2, carried)),
@@ -1100,8 +1197,23 @@ fn even_a_willing_pair_cannot_edit_rules_or_staff_during_a_handover() {
         ..current
     };
     assert!(link.valid(&now));
+    assert!(
+        unverified
+            .continued(&room, &after, &incoming, &link)
+            .is_none()
+    );
+    let continued = state.continued(&room, &after, &incoming, &link).unwrap();
+    assert!(continued.inheritance.is_none());
+    assert_eq!(continued.admins(None).unwrap().roster, new);
+    assert!(
+        !continued
+            .rules_for(&room, None)
+            .unwrap()
+            .allows("ana@example.org")
+    );
     let mut changed = after.clone();
     changed.transition = Some(Digest([2; 32]));
+    assert!(state.continued(&room, &changed, &incoming, &link).is_none());
     assert!(!link.valid(&Current {
         authority: &changed,
         ..now

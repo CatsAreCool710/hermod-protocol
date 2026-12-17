@@ -99,3 +99,115 @@ impl ClosureProof {
         }
     }
 }
+
+/// Only the digest crosses a serialization boundary. Readers must first
+/// authenticate the preserved roster and replay the closure proofs from
+/// their last trusted head. A claimed effective role is never an input.
+#[derive(derive_more::Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[debug("Inheritance(<redacted>)")]
+#[serde(transparent)]
+pub struct Inheritance {
+    digest: Digest,
+    #[serde(skip)]
+    verified: Option<Box<(Authority, Vec<Admin>)>>,
+}
+
+impl Inheritance {
+    pub fn digest(&self) -> Digest {
+        self.digest
+    }
+
+    pub(crate) fn roles(
+        &self,
+        roster: &SignedRoster,
+        rules: Option<&SignedPolicy>,
+    ) -> Option<&[Admin]> {
+        let (head, admins) = self.verified.as_deref()?;
+        head.binds(roster, rules).then_some(admins.as_slice())
+    }
+
+    fn precedes(&self, next: &Authority) -> bool {
+        self.verified.as_deref().is_some_and(|(prior, _)| {
+            next.channel == prior.channel
+                && next.private == prior.private
+                && next.revision >= prior.revision
+                && next.transition == Some(self.digest)
+        })
+    }
+}
+
+impl crate::moderation::ChannelState {
+    fn matches_authority(&self, head: &Authority, room: &str) -> bool {
+        self.rosters
+            .last()
+            .is_some_and(|r| head.binds(r, self.policy.as_ref()))
+            && self
+                .inheritance
+                .as_ref()
+                .map_or_else(|| head.transition.is_none(), |proof| proof.precedes(head))
+            && self
+                .admins_at(None, &head.channel.host, head.private)
+                .is_some_and(|a| {
+                    crate::moderation::first_link(&a.roster.origin) == head.channel.origin_hash
+                })
+            && (self.policy.is_none()
+                || self
+                    .rules_for(room, None)
+                    .is_some_and(|r| r.private == head.private))
+    }
+
+    /// Apply only the verified role change. Leave the previous signatures
+    /// intact. A terminal result authorizes no new roster.
+    pub fn apply_closure(
+        &mut self,
+        room: &str,
+        proof: &ClosureProof,
+        before: Before<'_>,
+        host: &Origin<'_>,
+        home: &Origin<'_>,
+        now: i64,
+    ) -> Option<Resolution> {
+        let authority = before.holding.head;
+        if !self.matches_authority(authority, room)
+            || self.admins(None)?.roster.admins != before.effective
+        {
+            return None;
+        }
+        let result = proof.resolve(before, host, home, now)?;
+        if let Resolution::Inherit { head, effective } = &result {
+            self.inheritance = Some(Inheritance {
+                digest: head.transition?,
+                verified: Some(Box::new(((**head).clone(), effective.clone()))),
+            });
+        }
+        Some(result)
+    }
+
+    /// The caller retains the exact proof chain and this signed link.
+    /// The next ordinary chain starts at the new, verified checkpoint.
+    pub fn continued(
+        &self,
+        room: &str,
+        head: &Authority,
+        assignment: &Assignment,
+        link: &transfer::ContinueRoster,
+    ) -> Option<Self> {
+        if !self.matches_authority(head, room)
+            || !link.valid(&transfer::Current {
+                authority: head,
+                room,
+                roster: self.rosters.last()?,
+                policy: self.policy.as_ref(),
+                effective: &self.admins(None)?.roster.admins,
+                assignment,
+            })
+        {
+            return None;
+        }
+        Some(Self {
+            rosters: vec![link.next.roster.clone()],
+            policy: link.next.rules.clone(),
+            inheritance: None,
+        })
+    }
+}

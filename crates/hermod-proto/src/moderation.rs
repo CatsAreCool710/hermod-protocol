@@ -1001,6 +1001,9 @@ pub struct ChannelState {
     pub rosters: Vec<SignedRoster>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub policy: Option<SignedPolicy>,
+    /// A closure changes effective roles without changing either signature.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inheritance: Option<crate::control::closure::Inheritance>,
 }
 
 impl ChannelState {
@@ -1014,6 +1017,7 @@ impl ChannelState {
         let state = ChannelState {
             rosters: vec![first],
             policy: None,
+            inheritance: None,
         };
         state.chain().map(|_| state)
     }
@@ -1106,6 +1110,9 @@ impl ChannelState {
     /// last Owner. It can never grant authority. Missing or corrupt data,
     /// a broken chain and an untrusted signer do not prove this condition.
     pub fn ownerless_end(&self) -> Option<Roster> {
+        if self.inheritance.is_some() {
+            return None;
+        }
         let (last, prior) = self.rosters.split_last()?;
         let next = last.authenticated()?;
         if next.admins.iter().any(|a| a.level == Level::Owner) {
@@ -1114,6 +1121,7 @@ impl ChannelState {
         let previous = Self {
             rosters: prior.to_vec(),
             policy: None,
+            inheritance: None,
         }
         .admins(None)?;
         (previous.roster.admin(&last.by)?.level == Level::Owner
@@ -1138,7 +1146,12 @@ impl ChannelState {
                 return None;
             }
         }
-        let (roster, hash) = chain.into_iter().next_back()?;
+        let (mut roster, hash) = chain.into_iter().next_back()?;
+        if let Some(proof) = &self.inheritance {
+            roster.admins = proof
+                .roles(self.rosters.last()?, self.policy.as_ref())?
+                .to_vec();
+        }
         Some(Admins {
             pin: RosterPin {
                 origin: roster.origin.clone(),
@@ -1155,9 +1168,15 @@ impl ChannelState {
     /// naming this room.
     pub fn rules_for(&self, room: &str, pin: Option<&RosterPin>) -> Option<Policy> {
         let admins = self.admins(pin)?;
+        // An inherited rule still bears the original signer's signature.
+        let roster = if self.inheritance.is_some() {
+            self.rosters.last()?.read()?
+        } else {
+            admins.roster
+        };
         self.policy
             .as_ref()?
-            .open(&admins.roster.admins, admins.roster.index)
+            .open(&roster.admins, roster.index)
             .filter(|p| p.room == room)
     }
 
@@ -1165,7 +1184,7 @@ impl ChannelState {
     /// of the current admins, at the next place, with the hash of the
     /// current one. Returns whether it did; if not, nothing changed.
     pub fn extend(&mut self, next: SignedRoster) -> bool {
-        if self.rosters.is_empty() {
+        if self.rosters.is_empty() || self.inheritance.is_some() {
             return false;
         }
         self.rosters.push(next);
@@ -1178,6 +1197,9 @@ impl ChannelState {
 
     /// Drops the oldest rosters beyond [`MAX_ROSTERS`].
     pub fn trim(&mut self) {
+        if self.inheritance.is_some() {
+            return;
+        }
         let excess = self.rosters.len().saturating_sub(MAX_ROSTERS);
         self.rosters.drain(..excess);
     }
