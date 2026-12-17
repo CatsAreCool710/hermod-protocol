@@ -230,6 +230,24 @@ fn an_incomplete_or_canceled_batch_is_only_for_audit() {
         },
     });
     assert!(state.ready_batch().is_none());
+    state.canceled[0].cause = Id::fresh();
+    state.canceled[0].superseding = Superseding::Revoked {
+        proposer: crate::keylog::Proposer {
+            domain: "hermod.test".into(),
+            generation: state.generation,
+            key: [5; 32],
+            status: crate::keylog::KeyStatus::Revoked,
+            at: 42,
+        },
+    };
+    let occupied = [b.targets[0].place.clone()];
+    assert!(state.ready_batch().is_none());
+    assert!(!state.matches_roster(&occupied));
+    state.proposals.clear();
+    state.available.clear();
+    assert!(state.matches_roster(&occupied));
+    state.held = false;
+    assert!(!state.matches_roster(&occupied));
 }
 #[test]
 fn a_delayed_answer_never_completes_a_different_attempt() {

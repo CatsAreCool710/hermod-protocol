@@ -71,6 +71,9 @@ pub struct Lookup {
     pub domain: String,
     pub challenge: Id,
     pub from: u64,
+    /// Ask about one installed or historical generation at the same
+    /// signed head. Fetch intermediate generations individually.
+    pub inspect: Option<u64>,
 }
 
 /// Keep the challenge and its expiry locally. Consume the lookup once.
@@ -88,6 +91,7 @@ pub struct Latest {
     pub query: Lookup,
     pub head: TreeHead,
     pub proposer: Proposer,
+    pub inspected: Option<Proposer>,
 }
 impl Sealed for Latest {}
 impl Statement for Latest {
@@ -99,6 +103,7 @@ impl Statement for Latest {
 pub struct ProposerProof {
     pub answer: Signed<Latest>,
     pub inclusion: Inclusion,
+    pub inspected: Option<Inclusion>,
     pub start: Option<Inclusion>,
     #[serde(with = "serde_with::As::<Vec<crate::B64>>")]
     pub consistency: Vec<Vec<u8>>,
@@ -109,6 +114,7 @@ pub struct ProposerProof {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VerifiedProposer {
     proposer: Proposer,
+    inspected: Option<Proposer>,
     log: KnownLog,
 }
 impl VerifiedProposer {
@@ -120,6 +126,19 @@ impl VerifiedProposer {
     }
     pub fn active(&self) -> Option<&Proposer> {
         (self.proposer.status == KeyStatus::Active).then_some(&self.proposer)
+    }
+    /// Current status of this exact key, separate from permission to
+    /// issue a new proposal. Never resurrect a previously revoked key.
+    pub fn status_of(&self, installed: &Proposer) -> Option<&Proposer> {
+        let record = if self.proposer.generation == installed.generation {
+            &self.proposer
+        } else {
+            self.inspected.as_ref()?
+        };
+        (record.domain == installed.domain
+            && record.generation == installed.generation
+            && record.follows(installed))
+        .then_some(record)
     }
 }
 impl Discovery {
@@ -139,6 +158,7 @@ impl Discovery {
             domain: domain.to_owned(),
             challenge: Id::fresh(),
             from: known.map_or(0, |k| k.head.size),
+            inspect: None,
         };
         Some(Self {
             request,
@@ -149,6 +169,13 @@ impl Discovery {
     }
     pub fn request(&self) -> &Lookup {
         &self.request
+    }
+    pub fn inspect(mut self, generation: u64) -> Option<Self> {
+        if generation == 0 {
+            return None;
+        }
+        self.request.inspect = Some(generation);
+        Some(self)
     }
 
     pub fn verify(
@@ -205,8 +232,32 @@ impl Discovery {
         if self.pin.as_ref().is_some_and(|old| !p.follows(old)) {
             return Err(WentBack);
         }
+        match (self.request.inspect, &latest.inspected, &proof.inspected) {
+            (None, None, None) => {}
+            (Some(n), Some(previous), Some(path))
+                if previous.domain == origin.domain
+                    && previous.generation == n
+                    && self
+                        .pin
+                        .as_ref()
+                        .is_none_or(|old| old.generation != n || previous.follows(old))
+                    && previous.at <= h.at
+                    && previous.key.as_slice() != origin.key.key
+                    && path.index != 0
+                    && path.index <= proof.inclusion.index
+                    && ((n == p.generation
+                        && previous == p
+                        && path.index == proof.inclusion.index)
+                        || (n < p.generation
+                            && previous.status != KeyStatus::Active
+                            && p.follows(previous)))
+                    && matches!(path.open(h),Some(Entry::Proposer{proposer}) if &proposer==previous) =>
+                {}
+            _ => return Err(NotLogged),
+        }
         Ok(VerifiedProposer {
             proposer: latest.proposer,
+            inspected: latest.inspected,
             log: KnownLog {
                 vrf_key,
                 head: latest.head,
@@ -278,10 +329,24 @@ mod tests {
             query: q.request().clone(),
             head,
             proposer: p,
+            inspected: q.request.inspect.and_then(|n| {
+                (1..log.size()).rev().find_map(|i| {
+                    match Entry::from_bytes(&log.inclusion(i)?.entry)? {
+                        Entry::Proposer { proposer } if proposer.generation == n => Some(proposer),
+                        _ => None,
+                    }
+                })
+            }),
         };
         ProposerProof {
             answer: Signed::sign(&latest, &key(1)).unwrap(),
             inclusion: log.inclusion(index).unwrap(),
+            inspected: latest.inspected.as_ref().and_then(|p| {
+                (1..log.size())
+                    .rev()
+                    .filter_map(|i| log.inclusion(i))
+                    .find(|e| Some(e.entry.clone()) == p.entry())
+            }),
             start: log.inclusion(0),
             consistency: if q.request.from == 0 {
                 vec![]
@@ -329,6 +394,42 @@ mod tests {
             .entry()
             .is_none()
         );
+    }
+    #[test]
+    fn old_status_is_challenge_bound_and_proven_at_the_same_head() {
+        let server = server();
+        let origin = server.origin(DOMAIN);
+        let mut log = log();
+        let old = entry(1);
+        let mut revoked = old.clone();
+        revoked.status = KeyStatus::Revoked;
+        log.push(revoked.entry().unwrap());
+        log.push(entry(2).entry().unwrap());
+        let ask = || lookup(None).inspect(1).unwrap();
+        let q = ask();
+        let proof = answer(&log, &q, entry(2), 3);
+        let verified = q.verify(&proof, &origin, 32).unwrap();
+        assert_eq!(verified.status_of(&old), Some(&revoked));
+        assert_eq!(verified.active(), Some(&entry(2)));
+        let cancellation = crate::proposed::Cancellation {
+            reference: crate::record::Digest([7; 32]),
+            cause: Id([3; 16]),
+            superseding: crate::proposed::Superseding::Revoked {
+                proposer: revoked.clone(),
+            },
+        };
+        assert!(cancellation.revoked_by(&old, &verified));
+        assert!(!cancellation.revoked_by(&entry(2), &verified));
+        let mut other = old;
+        other.key = key(11).verifying_key().to_bytes();
+        assert!(verified.status_of(&other).is_none());
+        assert_eq!(ask().verify(&proof, &origin, 32), Err(LogProblem::BadHead));
+        for path in [None, log.inclusion(1), log.inclusion(3)] {
+            let q = ask();
+            let mut bad = answer(&log, &q, entry(2), 3);
+            bad.inspected = path;
+            assert_eq!(q.verify(&bad, &origin, 32), Err(LogProblem::NotLogged));
+        }
     }
     #[test]
     fn pin_the_domain_and_generation_and_require_consistency_through_rotation() {

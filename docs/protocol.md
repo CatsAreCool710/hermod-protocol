@@ -1403,6 +1403,15 @@ reactivation of a revoked generation. Only an active key can be selected
 for a new group. Preserve public intermediate rotations for replay under
 the key actually installed at the relevant epoch.
 
+Set `Lookup.inspect` to ask for the latest status of one installed
+generation. The signed reply covers that selector, its answer and
+the current key. Require both inclusions at the same head. Check the
+historical key against the exact key installed at that epoch. Fetch
+intermediate generations separately. A retiring key can finish an
+existing batch. A verified revocation invalidates those references.
+In that case keep the hold and the underlying causes through the
+settings change. Never accept an old inclusion alone as revocation.
+
 ## Continuing ownership
 
 Check the current signed roster against the channel host and visibility.

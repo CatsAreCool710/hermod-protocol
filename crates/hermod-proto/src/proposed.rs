@@ -392,12 +392,35 @@ pub struct Cancellation {
     pub superseding: Superseding,
 }
 
+impl Cancellation {
+    /// Old proposal bytes can be retired on revocation only while the
+    /// room remains held for a different active proposer.
+    pub fn revoked_by(
+        &self,
+        installed: &crate::keylog::Proposer,
+        proof: &crate::keylog::VerifiedProposer,
+    ) -> bool {
+        let Superseding::Revoked { proposer } = &self.superseding else {
+            return false;
+        };
+        proposer.status == crate::keylog::KeyStatus::Revoked
+            && proof.status_of(installed) == Some(proposer)
+            && proof
+                .active()
+                .is_some_and(|next| next.generation > installed.generation)
+    }
+}
+
 /// Proof of the later fact, checked against the same authority and
 /// admission as the cause. A member head identifies a verified renewal
 /// or an admission change in the accepted chain.
 #[derive(derive_more::Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Superseding {
+    /// Invalidates references only. Check this status against the
+    /// fresh, consistent key log. Causes survive the settings change.
+    #[debug("Revoked(<redacted>)")]
+    Revoked { proposer: crate::keylog::Proposer },
     #[debug("Rules(<redacted>)")]
     Rules {
         rules: SignedPolicy,
@@ -417,6 +440,11 @@ pub enum Superseding {
 }
 
 impl State {
+    fn revoked(&self) -> bool {
+        self.canceled
+            .iter()
+            .any(|c| matches!(c.superseding, Superseding::Revoked { .. }))
+    }
     pub fn excluded(&self) -> impl Iterator<Item = &Target> {
         self.proposals
             .iter()
@@ -431,6 +459,8 @@ impl State {
         let mut leaves = HashSet::new();
         let mut refs = HashSet::new();
         !places.is_empty()
+            && (!self.revoked()
+                || (self.held && self.proposals.is_empty() && self.deferred.is_empty()))
             && places.len() == occupied.len()
             && occupied.iter().all(|a| self.position.contains(a))
             && self.deferred.len() == self.remaining as usize
@@ -456,6 +486,7 @@ impl State {
     pub fn ready_batch(&self) -> Option<Backing> {
         if !self.position.group.valid()
             || !self.held
+            || self.revoked()
             || !self.missing.is_empty()
             || self.canceled.iter().any(|c| {
                 self.proposals.iter().any(|p| {
