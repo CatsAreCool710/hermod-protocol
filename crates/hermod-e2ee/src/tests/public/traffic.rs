@@ -2,7 +2,7 @@
 //! submit through OpenMLS and replay the accepted bytes in order.
 use super::{Hub, account, announcement, delivery, origin};
 use crate::round::{Base, Draft};
-use crate::tests::{Accounts, hears, inner_key_id, lobby, room};
+use crate::tests::{Accounts, assert_closed, hears, inner_key_id, lobby, room};
 use crate::*;
 use hermod_proto::{
     binding::Admission,
@@ -2069,4 +2069,99 @@ async fn a_device_needs_its_account_secret_to_join() {
             .enroll(&hub.roster[0].account, &hub.at.group)
             .is_err()
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_a_current_member_can_repair_the_same_snapshot_without_changing_the_tree() {
+    use hermod_proto::{binding::Id, objects::Object, wire::Change};
+    let (mut accounts, mut server) = (Accounts::default(), Server::default());
+    let mut kim = started(&mut accounts, &mut server, "kim@example.org").await;
+    let first = server.hub().tree.clone();
+    let mut bo = accounts.device("bo@example.org").await;
+    join(&mut server, &mut bo);
+    let hub = server.hub();
+    let base = hub.base();
+    let me = &base.occupied[0];
+    let failed = Id::fresh();
+    assert!(kim.repair_info(&lobby(), &base, me, failed).is_err());
+    server.catch_up(&mut kim);
+    let epoch = kim.epoch_view(&room()).unwrap();
+    let change = kim.repair_info(&lobby(), &base, me, failed).unwrap();
+    assert_closed(&mut kim);
+    let Change::Repair {
+        snapshot,
+        context,
+        tree,
+        commit,
+    } = change.change().unwrap()
+    else {
+        panic!("expected repair")
+    };
+    assert_eq!(failed, snapshot);
+    assert_eq!(context, base.previous.unwrap().1.context);
+    assert_eq!(tree, base.previous.unwrap().1.tree);
+    assert!(commit.valid());
+    assert_eq!(commit.objects.len(), 1);
+    let info = change.object(Object::SealedInfo).unwrap();
+    let fresh = crate::round::Snapshot {
+        info,
+        tree: &hub.tree,
+    };
+    fresh.open(&lobby(), &base).unwrap();
+    assert!(fresh.open(&RoomKey::random(), &base).is_err());
+    assert!(
+        crate::round::Snapshot { info, tree: &first }
+            .open(&lobby(), &base)
+            .is_err()
+    );
+    let mut broken = info.to_vec();
+    broken[10] ^= 1;
+    assert!(
+        crate::round::Snapshot {
+            info: &broken,
+            tree: &hub.tree
+        }
+        .open(&lobby(), &base)
+        .is_err()
+    );
+    let mut status = super::Status {
+        attempt: change.attempt().clone(),
+        current: hub.at.clone(),
+        submission: change.submission(),
+        outcome: super::Outcome::Accepted,
+        winner: Some(change.attempt().attempt),
+    };
+    status.current.epoch += 1;
+    assert!(!kim.settle(&status).unwrap());
+    status.current = hub.at.clone();
+    assert!(kim.settle(&status).unwrap());
+    assert_eq!(kim.epoch_view(&room()).unwrap(), epoch);
+    server.release(&mut kim);
+    hears(&mut kim, &mut bo);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_older_group_is_not_joined_again_after_losing_local_mls_state() {
+    let (mut accounts, mut server) = (Accounts::default(), Server::default());
+    let mut kim = started(&mut accounts, &mut server, "kim@example.org").await;
+    let mut bo = accounts.device("bo@example.org").await;
+    join(&mut server, &mut bo);
+    server.catch_up(&mut kim);
+    let mut h = server.hub.take().unwrap();
+    let place = h.roster[1].clone();
+    let old = (h.info.clone(), h.tree.clone(), h.at.clone(), h.head.clone());
+    let renewal = kim.renew_group(&lobby(), &h.base(), &h.roster[0]).unwrap();
+    assert_eq!(apply(&mut bo, &h.base(), &renewal), Applied::Merged);
+    h.accept(&mut kim, &renewal, None);
+    bo.forget(&room());
+    let enrollment = bo.retained(&place).unwrap();
+    let current = (h.info, h.tree, h.at, h.head);
+    (h.info, h.tree, h.at, h.head) = old;
+    let err = h.join(&mut bo, &enrollment).err().expect("refuse rollback");
+    assert!(err.to_string().contains("rolled back group"), "{err}");
+    assert!(!bo.is_waiting(&room()));
+    (h.info, h.tree, h.at, h.head) = current;
+    let retry = h.join(&mut bo, &enrollment).unwrap();
+    h.accept(&mut bo, &retry, None);
+    assert_eq!(bo.epoch(&room()), Some(4));
 }

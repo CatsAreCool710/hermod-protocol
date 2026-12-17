@@ -1642,7 +1642,10 @@ the app opens them.
   At adoption or creation a member supplies a separate starting
   tree. Later the hub derives each successor tree from the public
   change. The test `a_group_of_two_thousand` measures a real adoption,
-  self-join and replay in release mode.
+  self-join and replay in release mode. With 2,000 starting places
+  one release run produced a 1,139,661-byte public tree after the
+  join. The join took 706 ms and a member applied it in 768 ms.
+  These figures describe one run on one computer.
 - Someone who copies a device's keys from its key store can open
   everything in the current epoch, and everything after until that
   device next makes a commit: at most about a week and a day, or 100

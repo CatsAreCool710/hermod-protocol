@@ -1645,6 +1645,14 @@ A pathless Add is still an Add. Both validators reject it before
 examining the path. Devices can compare authenticated epoch marks
 while waiting for admission, even though media stay blocked.
 
+### Snapshot repair
+
+After a failed fetch, a current verified device can submit a sealed
+GroupInfo for exactly the failed snapshot id. Its device authorization
+binds the epoch, revisions, public context and tree hash. Replace only
+that snapshot, issue a fresh id and verify both parts again on fetch.
+Neither a lost response nor an accepted repair merges an MLS commit.
+
 ## Versioning
 
 `PROTOCOL_VERSION` goes up whenever the wire format changes

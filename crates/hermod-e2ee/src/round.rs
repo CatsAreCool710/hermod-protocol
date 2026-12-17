@@ -596,6 +596,71 @@ impl Device {
         Ok(draft)
     }
 
+    /// Re-seal only the unchanged accepted snapshot. Device authorization
+    /// signs the failed snapshot id, public context and sealed bytes. A
+    /// repair is not a group transition and cannot install a different head.
+    pub fn repair_info(
+        &mut self,
+        room: &RoomKey,
+        base: &Base<'_>,
+        actor: &Admission,
+        snapshot: Id,
+    ) -> Result<Draft> {
+        let name = room.id();
+        ensure!(
+            name == base.at.group.room
+                && base.at.epoch > 0
+                && base.occupied.contains(actor)
+                && !waiting(&mut self.conn, &name)
+                && self.is_ready(&name),
+            "no authorized snapshot"
+        );
+        let head = crate::admission::confirmed(&mut self.conn, base)?;
+        let (_, accepted) = base.previous.context("missing accepted context")?;
+        ensure!(
+            !crate::queue::current(&mut self.conn, base)?.held,
+            "pending work"
+        );
+        let e = self.retained(actor)?;
+        let g = self.groups.get(&name).context("missing group")?;
+        base.verify(g.mls.public_group())?;
+        ensure!(
+            g.mls.own_leaf_index().u32() == actor.leaf,
+            "wrong repair signer"
+        );
+        let info = g
+            .mls
+            .export_group_info(&self.crypto, &e.signer, false)?
+            .tls_serialize_detached()?;
+        let data = room.wrap_info(base.at.epoch, &info);
+        let attempt = base.attempt(Operation::Repair);
+        let kind = Object::SealedInfo;
+        let manifest = Manifest::describe(attempt.clone(), Transfer::Submit, kind, &data)
+            .context("oversized repair")?;
+        let commit = Commit {
+            attempt,
+            objects: vec![manifest],
+        };
+        let body = serde_json::to_vec(&Change::Repair {
+            snapshot,
+            context: accepted.context,
+            tree: accepted.tree,
+            commit: commit.clone(),
+        })?;
+        let draft = Draft {
+            commit,
+            head,
+            actor: actor.clone(),
+            parked: false,
+            replaced: None,
+            body,
+            objects: vec![Bytes { kind, data }],
+        };
+        draft.save(&mut self.conn)?;
+        self.hold_output(&name);
+        Ok(draft)
+    }
+
     /// The answer and the locally saved bytes must identify one request.
     /// An unknown or pending outcome never causes a retry or key erasure.
     pub fn settle(&mut self, status: &Status) -> Result<bool> {
@@ -614,6 +679,17 @@ impl Device {
         let now = self.now();
         let id = GroupId::from_slice(&status.attempt.group.group);
         let mut tx = block(self.conn.begin())?;
+        if draft.attempt().operation == Operation::Repair {
+            // No MLS state to merge or discard. Leave the accepted head,
+            // epoch and receive cache unchanged, even if the repair lost.
+            block(
+                sqlx::query("DELETE FROM hermod_device WHERE key=?")
+                    .bind(draft_key(room))
+                    .execute(&mut *tx),
+            )?;
+            block(tx.commit())?;
+            return Ok(true);
+        }
         let provider = Provider::new(&mut tx, &self.crypto);
         let mut group =
             MlsGroup::load(provider.storage(), &id)?.context("missing tentative group")?;

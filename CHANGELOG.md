@@ -12,6 +12,9 @@ Start each server with an empty database and log in again from each app, so that
 
 ### Versions and connections
 
+- Repair a failed joining snapshot at the exact accepted head without
+  sending another clear export or advancing the epoch.
+
 - Retire device-initiated removals, full tree uploads on ordinary
   changes and the separate removal backing codec. Keep unanswered
   attempts closed, including pre-adoption drafts after a restart.
