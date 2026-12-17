@@ -4,6 +4,8 @@ What changed in each release of the Hermod protocol, the wire protocol and end-t
 
 ## [0.1.0] Unreleased
 
+- Let an offline device catch up to a channel move with verified changes from its own former group. Keep the ordinary replay limits.
+
 - Distinguish an existing member's signed opening claim from ordinary room authentication. Only the former can prevent retirement of a frozen group.
 
 - Specify on-demand room proof renewal and the deadline for continuing a voice turn.

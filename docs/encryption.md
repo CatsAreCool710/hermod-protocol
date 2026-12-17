@@ -1329,9 +1329,13 @@ and opening a channel to other servers require an Owner.
    room, the new room and the rules' version.
 
 The server moves the channel's staff lists, rules and bans to the new
-room. It keeps the old room for 90 days (`MOVED_ROOM_DAYS`) only to hand
-out the note and the commits leading to it, and refuses anything else
-there. Members check the move's signature against the identity keys of
+room. The sealed redirect can stay for 90 days (`MOVED_ROOM_DAYS`).
+Only a device from the final old group with current proof can fetch
+missed changes. Replay still ends after 64 commits or 30 days from
+acceptance, whichever comes first. A device already at the final
+epoch can open the redirect without a replay. A device missing a
+required commit needs a fresh invitation or a public join.
+Members check the move's signature against the identity keys of
 the staff they trust for the channel, kept in their saved lists. They
 follow it, and carry their own history over. Anyone else who opens the
 old room gets a note they cannot open: with an old invitation, an old

@@ -1709,6 +1709,15 @@ the exact occupied leaf before acting. A preparation reply identifies
 the channel creation, generation, revisions and any frozen group for
 the member's first change. It cannot confer access.
 Snapshots and replay use bounded object fetches. A gap stays explicit.
+
+After a normal move the former room can answer a bound `state`
+request with `move_replay`. Match the saved host, channel creation,
+origin, group, generation and final note epoch. Each replay or part
+request requires a current signed device list and the exact final
+membership signer. Apply consecutive verified records up to the
+move. Never join the old room or skip a gap. No public tree,
+GroupInfo, roster pages or writable session follow from this answer.
+The 90-day redirect does not extend the 30-day replay limit.
 Request a snapshot at the signed position. Fetch its public tree and
 sealed GroupInfo using the returned manifests. Read admissions at the
 same position and snapshot in ascending leaf order, starting with no

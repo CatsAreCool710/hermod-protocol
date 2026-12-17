@@ -395,6 +395,10 @@ pub enum Event {
     Retired {
         generation: u64,
     },
+    /// Read-only answer to State for a member of the final old group.
+    MoveReplay {
+        window: Box<MoveReplay>,
+    },
     State {
         state: Signed<State>,
     },
@@ -473,6 +477,42 @@ pub enum Event {
     RestartKeyGranted {
         grant: Signed<RestartKeyGrant>,
     },
+}
+
+/// Locator only. Check each signed change in sequence and independently
+/// authenticate the sealed move note and the staff signature.
+#[derive(derive_more::Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[debug("MoveReplay(<redacted>)")]
+#[serde(deny_unknown_fields)]
+pub struct MoveReplay {
+    pub channel: crate::binding::Channel,
+    pub position: Position,
+    pub snapshot: Id,
+}
+
+impl MoveReplay {
+    /// Use the stored channel and last verified position. The redirect
+    /// gives the epoch needed to open the note, never a new starting point.
+    pub fn next(
+        &self,
+        channel: &crate::binding::Channel,
+        last: &Position,
+        note_epoch: u64,
+    ) -> Option<Request> {
+        let end = &self.position;
+        (self.channel == *channel
+            && end.group.valid()
+            && end.group == last.group
+            && end.epoch == note_epoch
+            && last.epoch < end.epoch
+            && last.revision <= end.revision
+            && last.control_revision <= end.control_revision)
+            .then(|| Request::Replay {
+                position: end.clone(),
+                snapshot: self.snapshot,
+                after: last.epoch,
+            })
+    }
 }
 
 /// Public metadata only. The signed head and the verified snapshot must
@@ -626,6 +666,58 @@ mod tests {
         objects::fits,
     };
     use ed25519_dalek::SigningKey;
+
+    #[test]
+    fn a_move_only_replays_the_remaining_changes_of_the_saved_group() {
+        let room = crate::to_b64(&[2; 32]);
+        let channel = crate::binding::Channel {
+            host: "example.org".into(),
+            creation: Id::fresh(),
+            origin_hash: crate::moderation::first_link(&room),
+        };
+        let mut last = Position {
+            group: crate::binding::Group {
+                group: [room.as_bytes(), &[0], &[1; 16]].concat(),
+                room: room.clone(),
+                generation: 3,
+            },
+            epoch: 9,
+            revision: 10,
+            control_revision: 2,
+        };
+        let window = MoveReplay {
+            channel: channel.clone(),
+            position: Position {
+                epoch: 11,
+                revision: 12,
+                ..last.clone()
+            },
+            snapshot: Id::fresh(),
+        };
+        let reply = ServerMessage::Room {
+            event: RoomEvent::Group {
+                answer: Box::new(Event::MoveReplay {
+                    window: Box::new(window.clone()),
+                }),
+            },
+        };
+        assert_eq!(ServerMessage::from_json(&reply.to_json()).unwrap(), reply);
+        assert!(!format!("{reply:?}").contains(&room));
+        assert!(matches!(window.next(&channel,&last,11),
+            Some(Request::Replay{position,snapshot,after:9})
+                if position==window.position && snapshot==window.snapshot));
+        assert!(window.next(&channel, &last, 10).is_none());
+        let mut other = channel.clone();
+        other.creation = Id::fresh();
+        assert!(window.next(&other, &last, 11).is_none());
+        last.group.generation += 1;
+        assert!(window.next(&channel, &last, 11).is_none());
+        last.group.generation -= 1;
+        last.revision += 3;
+        assert!(window.next(&channel, &last, 11).is_none());
+        last = window.position.clone();
+        assert!(window.next(&channel, &last, 11).is_none());
+    }
 
     #[test]
     fn admission_pages_bind_the_read_and_do_not_repeat_a_leaf() {
