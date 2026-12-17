@@ -27,16 +27,46 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum AccountRequest {
-    CheckRetirement { query: crate::retirement::Query },
-    OwnedChannels { page: OwnedChannels },
-    DeletionPlan { request: Id },
-    CancelDeletion { plan: Id },
-    DeleteAccount { confirmation: Signed<DeleteAccount> },
-    Acknowledge { notice: Id, revision: u64 },
+    ReviewIdentity {
+        operation: Id,
+        mode: crate::identity::Mode,
+    },
+    ReplaceIdentity {
+        change: Box<crate::identity::Replace>,
+    },
+    IdentityReceipt {
+        operation: Id,
+        consent: Digest,
+    },
+    CheckRetirement {
+        query: crate::retirement::Query,
+    },
+    OwnedChannels {
+        page: OwnedChannels,
+    },
+    DeletionPlan {
+        request: Id,
+    },
+    CancelDeletion {
+        plan: Id,
+    },
+    DeleteAccount {
+        confirmation: Signed<DeleteAccount>,
+    },
+    Acknowledge {
+        notice: Id,
+        revision: u64,
+    },
 }
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "result", rename_all = "snake_case", deny_unknown_fields)]
 pub enum AccountResult {
+    IdentityReview {
+        review: Box<crate::identity::Review>,
+    },
+    IdentityRetired {
+        event: Signed<AccountStanding>,
+    },
     Retirement {
         answer: Signed<crate::retirement::Answer>,
     },

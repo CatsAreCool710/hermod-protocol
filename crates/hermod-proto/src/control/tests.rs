@@ -66,6 +66,85 @@ fn event(state: Standing, n: u64) -> AccountStanding {
         standing: state,
     }
 }
+fn changed_keys(mode: crate::identity::Mode) -> (Id, crate::identity::Proof) {
+    use crate::identity::{Change, Mode, Proof};
+    let change = Change {
+        account: owner().owner,
+        next: key(4).verifying_key().to_bytes(),
+        revision: 3,
+        operation: Id::fresh(),
+        mode,
+        last: None,
+        first: Digest([1; 32]),
+        published: Digest([2; 32]),
+        review: Digest([3; 32]),
+    };
+    (
+        change.operation,
+        Proof {
+            next: change.next,
+            consent: Signed::sign(&change, &key(4)).unwrap(),
+            previous: (mode == Mode::Linked).then(|| Signed::sign(&change, &key(1)).unwrap()),
+        },
+    )
+}
+
+#[test]
+fn retirement_advances_the_lifetime_and_keeps_active_restrictions() {
+    use crate::identity::Mode;
+    let server = server();
+    let origin = origin(&server);
+    for mode in [Mode::Linked, Mode::StartOver] {
+        let disabled = event(Standing::Disabled, 1);
+        let (operation, proof) = changed_keys(mode);
+        let mut retired = event(
+            Standing::Retired {
+                proof: Box::new(proof),
+            },
+            2,
+        );
+        let advance = |value: &AccountStanding, previous: &AccountStanding, hold| {
+            Signed::sign(value, &key(7)).unwrap().advance(
+                &origin,
+                &value.account,
+                Some(previous),
+                hold,
+                101,
+            )
+        };
+        assert_eq!(advance(&retired, &disabled, None), Progress::Reject);
+        retired.event = operation;
+        assert_eq!(
+            advance(&retired, &disabled, None),
+            Progress::Next(retired.clone())
+        );
+        assert_eq!(retired.settles_holdings(), mode == Mode::StartOver);
+        let mut resume = event(
+            Standing::Resumed {
+                hold: disabled.event,
+            },
+            3,
+        );
+        assert_eq!(
+            advance(&resume, &retired, Some(&disabled)),
+            Progress::Reject
+        );
+        resume.account.identity = key(4).verifying_key().to_bytes();
+        assert_eq!(
+            advance(&resume, &retired, Some(&disabled)),
+            Progress::Next(resume.clone())
+        );
+        let mut other = disabled.clone();
+        other.account.incarnation = Id::fresh();
+        assert_eq!(advance(&resume, &retired, Some(&other)), Progress::Reject);
+        let Standing::Retired { proof } = &mut retired.standing else {
+            unreachable!()
+        };
+        proof.previous = Some(proof.consent.clone());
+        assert_eq!(advance(&retired, &disabled, None), Progress::Reject);
+    }
+}
+
 fn decision(actor: Account, n: u8, change: Change) -> Signed<OwnerChange> {
     Signed::sign(
         &OwnerChange {
@@ -985,6 +1064,50 @@ fn even_a_willing_pair_cannot_edit_rules_or_staff_during_a_handover() {
         roster: 2,
         ..original
     };
+    {
+        use crate::identity::{Continuation, Mode, Renewal};
+        let (operation, proof) = changed_keys(Mode::Linked);
+        let incoming = Account {
+            identity: proof.next,
+            ..kim.owner.clone()
+        };
+        let mut rotated = new.clone();
+        rotated.admins = vec![admin(&incoming)];
+        for field in 0..7 {
+            let mut r = rotated.clone();
+            let mut p = carried.clone();
+            match field {
+                1 => r.admins.push(admin(&sam)),
+                2 => p.banned.clear(),
+                3 => p.version += 1,
+                4 => r.prev[0] ^= 1,
+                _ => (),
+            }
+            let next = Carried {
+                roster: roster(1, r),
+                rules: Some(rules(4, p)),
+            };
+            let mut binding = Renewal {
+                consent: proof.consent.digest(),
+                authority: head.clone(),
+                holding: kim.holding,
+                roster: Digest(next.roster.hash()),
+                rules: next.rules.as_ref().map(rules_hash),
+            };
+            if field == 5 {
+                binding.holding = Id::fresh();
+            }
+            if field == 6 {
+                binding.authority.revision += 1;
+            }
+            let renewal = Continuation {
+                approval: Signed::sign(&binding, &key(1)).unwrap(),
+                next,
+            };
+            assert_eq!(current.renews(&proof, operation, &renewal), field == 0);
+            assert!(!current.renews(&proof, Id::fresh(), &renewal));
+        }
+    }
     for change in 0..6 {
         let mut next = new.clone();
         let mut r = carried.clone();

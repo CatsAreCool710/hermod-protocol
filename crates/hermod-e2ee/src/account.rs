@@ -11,6 +11,7 @@ use chacha20poly1305::{XChaCha20Poly1305, XNonce};
 use crypto_box::{PublicKey as BoxPublic, SecretKey as BoxSecret};
 use ed25519_dalek::{Signer, SigningKey};
 use hermod_proto::contact::{Acceptance, Agreement, Pair};
+use hermod_proto::identity::{Mode, Proof, Renewal, Review};
 use hermod_proto::keys::{DeviceEntry, DeviceList, SignedDeviceList, signed};
 use hermod_proto::moderation::{Policy, Roster, SignedPolicy, SignedRoster};
 use hermod_proto::record::Signed;
@@ -197,6 +198,34 @@ impl AccountSecret {
             .to_bytes()
             .to_vec();
         SignedDeviceList { list, signature }
+    }
+
+    /// Call on the proposed new secret after reviewing the consequences.
+    /// The old secret is mandatory for a linked change and cannot be
+    /// silently discarded by a response asking for destructive reset.
+    pub fn confirm_identity(
+        &self,
+        review: &Review,
+        first: &SignedDeviceList,
+        old: Option<&AccountSecret>,
+    ) -> Option<Proof> {
+        let change = review.change(&self.identity_info(), first)?;
+        let previous = match (change.mode, old) {
+            (Mode::Linked, Some(secret)) if secret.identity_key() == change.account.identity => {
+                Some(Signed::sign(&change, &secret.identity())?)
+            }
+            (Mode::StartOver, None) => None,
+            _ => return None,
+        };
+        Some(Proof {
+            next: change.next,
+            consent: Signed::sign(&change, &self.identity())?,
+            previous,
+        })
+    }
+
+    pub fn renew_ownership(&self, renewal: &Renewal) -> Option<Signed<Renewal>> {
+        Signed::sign(renewal, &self.identity())
     }
 
     /// Sign the reviewed deletion plan with the subject's identity key.
@@ -1039,6 +1068,80 @@ impl Link {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn replacing_keys_checks_each_signature_and_the_exact_review() {
+        use hermod_proto::{
+            binding::{Account, Id},
+            identity::Replace,
+            record::Digest,
+        };
+        let old = AccountSecret::generate();
+        let new = AccountSecret::generate();
+        let account = Account {
+            identity: old.identity_key().try_into().unwrap(),
+            incarnation: Id::fresh(),
+            address: "kim@example.org".into(),
+        };
+        let mut review = Review {
+            account: account.clone(),
+            revision: 2,
+            operation: Id::fresh(),
+            mode: Mode::Linked,
+            last: Some(Digest([3; 32])),
+            version: 7,
+            challenge: None,
+            holdings: vec![],
+        };
+        let device = "new_phone";
+        let entry = DeviceEntry {
+            device: device.into(),
+            key: vec![2; 32],
+        };
+        let cert = new.certify(&account.address, device, &entry.key);
+        let first = new.sign_device_list(&account.address, 8, vec![entry.clone()]);
+        let reset = new.sign_device_list(&account.address, 1, vec![entry]);
+        assert!(new.confirm_identity(&review, &reset, Some(&old)).is_none());
+        assert!(new.confirm_identity(&review, &first, None).is_none());
+        assert!(new.confirm_identity(&review, &first, Some(&new)).is_none());
+        let mut request = Replace {
+            proof: new.confirm_identity(&review, &first, Some(&old)).unwrap(),
+            first,
+            certificate: cert,
+            identity: new.identity_info(),
+            holdings: vec![],
+        };
+        assert!(request.confirms(&review, device));
+        assert!(!request.confirms(&review, "stolen_phone"));
+        for field in 0..6 {
+            let mut stale = review.clone();
+            match field {
+                0 => stale.account.incarnation = Id::fresh(),
+                1 => stale.last = None,
+                2 => stale.revision += 1,
+                3 => stale.operation = Id::fresh(),
+                4 => stale.account.identity = [1; 32],
+                _ => stale.version += 1,
+            }
+            assert!(!request.confirms(&stale, device));
+        }
+        request.proof.previous = None;
+        assert!(!request.confirms(&review, device));
+        review.mode = Mode::StartOver;
+        assert!(
+            new.confirm_identity(&review, &request.first, None)
+                .is_none()
+        );
+        review.challenge = Some(Id::fresh());
+        assert!(
+            new.confirm_identity(&review, &request.first, Some(&old))
+                .is_none()
+        );
+        request.proof = new.confirm_identity(&review, &request.first, None).unwrap();
+        assert!(request.confirms(&review, device));
+        review.challenge = Some(Id::fresh());
+        assert!(!request.confirms(&review, device));
+    }
 
     #[test]
     fn only_the_exact_sealed_offer_can_be_accepted() -> anyhow::Result<()> {

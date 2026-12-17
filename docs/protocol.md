@@ -9,6 +9,25 @@ them. Where this page and the code disagree, the code is right. The
 
 The protocol is version 1 (`PROTOCOL_VERSION`).
 
+## Replacing an identity
+
+Only first setup uses `SetIdentity`. Review the lifetime, revision,
+current list digest and version, and each holding in order. After
+linking or recovery, both secrets sign the same change including the
+operation, review digest, new keys and first list. The list advances
+one version and certifies just the initiating device. Each continued
+holding also needs the old Owner's signature on the exact authority,
+assignment and next roster and rules. Only that Owner key may change.
+
+Without the secret, review the effects after a fresh password login.
+The new key signs explicit confirmation bound to that session's
+challenge. The home can force exclusion here. It settles the old
+holdings as on closure, including suspension and accepted succession.
+Both paths end the old contacts and remove the old identity's devices.
+The home signs a retirement in the standing sequence. Verify it before
+advancing to the new identity. Bans, restrictions and the lifetime
+continue. Recover a lost result by operation and consent digest.
+
 ## Channel kind
 
 Only the hosting server's Admins and Owners create public channels.

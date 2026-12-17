@@ -41,7 +41,8 @@ How to read the tables:
 | `push_subscribe` | `endpoint`, `p256dh`, `auth` | Push notifications about the inbox for this device, as in Web Push. Needs a device token. |
 | `push_unsubscribe` | none | Stops them. |
 | `admin` | `action`, and that action's fields | An [`admin` request](#admin-requests). The request's fields sit beside `type`. Answer: `admin_state`, `server_channels`, `pair_ticket_created` or `notice`. |
-| `set_identity` | `identity`, `replace`, optional `device`, optional `device_list` | Publishes the account's keys, with this device's certificate and the signed device list. With `replace` the account starts over and every other device's certificate goes. Without it, keys that the account has already stay, and the answer is `identity_changed` with them. |
+| `set_identity` | `identity`, optional `device`, optional `device_list` | First publication only. Existing keys are returned unchanged in `identity_changed`. |
+| `account_control` | `review_identity`, `replace_identity`, `identity_receipt` | Review the effects, confirm with signed evidence, or recover the signed retirement by operation and consent digest. |
 | `set_device` | `cert` | Publishes this device's certificate. |
 | `set_device_list` | `list` | Publishes the signed device list. The version must be newer. Answer: `devices`. |
 | `vault_get` | none | Answer: `vault`. |

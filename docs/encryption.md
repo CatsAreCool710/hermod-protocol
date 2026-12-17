@@ -5,6 +5,14 @@ device and opened only on the other members' devices. The server passes
 it on without being able to open it, and keeps the groups of devices in
 order without holding content keys.
 
+Replacing an identity never transfers trust or room secrets. Check
+changed pins explicitly, obtain new mutual consent for contacts and
+admit each new device separately. The old identity's removal evidence
+includes the signed retirement and the exact change it covers. A
+linked change needs both signatures. A confirmed start-over can
+exclude the old key without granting the new one a place. Keep local
+history and wait for verified settlement before enabling output.
+
 For contacts, the inviter places a signed offer inside the padded
 inbox seal. Its digest is also covered by the invitation signature.
 The other account signs that exact offer on acceptance. The host

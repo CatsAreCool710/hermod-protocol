@@ -441,6 +441,7 @@ pub enum Standing {
     Suspended { until: Option<i64> },
     Disabled,
     Resumed { hold: Id },
+    Retired { proof: Box<crate::identity::Proof> },
     Closed,
 }
 
@@ -489,6 +490,35 @@ pub struct AccountStanding {
 
 impl Sealed for AccountStanding {}
 impl AccountStanding {
+    /// Check the inner signatures after verifying the home envelope.
+    pub fn retirement(&self) -> Option<crate::identity::Change> {
+        let Standing::Retired { proof } = &self.standing else {
+            return None;
+        };
+        proof.verify(&self.account, self.event)
+    }
+
+    /// The account expected on the next standing event. This grants no
+    /// membership, authority or trust in a new contact key.
+    pub fn following_account(&self) -> Option<Account> {
+        match self.standing {
+            Standing::Closed => None,
+            Standing::Retired { .. } => Some(Account {
+                identity: self.retirement()?.next,
+                ..self.account.clone()
+            }),
+            _ => Some(self.account.clone()),
+        }
+    }
+
+    /// Only the loss path uses the existing final disposition rules.
+    pub fn settles_holdings(&self) -> bool {
+        self.standing == Standing::Closed
+            || self
+                .retirement()
+                .is_some_and(|r| r.mode == crate::identity::Mode::StartOver)
+    }
+
     /// A suspension is active through the signed interval unless an
     /// independently checked later event has already released it.
     pub fn suspends_at(&self, at: i64) -> bool {
@@ -527,18 +557,16 @@ impl Signed<AccountStanding> {
         if !origin.issued(&event.issuer, now)
             || event.account != *account
             || !account.at_home(origin.domain)
+            || (matches!(event.standing, Standing::Retired { .. }) && event.retirement().is_none())
             || matches!(event.standing,Standing::Suspended{until:Some(end)} if end<=event.issuer.at)
         {
             return Progress::Reject;
         }
         let next = if let Some(old) = previous {
-            if old.account != *account {
-                return Progress::Reject;
-            }
             if old == &event {
                 return Progress::Duplicate;
             }
-            if old.standing == Standing::Closed
+            if old.following_account().as_ref() != Some(account)
                 || old.event == event.event
                 || old.sequence >= event.sequence
                 || old.issuer.at > event.issuer.at
@@ -559,7 +587,8 @@ impl Signed<AccountStanding> {
             && !active.is_some_and(|old| {
                 old.event == *hold
                     && old.event != event.event
-                    && old.account == *account
+                    && old.account.incarnation == account.incarnation
+                    && old.account.address == account.address
                     && old.issuer.domain == origin.domain
                     && old.sequence != 0
                     && previous.is_some_and(|last| {
@@ -644,12 +673,13 @@ impl Signed<OwnershipDecision> {
         else {
             return None;
         };
-        if closure.standing != Standing::Closed || instruction.issuer.at < closure.issuer.at {
+        if !closure.settles_holdings() || instruction.issuer.at < closure.issuer.at {
             return None;
         }
         let suspension = if current.head.private {
             if let Some(active) = current.suspension
-                && (active.account != closure.account
+                && (active.account.incarnation != closure.account.incarnation
+                    || active.account.address != closure.account.address
                     || active.issuer.domain != origin.domain
                     || !active.suspends_at(closure.issuer.at)
                     || active.sequence == 0

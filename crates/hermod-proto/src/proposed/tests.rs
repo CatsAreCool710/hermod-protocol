@@ -258,6 +258,44 @@ fn a_closure_requires_the_home_signature_for_that_exact_lifetime() {
         event: Signed::sign(fact, &key(signer)).unwrap(),
     };
     let good = close(&event, 9);
+    {
+        use crate::identity::{Change, Mode, Proof};
+        let body = Change {
+            account: place.account.clone(),
+            next: key(6).verifying_key().to_bytes(),
+            revision: 4,
+            operation: event.event,
+            mode: Mode::Linked,
+            last: None,
+            first: Digest([4; 32]),
+            published: Digest([7; 32]),
+            review: Digest([8; 32]),
+        };
+        let proof = Proof {
+            next: body.next,
+            consent: Signed::sign(&body, &key(6)).unwrap(),
+            previous: Some(Signed::sign(&body, &key(1)).unwrap()),
+        };
+        let retirement = AccountStanding {
+            standing: Standing::Retired {
+                proof: Box::new(proof),
+            },
+            ..event.clone()
+        };
+        let cause = |n| Cause::Retired {
+            event: Signed::sign(&retirement, &key(n)).unwrap(),
+        };
+        assert!(cause(9).covers_retirement(place, &home, now));
+        assert!(!cause(7).covers_retirement(place, &home, now));
+        assert!(!cause(9).covers_closure(place, &home, now));
+        assert!(!close(&retirement, 9).covers_closure(place, &home, now));
+        let mut other = place.clone();
+        other.account.identity = body.next;
+        assert!(!cause(9).covers_retirement(&other, &home, now));
+        other.account = place.account.clone();
+        other.account.incarnation = Id::fresh();
+        assert!(!cause(9).covers_retirement(&other, &home, now));
+    }
     assert!(good.covers_closure(place, &home, now));
     assert!(!good.covers_closure(place, &home, now - 1));
     assert!(!close(&event, 7).covers_closure(place, &home, now));

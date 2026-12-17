@@ -138,6 +138,8 @@ pub enum Cause {
     },
     #[debug("Closed(<redacted>)")]
     Closed { event: Signed<AccountStanding> },
+    #[debug("Retired(<redacted>)")]
+    Retired { event: Signed<AccountStanding> },
     #[debug("Idle(<redacted>)")]
     Idle { observation: Signed<Idle> },
     #[debug("Refused(<redacted>)")]
@@ -277,6 +279,18 @@ impl Cause {
                 && home.issued(&e.issuer, now)
                 && e.sequence > 0
                 && e.standing == Standing::Closed
+        })
+    }
+    pub fn covers_retirement(&self, place: &Admission, home: &Origin<'_>, now: i64) -> bool {
+        let Self::Retired { event } = self else {
+            return false;
+        };
+        event.open(&home.key.key).is_some_and(|e| {
+            e.account == place.account
+                && e.account.at_home(home.domain)
+                && home.issued(&e.issuer, now)
+                && e.sequence > 0
+                && e.retirement().is_some()
         })
     }
     pub fn covers_idle(

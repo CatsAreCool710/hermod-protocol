@@ -121,6 +121,7 @@ impl View<'_> {
                     Cause::Ban { .. }
                     | Cause::Kick { .. }
                     | Cause::Closed { .. }
+                    | Cause::Retired { .. }
                     | Cause::GuestEnded { .. } => Scope::Account,
                     Cause::Left { .. }
                     | Cause::Delisted { .. }

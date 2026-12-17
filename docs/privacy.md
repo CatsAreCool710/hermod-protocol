@@ -7,6 +7,13 @@ has an account, which conversations they are in and when they talk.
 This page says what the server keeps and sees, and why. [How Hermod
 encrypts talk](encryption.md) covers the encryption itself.
 
+The account home and hosts and members verifying an affected removal
+can link the old and new identity keys to one lifetime. They see whether
+the old key signed. The home sees the reviewed holdings. Other rooms
+get only a commitment to that review. The public key log adds a signed
+event digest under the account tag and a time. Keep the linkage out of
+staff views, diagnostic logs and unrelated deliveries.
+
 ## Room device proofs
 
 The channel host can associate each guest device with its signed

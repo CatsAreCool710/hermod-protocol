@@ -71,6 +71,14 @@ pub enum Entry {
     },
     /// For the whole server. No account tag and no room information.
     Proposer { proposer: Proposer },
+    /// Commitment to a home-signed retirement. Never include holdings
+    /// or identity keys in the public log.
+    Retirement {
+        #[serde(with = "serde_with::As::<crate::B64>")]
+        tag: Vec<u8>,
+        event: crate::record::Digest,
+        at: i64,
+    },
     /// An account published keys: its first, or new ones.
     Identity {
         #[serde(with = "serde_with::As::<crate::B64>")]
@@ -110,6 +118,7 @@ impl Entry {
                 domain, vrf_key, ..
             } => !domain.is_empty() && vrf_key.len() == 32,
             Entry::Proposer { proposer } => proposer.valid(),
+            Entry::Retirement { tag, .. } => tag.len() == 32,
             Entry::Identity { tag, identity, .. } => tag.len() == 32 && identity.len() == 32,
             Entry::Devices { tag, list, .. } => tag.len() == 32 && list.len() == 32,
         };
@@ -120,7 +129,9 @@ impl Entry {
     pub fn tag(&self) -> Option<&[u8]> {
         match self {
             Entry::Start { .. } | Entry::Proposer { .. } => None,
-            Entry::Identity { tag, .. } | Entry::Devices { tag, .. } => Some(tag),
+            Entry::Retirement { tag, .. }
+            | Entry::Identity { tag, .. }
+            | Entry::Devices { tag, .. } => Some(tag),
         }
     }
 }

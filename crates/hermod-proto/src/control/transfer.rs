@@ -28,6 +28,44 @@ pub struct Carried {
 }
 
 impl Current<'_> {
+    /// Rebind exactly one Owner key. The old Owner signs both the
+    /// new roster and its association with this particular change.
+    pub fn renews(
+        &self,
+        proof: &crate::identity::Proof,
+        operation: crate::binding::Id,
+        renewal: &crate::identity::Continuation,
+    ) -> bool {
+        let owner = &self.assignment.owner;
+        let Some(change) = proof.verify(owner, operation) else {
+            return false;
+        };
+        if change.mode != crate::identity::Mode::Linked
+            || !owner.at_home(&self.authority.channel.host)
+            || self.effective.iter().any(|a| a.key == change.next)
+            || renewal.approval.open(&owner.identity)
+                != Some(crate::identity::Renewal {
+                    consent: proof.consent.digest(),
+                    holding: self.assignment.holding,
+                    authority: self.authority.clone(),
+                    roster: Digest(renewal.next.roster.hash()),
+                    rules: renewal.next.rules.as_ref().map(rules_hash),
+                })
+        {
+            return false;
+        }
+        let mut expected = self.effective.to_vec();
+        let Some(role) = expected.iter_mut().find(|a| is_owner(a, owner)) else {
+            return false;
+        };
+        role.key = change.next.to_vec();
+        let incoming = Account {
+            identity: change.next,
+            ..owner.clone()
+        };
+        self.carries(&renewal.next, &incoming, &expected)
+    }
+
     fn carries(&self, next: &Carried, signer: &Account, expected: &[Admin]) -> bool {
         if !super::valid_owners(
             self.effective,

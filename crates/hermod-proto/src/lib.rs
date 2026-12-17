@@ -70,6 +70,7 @@ pub mod due;
 pub mod federation;
 pub mod guest;
 pub mod handoff;
+pub mod identity;
 pub mod keylog;
 pub mod keys;
 pub mod moderation;
@@ -2190,14 +2191,9 @@ pub enum ClientMessage {
     PushUnsubscribe,
     /// Server administration. Only for admins; others get an error.
     Admin(AdminRequest),
-    /// Publish the account's keys: by its first device, or to start over
-    /// with `replace`. Starting over drops every other device's
-    /// certificate. Without `replace`, keys the account has already are
-    /// kept, and the answer is `IdentityChanged` with them: two new devices
-    /// racing to set the account up cannot undo each other.
+    /// First publication only. Existing keys are returned unchanged.
     SetIdentity {
         identity: IdentityInfo,
-        replace: bool,
         /// This device's certificate under the new keys, and the
         /// account's device list signed with them. Kept together with the
         /// keys, so nobody ever sees the new keys without the devices they
@@ -2925,18 +2921,9 @@ impl std::fmt::Debug for ClientMessage {
                 .finish(),
             ClientMessage::PushUnsubscribe => f.write_str("PushUnsubscribe"),
             ClientMessage::Admin(request) => f.debug_tuple("Admin").field(request).finish(),
-            ClientMessage::SetIdentity {
-                identity,
-                replace,
-                device,
-                device_list,
-            } => f
-                .debug_struct("SetIdentity")
-                .field("identity", identity)
-                .field("replace", replace)
-                .field("device", device)
-                .field("device_list", &device_list.is_some())
-                .finish(),
+            ClientMessage::SetIdentity { .. } => {
+                f.debug_struct("SetIdentity").finish_non_exhaustive()
+            }
             ClientMessage::SetDevice { cert } => {
                 f.debug_struct("SetDevice").field("cert", cert).finish()
             }

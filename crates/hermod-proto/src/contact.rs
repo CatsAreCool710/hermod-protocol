@@ -152,7 +152,7 @@ impl End {
                 c.account == *closed
                     && home.issued(&c.issuer, now)
                     && c.sequence > 0
-                    && c.standing == Standing::Closed
+                    && (c.standing == Standing::Closed || c.retirement().is_some())
             })
             && self.ending.open(&hub.key.key).is_some_and(|e| {
                 hub.issued(&e.issuer, now)
