@@ -50,6 +50,7 @@ pub mod handoff;
 pub mod membership;
 pub mod profile;
 pub mod room;
+pub mod round;
 
 use std::collections::{HashMap, VecDeque};
 use std::convert::Infallible;
@@ -1527,18 +1528,19 @@ fn next_tree(mls: &MlsGroup, crypto: &RustCrypto) -> anyhow::Result<Vec<u8>> {
 }
 
 fn create_config() -> MlsGroupCreateConfig {
+    group_config().build()
+}
+
+fn group_config() -> MlsGroupCreateConfigBuilder {
     MlsGroupCreateConfig::builder()
         .ciphersuite(CIPHERSUITE)
         .use_ratchet_tree_extension(false)
-        // Handshakes are sealed with the room key before the server sees
-        // them (`RoomKey::wrap`); text goes as application messages, which
-        // MLS always encrypts; audio is SFrame.
+        // Public handshakes, private application messages.
         .wire_format_policy(MIXED_PLAINTEXT_WIRE_FORMAT_POLICY)
         .padding_size(TEXT_PADDING)
         .max_past_epochs(MLS_PAST_EPOCHS)
         .sender_ratchet_configuration(text_ratchet())
         .lifetime(Lifetime::new(LEAF_LIFETIME_SECONDS))
-        .build()
 }
 
 fn join_config() -> MlsGroupJoinConfig {
@@ -2487,6 +2489,11 @@ impl Device {
         room: &str,
     ) -> Option<&'g mut Group> {
         if !groups.contains_key(room) {
+            // A persisted attempt is resolved by exact outcome before
+            // a tentative epoch can be loaded for use or discarded.
+            if round::waiting(conn, room) {
+                return None;
+            }
             // A group made or joined in an earlier run that the server never
             // confirmed is not the room's: the room keeps the group it had.
             drop_unconfirmed(conn, room);
@@ -2533,7 +2540,8 @@ impl Device {
 
     /// Whether a change of ours to the group waits for the server.
     pub fn is_waiting(&mut self, room: &str) -> bool {
-        self.group(room).is_some_and(|g| g.pending.is_some())
+        round::waiting(&mut self.conn, room)
+            || self.group(room).is_some_and(|g| g.pending.is_some())
     }
 
     /// What this device sees of the room's group, for the other members

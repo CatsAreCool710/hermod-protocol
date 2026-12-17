@@ -12,6 +12,9 @@ Start each server with an empty database and log in again from each app, so that
 
 ### Versions and connections
 
+- Stage public starts and settings changes atomically with their exact
+  device submission. Require the matching saved outcome after restart.
+
 - Keep the original device credential and membership signer through
   loss of local group state and bind sealed join notes to their attempt.
 

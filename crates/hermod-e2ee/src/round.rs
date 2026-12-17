@@ -1,0 +1,546 @@
+//! Member changes persist together with the exact submission, before
+//! transmission. Only a result for that same attempt can settle it.
+
+use crate::{
+    Device, Group as Local, Provider, RoomKey, archive, block, current_group_id, get,
+    membership::Enrollment, note_places, raise_seen, set, set_current_group, set_left,
+};
+use anyhow::{Context, Result, bail, ensure};
+use hermod_mls::{
+    intake,
+    observer::head,
+    policy::{View, sender_extension},
+};
+use hermod_proto::{
+    TREE_PART,
+    binding::{Admission, Attempt, Channel, Group, Id, Operation, Proof},
+    keylog::{KeyStatus, Proposer},
+    objects::{Commit, Manifest, Object, Part, Transfer},
+    proposed::{Authenticated, Content, Outcome, Position, Status},
+    record::{Digest, Signed},
+    restart::Head,
+    wire::{Change, Mutation},
+};
+use openmls::prelude::tls_codec::Serialize as _;
+use openmls::prelude::*;
+use serde::{Deserialize, Serialize};
+use sqlx::{Connection, SqliteConnection};
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Bytes {
+    kind: Object,
+    #[serde(with = "serde_with::As::<hermod_proto::B64>")]
+    data: Vec<u8>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Draft {
+    commit: Commit,
+    head: Signed<Head>,
+    actor: Admission,
+    #[serde(with = "serde_with::As::<hermod_proto::B64>")]
+    body: Vec<u8>,
+    objects: Vec<Bytes>,
+}
+
+impl Draft {
+    pub fn attempt(&self) -> &Attempt {
+        &self.commit.attempt
+    }
+    pub fn actor(&self) -> &Admission {
+        &self.actor
+    }
+    pub fn head(&self) -> &Signed<Head> {
+        &self.head
+    }
+    pub fn submission(&self) -> Digest {
+        Digest::of("room mutation body", &[&self.body])
+    }
+    pub fn object(&self, kind: Object) -> Option<&[u8]> {
+        self.objects
+            .iter()
+            .find(|b| b.kind == kind)
+            .map(|b| b.data.as_slice())
+    }
+    pub fn parts(&self) -> impl Iterator<Item = Part> + '_ {
+        self.commit
+            .objects
+            .iter()
+            .zip(&self.objects)
+            .flat_map(|(manifest, b)| {
+                b.data
+                    .chunks(TREE_PART)
+                    .enumerate()
+                    .map(move |(index, bytes)| Part {
+                        manifest: manifest.clone(),
+                        index: index as u8,
+                        bytes: bytes.to_vec(),
+                    })
+            })
+    }
+    pub fn authorize(&self, device: &Device, proof: &Proof) -> Option<Mutation> {
+        let b = &proof.binding;
+        if b.membership_key != self.actor.membership_key
+            || b.challenge.account != self.actor.account
+            || b.membership.cert.device != self.actor.device
+            || b.membership.cert.key != self.actor.device_key
+        {
+            return None;
+        }
+        device.authorize_change(proof, self.commit.attempt.clone(), self.body.clone())
+    }
+    fn save(&self, conn: &mut SqliteConnection) -> Result<()> {
+        let key = draft_key(&self.attempt().group.room);
+        ensure!(block(get(conn, &key))?.is_none(), "unsettled change");
+        block(set(conn, &key, &serde_json::to_string(self)?))
+    }
+}
+
+fn draft_key(room: &str) -> String {
+    format!("draft:{room}")
+}
+pub(crate) fn waiting(conn: &mut SqliteConnection, room: &str) -> bool {
+    !matches!(block(get(conn, &draft_key(room))), Ok(None))
+}
+
+/// Independently verified channel, group, key and admission records.
+pub struct Base<'a> {
+    pub channel: &'a Channel,
+    pub at: &'a Position,
+    pub occupied: &'a [Admission],
+    pub installed: Option<&'a Proposer>,
+    pub previous: Option<(&'a Signed<Head>, &'a Head)>,
+}
+
+impl Base<'_> {
+    pub fn attempt(&self, operation: Operation) -> Attempt {
+        Attempt {
+            group: self.at.group.clone(),
+            base: self.at.epoch,
+            revision: self.at.revision,
+            control_revision: self.at.control_revision,
+            operation,
+            attempt: Id::fresh(),
+        }
+    }
+
+    fn verify(&self, group: &PublicGroup) -> Result<()> {
+        ensure!(
+            self.installed.is_none_or(|k| k.domain == self.channel.host),
+            "wrong proposer domain"
+        );
+        View::check(group, self.at, self.installed, self.occupied)?;
+        if let Some((signed, old)) = self.previous {
+            let ctx = group.group_context();
+            ensure!(
+                old.channel == *self.channel
+                    && old.attempt.group == self.at.group
+                    && old.epoch == self.at.epoch
+                    && signed.open(&old.actor.device_key).as_ref() == Some(old)
+                    && old.tree.0.as_slice() == ctx.tree_hash()
+                    && old.context
+                        == Digest::of("public group context", &[&ctx.tls_serialize_detached()?]),
+                "conflicting prior head"
+            );
+        }
+        Ok(())
+    }
+}
+
+struct Build<'a> {
+    base: &'a Base<'a>,
+    actor: &'a Admission,
+    auth: Authenticated,
+    replacement: Option<&'a Proposer>,
+}
+
+impl Build<'_> {
+    fn finish(
+        &self,
+        signer: &ed25519_dalek::SigningKey,
+        ctx: &GroupContext,
+        objects: Vec<Bytes>,
+    ) -> Result<Draft> {
+        let attempt = &self.auth.attempt;
+        let wire = objects
+            .iter()
+            .find(|b| b.kind == Object::Commit)
+            .context("missing commit")?;
+        let h = head(
+            self.base.channel,
+            self.base.previous.map(|p| p.0),
+            attempt,
+            self.actor,
+            ctx,
+            &wire.data,
+        )?;
+        let signed = Signed::sign(&h, signer).context("cannot sign group head")?;
+        ensure!(
+            signed.follows(&h, self.base.previous),
+            "invalid head transition"
+        );
+        let manifests = objects
+            .iter()
+            .map(|b| {
+                Manifest::describe(attempt.clone(), Transfer::Submit, b.kind, &b.data)
+                    .context("room object too large")
+            })
+            .collect::<Result<Vec<_>>>()?;
+        let commit = Commit {
+            attempt: attempt.clone(),
+            objects: manifests,
+        };
+        ensure!(commit.valid(), "incomplete submission");
+        let body = serde_json::to_vec(&Change::Advance {
+            commit: commit.clone(),
+            head: signed.clone(),
+        })?;
+        Ok(Draft {
+            commit,
+            head: signed,
+            actor: self.actor.clone(),
+            body,
+            objects,
+        })
+    }
+
+    fn stage(
+        &self,
+        device_key: &ed25519_dalek::SigningKey,
+        enrollment: &Enrollment,
+        room: &RoomKey,
+        group: &mut MlsGroup,
+        provider: &Provider<'_>,
+    ) -> Result<Draft> {
+        let attempt = &self.auth.attempt;
+        let op = attempt.operation;
+        ensure!(
+            room.id() == attempt.group.room
+                && group.is_active()
+                && group.pending_commit().is_none()
+                && enrollment.admission(group.own_leaf_index().u32(), self.actor.admitted)?
+                    == *self.actor
+                && self.replacement.is_none_or(
+                    |p| p.domain == self.base.channel.host && p.status == KeyStatus::Active
+                ),
+            "unexpected member change"
+        );
+        self.base.verify(group.public_group())?;
+        let batch = match &self.auth.content {
+            Content::Remove { backing } => Some(backing),
+            _ => None,
+        };
+        let queued = group
+            .pending_proposals()
+            .map(intake::queued)
+            .collect::<Result<Vec<_>>>()?;
+        ensure!(
+            match batch {
+                None => queued.is_empty(),
+                Some(b) =>
+                    b.targets.len() == queued.len()
+                        && b.targets.iter().all(|t| queued
+                            .iter()
+                            .any(|r| r.reference == t.reference && r.leaf == t.place.leaf)),
+            },
+            "wrong pending proposals"
+        );
+        let aad = self
+            .auth
+            .encode(self.base.at)
+            .context("invalid or oversized authenticated data")?;
+        let mut objects = Vec::new();
+        if matches!(
+            op,
+            Operation::Create | Operation::Adopt | Operation::StartOver
+        ) {
+            let info = group.export_group_info(provider.crypto(), &enrollment.signer, false)?;
+            objects.push(Bytes {
+                kind: Object::InitialInfo,
+                data: info.tls_serialize_detached()?,
+            });
+            objects.push(Bytes {
+                kind: Object::PublicTree,
+                data: group.export_ratchet_tree().tls_serialize_detached()?,
+            });
+        }
+        group.set_aad(aad.clone());
+        let mut builder = group
+            .commit_builder()
+            .force_self_update(true)
+            .consume_proposal_store(batch.is_some());
+        if let Some(key) = self.replacement {
+            builder = builder
+                .propose_group_context_extensions(Extensions::single(sender_extension(key))?)?;
+        }
+        let bundle = builder
+            .load_psks(provider.storage())?
+            .create_group_info(true)
+            .build(
+                provider.rand(),
+                provider.crypto(),
+                &enrollment.signer,
+                |item| {
+                    (self.replacement.is_some()
+                        && matches!(item.proposal(), Proposal::GroupContextExtensions(_))
+                        && item.proposal_or_ref_type() == ProposalOrRefType::Proposal)
+                        || batch.is_some_and(|b| {
+                            intake::queued(item).is_ok_and(|r| {
+                                b.targets
+                                    .iter()
+                                    .any(|t| t.reference == r.reference && t.place.leaf == r.leaf)
+                            })
+                        })
+                },
+            )?
+            .stage_commit(provider)?;
+        let stage = group.pending_commit().context("missing staged change")?;
+        let view = View::check(
+            group.public_group(),
+            self.base.at,
+            self.base.installed,
+            self.base.occupied,
+        )?;
+        let checked = view.inspect(
+            &Sender::Member(group.own_leaf_index()),
+            self.actor,
+            stage,
+            op,
+            self.replacement,
+        )?;
+        checked.authenticated(&aad, attempt, batch)?;
+        let (commit, _, info) = bundle.into_messages();
+        let info = info
+            .context("missing sealed successor")?
+            .tls_serialize_detached()?;
+        objects.push(Bytes {
+            kind: Object::Commit,
+            data: commit.tls_serialize_detached()?,
+        });
+        objects.push(Bytes {
+            kind: Object::SealedInfo,
+            data: room.wrap_info(stage.epoch().as_u64(), &info),
+        });
+        self.finish(device_key, stage.group_context(), objects)
+    }
+}
+
+impl Device {
+    pub fn fresh_group(&self, room: &RoomKey, generation: u64) -> Result<Group> {
+        let room = room.id();
+        let group = crate::new_group_id(&room, &self.crypto)?
+            .as_slice()
+            .to_owned();
+        Ok(Group {
+            group,
+            room,
+            generation,
+        })
+    }
+
+    pub fn draft(&mut self, room: &str) -> Result<Option<Draft>> {
+        let Some(json) = block(get(&mut self.conn, &draft_key(room)))? else {
+            return Ok(None);
+        };
+        let draft: Draft = serde_json::from_str(&json)?;
+        ensure!(
+            draft.attempt().group.room == room
+                && draft.commit.valid()
+                && draft.objects.len() == draft.commit.objects.len()
+                && draft
+                    .objects
+                    .iter()
+                    .zip(&draft.commit.objects)
+                    .all(|(b, m)| m.object == b.kind && m.matches(&b.data)),
+            "damaged pending change"
+        );
+        Ok(Some(draft))
+    }
+
+    pub fn start_group(
+        &mut self,
+        room: &RoomKey,
+        base: &Base<'_>,
+        enrollment: &Enrollment,
+    ) -> Result<Draft> {
+        let at = base.at;
+        let id = GroupId::from_slice(&at.group.group);
+        let key = base.installed.context("missing current proposer")?;
+        let actor = enrollment.admission(0, Some(0))?;
+        ensure!(
+            at.epoch == 0
+                && base.previous.is_none()
+                && base.occupied == [actor.clone()]
+                && actor.group == at.group
+                && key.domain == base.channel.host
+                && key.status == KeyStatus::Active
+                && !waiting(&mut self.conn, &at.group.room),
+            "invalid start"
+        );
+        let config = crate::group_config()
+            .with_group_context_extensions(Extensions::single(sender_extension(key))?)
+            .build();
+        let build = Build {
+            base,
+            actor: &actor,
+            auth: Authenticated {
+                attempt: base.attempt(Operation::Create),
+                content: Content::Create,
+            },
+            replacement: None,
+        };
+        let mut tx = block(self.conn.begin())?;
+        let provider = Provider::new(&mut tx, &self.crypto);
+        ensure!(
+            MlsGroup::load(provider.storage(), &id)?.is_none(),
+            "group already exists"
+        );
+        let mut group = MlsGroup::new_with_group_id(
+            &provider,
+            &enrollment.signer,
+            &config,
+            id,
+            enrollment.credential.clone(),
+        )?;
+        let draft = build.stage(&self.device_key, enrollment, room, &mut group, &provider)?;
+        enrollment.retain(&mut tx, &actor)?;
+        draft.save(&mut tx)?;
+        block(tx.commit())?;
+        self.groups.remove(&at.group.room);
+        Ok(draft)
+    }
+
+    pub fn change_settings(
+        &mut self,
+        room: &RoomKey,
+        base: &Base<'_>,
+        actor: &Admission,
+        key: &Proposer,
+    ) -> Result<Draft> {
+        let (operation, content) = if base.installed.is_none() {
+            (Operation::Adopt, Content::Adopt)
+        } else {
+            (Operation::Rotate, Content::Rotate)
+        };
+        self.change_group(
+            room,
+            Build {
+                base,
+                actor,
+                auth: Authenticated {
+                    attempt: base.attempt(operation),
+                    content,
+                },
+                replacement: Some(key),
+            },
+        )
+    }
+
+    pub fn renew_group(
+        &mut self,
+        room: &RoomKey,
+        base: &Base<'_>,
+        actor: &Admission,
+    ) -> Result<Draft> {
+        self.change_group(
+            room,
+            Build {
+                base,
+                actor,
+                auth: Authenticated {
+                    attempt: base.attempt(Operation::Renew),
+                    content: Content::Renew,
+                },
+                replacement: None,
+            },
+        )
+    }
+
+    fn change_group(&mut self, room: &RoomKey, build: Build<'_>) -> Result<Draft> {
+        let id = room.id();
+        ensure!(!waiting(&mut self.conn, &id), "unsettled change");
+        let e = self.retained(build.actor)?;
+        let current = current_group_id(&mut self.conn, &id).context("missing group")?;
+        let mut tx = block(self.conn.begin())?;
+        let provider = Provider::new(&mut tx, &self.crypto);
+        let mut group =
+            MlsGroup::load(provider.storage(), &current)?.context("missing stored group")?;
+        let draft = build.stage(&self.device_key, &e, room, &mut group, &provider)?;
+        draft.save(&mut tx)?;
+        block(tx.commit())?;
+        self.groups.remove(&id);
+        Ok(draft)
+    }
+
+    /// The answer and the locally saved bytes must identify one request.
+    /// An unknown or pending outcome never causes a retry or key erasure.
+    pub fn settle(&mut self, status: &Status) -> Result<bool> {
+        let room = &status.attempt.group.room;
+        let Some(draft) = self.draft(room)? else {
+            return Ok(false);
+        };
+        if !status.answers(draft.attempt(), draft.submission()) {
+            return Ok(false);
+        }
+        let accepted = match &status.outcome {
+            Outcome::Pending | Outcome::Unknown => return Ok(false),
+            Outcome::Accepted | Outcome::Committed => true,
+            Outcome::Rejected { .. } => false,
+        };
+        let now = self.now();
+        let id = GroupId::from_slice(&status.attempt.group.group);
+        let mut tx = block(self.conn.begin())?;
+        let provider = Provider::new(&mut tx, &self.crypto);
+        let mut group =
+            MlsGroup::load(provider.storage(), &id)?.context("missing tentative group")?;
+        if accepted {
+            if group.pending_commit().is_some() {
+                group.merge_pending_commit(&provider)?;
+            }
+            ensure!(
+                group.epoch().as_u64() == status.current.epoch,
+                "tentative epoch mismatch"
+            );
+            if let Some(old) = current_group_id(&mut tx, room)
+                && old != id
+            {
+                set_left(&mut tx, &old)?;
+            }
+            set_current_group(&mut tx, room, &id)?;
+            raise_seen(&mut tx, &id, status.current.epoch)?;
+            block(set(
+                &mut tx,
+                &format!("head:{room}"),
+                &serde_json::to_string(&draft.head)?,
+            ))?;
+            note_places(&mut tx, &group, now);
+        } else {
+            match draft.attempt().operation {
+                Operation::Create | Operation::StartOver => {
+                    group.delete(provider.storage())?;
+                    crate::membership::erase(&mut tx, &draft.actor)?;
+                }
+                Operation::Adopt | Operation::Rotate | Operation::Renew | Operation::Remove => {
+                    group.clear_pending_commit(provider.storage())?;
+                }
+                _ => bail!("unexpected tentative operation"),
+            }
+        }
+        block(
+            sqlx::query("DELETE FROM hermod_device WHERE key=?")
+                .bind(draft_key(room))
+                .execute(&mut *tx),
+        )?;
+        block(tx.commit())?;
+        self.groups.remove(room);
+        if accepted {
+            let local = Local::new(room, group, None, &self.crypto, now);
+            archive(&mut self.conn, room, &local);
+            self.groups.insert(room.clone(), local);
+        }
+        crate::scrub(&mut self.conn);
+        Ok(true)
+    }
+}

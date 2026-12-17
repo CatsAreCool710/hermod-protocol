@@ -3777,3 +3777,119 @@ async fn epoch_marks_carry_key_log_heads_under_their_signature() {
     more.extend(lobby().wrap_mark(&pad_note(&serde_json::to_vec(&json).unwrap()).unwrap()));
     assert!(bo.open_epoch_mark(&lobby(), &more, now).is_none());
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_first_public_epoch_is_never_usable_and_only_the_exact_answer_advances_the_creator() {
+    use crate::round::Base;
+    use hermod_proto::{
+        binding::{Account, Channel, Id},
+        keylog::{KeyStatus, Proposer},
+        objects::Object,
+        proposed::{Outcome, Position, Status},
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("creator.db");
+    let mut accounts = Accounts::default();
+    let mut kim = accounts.open(Some(&path), "kim@example.org").await;
+    let account = Account {
+        address: kim.address.clone(),
+        identity: accounts
+            .secret(kim.address())
+            .identity_key()
+            .try_into()
+            .unwrap(),
+        incarnation: Id::fresh(),
+    };
+    let channel = Channel {
+        host: "example.org".into(),
+        creation: Id::fresh(),
+        origin_hash: [1; 32],
+    };
+    let proposer = |n: u8| Proposer {
+        domain: channel.host.clone(),
+        generation: n.into(),
+        status: KeyStatus::Active,
+        at: 1,
+        key: SigningKey::from_bytes(&[n; 32]).verifying_key().to_bytes(),
+    };
+    let key = proposer(1);
+    let at = Position {
+        group: kim.fresh_group(&lobby(), 1).unwrap(),
+        epoch: 0,
+        revision: 1,
+        control_revision: 1,
+    };
+    let e = kim.enroll(&account, &at.group).unwrap();
+    let occupied = [e.admission(0, Some(0)).unwrap()];
+    let base = Base {
+        at: &at,
+        channel: &channel,
+        installed: Some(&key),
+        occupied: &occupied,
+        previous: None,
+    };
+    let draft = kim.start_group(&lobby(), &base, &e).unwrap();
+    assert!(!kim.is_ready(&room()));
+    assert!(kim.is_waiting(&room()));
+    assert!(kim.seal_text(&room(), b"held").is_err());
+    assert!(draft.object(Object::InitialInfo).is_some());
+    assert!(draft.object(Object::PublicTree).is_some());
+    let sealed = draft.object(Object::SealedInfo).unwrap();
+    assert!(lobby().unwrap_info(0, sealed).is_err());
+    let successor = lobby().unwrap_info(1, sealed).unwrap();
+    assert!(
+        matches!(MlsMessageIn::tls_deserialize_exact(successor).unwrap().extract(),
+        MlsMessageBodyIn::GroupInfo(info) if info.epoch().as_u64()==1 && info.extensions().external_pub().is_some())
+    );
+    kim.close().await.unwrap();
+    let mut kim = accounts.open(Some(&path), "kim@example.org").await;
+    assert!(!kim.is_ready(&room()));
+    assert_eq!(
+        kim.draft(&room()).unwrap().unwrap().submission(),
+        draft.submission()
+    );
+    let mut status = Status {
+        attempt: draft.attempt().clone(),
+        current: at.clone(),
+        submission: draft.submission(),
+        winner: None,
+        outcome: Outcome::Unknown,
+    };
+    assert!(!kim.settle(&status).unwrap());
+    status.outcome = Outcome::Accepted;
+    status.current.epoch += 1;
+    status.winner = Some(status.attempt.attempt);
+    let mut wrong = status.clone();
+    wrong.attempt.attempt = Id::fresh();
+    assert!(!kim.settle(&wrong).unwrap());
+    assert!(kim.settle(&status).unwrap());
+    assert!(!kim.settle(&status).unwrap());
+    assert_eq!(kim.epoch(&room()), Some(1));
+    assert!(kim.draft(&room()).unwrap().is_none());
+    let head = draft.head().open(&occupied[0].device_key).unwrap();
+    let next = Base {
+        at: &status.current,
+        previous: Some((draft.head(), &head)),
+        ..base
+    };
+    let rotated = kim
+        .change_settings(&lobby(), &next, &occupied[0], &proposer(2))
+        .unwrap();
+    assert!(rotated.object(Object::PublicTree).is_none());
+    assert!(rotated.object(Object::InitialInfo).is_none());
+    assert!(!kim.settle(&status).unwrap());
+    assert!(kim.is_waiting(&room()));
+    let another = Status {
+        attempt: rotated.attempt().clone(),
+        current: Position {
+            epoch: 2,
+            ..status.current.clone()
+        },
+        submission: rotated.submission(),
+        winner: Some(rotated.attempt().attempt),
+        outcome: Outcome::Committed,
+    };
+    assert!(kim.settle(&another).unwrap());
+    assert_eq!(kim.epoch(&room()), Some(2));
+    kim.close().await.unwrap();
+}

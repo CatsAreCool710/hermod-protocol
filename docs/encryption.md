@@ -382,6 +382,14 @@ commit. Keep the original membership signer in the protected device store
 while it can still represent an admission. Check normal leaf lifetimes
 when joining from a snapshot.
 
+### The first usable epoch
+
+Creation installs the verified hosting sender before the first path
+update. Keep epoch zero inaccessible for content and joining. Seal the
+successor GroupInfo to its own epoch and sign the member head from the
+staged result. Keep sending disabled across a restart while the device
+reconciles a missing answer.
+
 ### Who may take whom out
 
 MLS lets any member propose and commit a removal. Hermod limits what

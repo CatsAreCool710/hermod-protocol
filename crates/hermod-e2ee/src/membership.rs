@@ -254,18 +254,8 @@ impl Device {
     /// Erase only the confirmed old admission. Reusing a signer in a
     /// replacement must not allow a late answer to erase the new one.
     pub fn retire_admission(&mut self, a: &Admission) -> Result<()> {
-        Saved::read(&mut self.conn, a)?;
         let mut tx = block(sqlx::Connection::begin(&mut self.conn))?;
-        SignatureKeyPair::delete(
-            &Storage::new(&mut tx),
-            &a.membership_key,
-            CIPHERSUITE.signature_algorithm(),
-        )?;
-        block(
-            sqlx::query("DELETE FROM hermod_device WHERE key=?")
-                .bind(name(a))
-                .execute(&mut *tx),
-        )?;
+        erase(&mut tx, a)?;
         block(tx.commit())?;
         crate::scrub(&mut self.conn);
         Ok(())
@@ -279,4 +269,19 @@ pub(crate) fn retained_key(conn: &mut SqliteConnection, leaf: &LeafNode) -> bool
     );
     // Never erase an otherwise recoverable signer on a transient read failure.
     !matches!(block(get(conn, &key)), Ok(None))
+}
+
+pub(crate) fn erase(conn: &mut SqliteConnection, a: &Admission) -> Result<()> {
+    Saved::read(conn, a)?;
+    SignatureKeyPair::delete(
+        &Storage::new(conn),
+        &a.membership_key,
+        CIPHERSUITE.signature_algorithm(),
+    )?;
+    block(
+        sqlx::query("DELETE FROM hermod_device WHERE key=?")
+            .bind(name(a))
+            .execute(conn),
+    )?;
+    Ok(())
 }

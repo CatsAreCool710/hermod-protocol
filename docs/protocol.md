@@ -1595,6 +1595,19 @@ one padded 4,096-byte block with a 40-byte nonce and tag overhead. Bind
 it to the exact join attempt. Keep the public commit and its separate
 room-sealed copy together for live and replay verification.
 
+## Tentative member changes
+
+Before sending a change store its OpenMLS pending state, attempt, original
+part bytes, signed resulting head and submission together. A reconnect
+may bind the same submission to a new session. Keep it pending on an
+unknown outcome. Only a matching accepted or committed winner advances
+the local group. Resolve an obsolete attempt before replacing it.
+
+A fresh creator immediately stages an empty-proposal path update.
+Adoption and rotation stage one member settings proposal. Retain the
+pre-change tree and clear GroupInfo for the creation and adoption
+submissions only. Renewal and rotation send neither object.
+
 ## Versioning
 
 `PROTOCOL_VERSION` goes up whenever the wire format changes
