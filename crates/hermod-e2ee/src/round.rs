@@ -573,7 +573,12 @@ impl Device {
         let draft = build.stage(&self.device_key, &e, room, &mut group, &provider)?;
         draft.save(&mut tx)?;
         block(tx.commit())?;
-        self.groups.remove(&id);
+        // Keep recent receive keys while this same group has a tentative
+        // member commit. The accepted epoch is still the only live one.
+        if let Some(local) = self.groups.get_mut(&id) {
+            local.released = None;
+            local.mls = group;
+        }
         Ok(draft)
     }
 
@@ -647,11 +652,29 @@ impl Device {
                 .execute(&mut *tx),
         )?;
         block(tx.commit())?;
-        self.groups.remove(room);
-        if accepted {
+        let previous = self.groups.remove(room);
+        if let Some(mut local) = previous.filter(|g| {
+            g.mls.group_id() == &id
+                && matches!(
+                    draft.attempt().operation,
+                    Operation::Adopt | Operation::Rotate | Operation::Renew | Operation::Remove
+                )
+        }) {
+            local.mls = group;
+            local.released = None;
+            if accepted {
+                local.refresh_keys(room, &self.crypto, now);
+                archive(&mut self.conn, room, &local);
+                crate::prune_heard(&mut self.conn, &local);
+            }
+            self.groups.insert(room.clone(), local);
+        } else if accepted {
             let local = Local::new(room, group, None, &self.crypto, now);
             archive(&mut self.conn, room, &local);
             self.groups.insert(room.clone(), local);
+        }
+        if accepted {
+            crate::prune_archive(&mut self.conn, self.windows);
         }
         crate::scrub(&mut self.conn);
         Ok(true)

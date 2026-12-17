@@ -12,6 +12,8 @@ Start each server with an empty database and log in again from each app, so that
 
 ### Versions and connections
 
+- Keep recent receive keys when the device that renews the group settles its own change.
+
 - Scope private restart grants to a fresh per-device HPKE key, the verified transition and a seven-day maximum.
 
 - Verify all-target recovery against the frozen public tree and bind a fresh creation to the prior signed head and restart evidence.

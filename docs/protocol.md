@@ -1670,6 +1670,13 @@ before replying. Repeat the access checks on delivery. Cancellation,
 use and expiry retire the private half. Neither the request nor the
 grant admits a device.
 
+## Late audio
+
+A device settling its own member change keeps the same bounded
+receive window as a device processing another member's change.
+This lets an already authorized frame in flight arrive late.
+A new group or replacement starts with a separate live window.
+
 ## Versioning
 
 `PROTOCOL_VERSION` goes up whenever the wire format changes

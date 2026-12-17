@@ -653,6 +653,7 @@ impl Group {
     fn ready(&self) -> bool {
         self.mls.is_active()
             && !self.unconfirmed()
+            && self.mls.pending_commit().is_none()
             && (self
                 .mls
                 .public_group()
@@ -663,7 +664,6 @@ impl Group {
                 .is_none()
                 || (self.released == Some(self.mls.epoch().as_u64())
                     && self.pending.is_none()
-                    && self.mls.pending_commit().is_none()
                     && self.mls.pending_proposals().next().is_none()))
     }
 }
