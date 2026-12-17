@@ -120,6 +120,10 @@ sets an explicit audit gap.
 
 ## Reviewing a restart
 
+When an account closes while suspended, its private channel decisions
+identify the active suspension by event id. They omit the reason and
+the unused designation. A public decision carries no suspension id.
+
 The new group has fresh secrets. In a private channel the starter
 generates a fresh room key. The host retains a minimal transition
 receipt and temporary encrypted review pages. These contain the

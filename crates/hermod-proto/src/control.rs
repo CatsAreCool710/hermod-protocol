@@ -382,6 +382,9 @@ pub fn on_closure(
     {
         return Disposition::Wait;
     }
+    if decision.private && decision.suspended {
+        return Disposition::Delete;
+    }
     let mut remaining: Vec<_> = admins
         .iter()
         .filter(|a| !is_owner(a, &assignment.owner))
@@ -576,6 +579,9 @@ pub struct OwnershipDecision {
     pub authority: Authority,
     pub holding: Id,
     pub event: Digest,
+    /// Active suspension of the closing private Owner at the instant
+    /// of closure. No reason, staff identity or successor is disclosed.
+    pub suspension: Option<Id>,
     pub grant: Option<Digest>,
     pub operation: Id,
 }
@@ -586,6 +592,7 @@ impl Statement for OwnershipDecision {
 }
 
 pub struct FinalClosure {
+    suspended: bool,
     assignment: Assignment,
     channel: Channel,
     private: bool,
@@ -596,6 +603,9 @@ pub struct FinalClosure {
 /// The current local assignment and accepted designation. Resolve this
 /// under the channel lock, separately from the received instruction.
 pub struct Holding<'a> {
+    /// From independently verified, ordered standing records. A
+    /// separate disable may have been signed more recently.
+    pub suspension: Option<&'a AccountStanding>,
     pub assignment: &'a Assignment,
     pub head: &'a Authority,
     pub grant: Option<Digest>,
@@ -618,7 +628,6 @@ impl Signed<OwnershipDecision> {
             || instruction.authority != *current.head
             || instruction.event != event.digest()
             || instruction.holding != current.assignment.holding
-            || instruction.grant != current.grant
         {
             return None;
         }
@@ -630,12 +639,51 @@ impl Signed<OwnershipDecision> {
         if closure.standing != Standing::Closed || instruction.issuer.at < closure.issuer.at {
             return None;
         }
+        let suspension = if current.head.private {
+            if let Some(active) = current.suspension {
+                if active.account != closure.account
+                    || active.issuer.domain != origin.domain
+                    || active.issuer.at > closure.issuer.at
+                    || active.sequence == 0
+                    || !previous.is_some_and(|p| {
+                        (p == active
+                            || (active.sequence < p.sequence && active.issuer.at <= p.issuer.at))
+                            && p.standing != Standing::Resumed { hold: active.event }
+                    })
+                    || !matches!(active.standing, Standing::Suspended {until}
+                        if until.is_none_or(|end| end > closure.issuer.at))
+                {
+                    return None;
+                }
+            }
+            if previous.is_some_and(|p| {
+                matches!(p.standing,Standing::Suspended{until}
+                 if until.is_none_or(|end|end>closure.issuer.at))
+                    && current.suspension != Some(p)
+            }) {
+                return None;
+            }
+            current.suspension.map(|active| active.event)
+        } else {
+            None
+        };
+        if instruction.suspension != suspension
+            || instruction.grant
+                != if suspension.is_some() {
+                    None
+                } else {
+                    current.grant
+                }
+        {
+            return None;
+        }
         Some(FinalClosure {
+            suspended: suspension.is_some(),
             assignment: current.assignment.clone(),
             channel: current.head.channel.clone(),
             private: current.head.private,
             revision: current.head.revision,
-            grant: current.grant,
+            grant: instruction.grant,
         })
     }
 }

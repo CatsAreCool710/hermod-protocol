@@ -1333,6 +1333,15 @@ grant. Remove the closed Owner. Keep the other Owners, or apply the
 last Owner's valid, accepted successor. With no successor, delete a
 sole Owner's channel. Unknown eligibility waits for evidence.
 
+One exception applies at final closure. The private channels of an
+Owner whose account is then suspended end even with an accepted
+successor. Bind the active suspension event in the signed disposition
+and omit the grant. Check its account lifetime, sequence, release
+and expiry at closure. A disable, a separate channel hold or a
+successor's suspension cannot trigger this exception. Public channels
+continue under the ordinary rules. An ownership change invalidates
+a pending restart. A successor must approve a fresh attempt as Owner.
+
 ### Settlement and delivery
 
 For **Leave with another Owner**, sign `LeaveWithOwners` with every
@@ -1568,7 +1577,8 @@ binds that operation, the authenticated staff login, the current
 target account lifetime and identity on this server. The answer
 contains no keys, channel names or ownership counts. Explain that
 channels without a continuing Owner or accepted successor will end
-for everyone. On confirmation echo the name, operation and subject
+for everyone and a suspended account loses all its private channels.
+On confirmation echo the name, operation and subject
 in `FinalClosure`. Recheck rank, login and lifetime in the write.
 An exact retry returns the recorded result. A changed request with
 the same operation id cannot close a second account.

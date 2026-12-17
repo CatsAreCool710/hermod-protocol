@@ -53,12 +53,15 @@ impl ClosureProof {
         now: i64,
     ) -> Option<Resolution> {
         let current = &before.holding;
-        if !before.resolved || self.consent.as_ref().map(Consent::digest) != current.grant {
+        if !before.resolved {
             return None;
         }
         let end =
             self.decision
                 .final_closure(host, &self.event, home, before.standing, current, now)?;
+        if self.consent.as_ref().map(Consent::digest) != end.grant {
+            return None;
+        }
         let choice = match (&self.consent, before.successor) {
             (None, None) => Successor::None,
             (Some(consent), Some(d))

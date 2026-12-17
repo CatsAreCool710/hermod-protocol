@@ -103,6 +103,7 @@ fn closed(standing: Standing, grant: Option<Digest>) -> Option<FinalClosure> {
     let at = origin(&k);
     let event = Signed::sign(&event(standing, 1), &key(7)).unwrap();
     let instruction = OwnershipDecision {
+        suspension: None,
         issuer: issuer(),
         authority: head(),
         holding: owner().holding,
@@ -112,6 +113,7 @@ fn closed(standing: Standing, grant: Option<Digest>) -> Option<FinalClosure> {
     };
     let signed = Signed::sign(&instruction, &key(7)).unwrap();
     let mut state = Holding {
+        suspension: None,
         assignment: &owner(),
         head: &head(),
         grant,
@@ -233,6 +235,7 @@ fn a_verified_closure_carries_only_the_accepted_role_delta_and_binds_the_next_on
         let event = Signed::sign(&closed, &key(7)).unwrap();
         let decision = Signed::sign(
             &OwnershipDecision {
+                suspension: None,
                 issuer: issuer(),
                 authority: h.clone(),
                 holding: a.holding,
@@ -270,6 +273,7 @@ fn a_verified_closure_carries_only_the_accepted_role_delta_and_binds_the_next_on
     assert!(!format!("{proof:?}").contains("example.org"));
     let before = || Before {
         holding: Holding {
+            suspension: None,
             assignment: &kim,
             head: &h,
             grant: Some(grant),
@@ -348,6 +352,7 @@ fn a_verified_closure_carries_only_the_accepted_role_delta_and_binds_the_next_on
         last.resolve(
             Before {
                 holding: Holding {
+                    suspension: None,
                     assignment: &sam,
                     head: current,
                     grant: None,
@@ -425,6 +430,7 @@ fn a_verified_closure_carries_only_the_accepted_role_delta_and_binds_the_next_on
     let result = co.resolve(
         Before {
             holding: Holding {
+                suspension: None,
                 assignment: &kim,
                 head: &public,
                 grant: None,
@@ -510,6 +516,72 @@ fn closing_an_owner_preserves_coowners_then_uses_only_the_last_owners_successor(
         on_closure(&public, &admins, true, Successor::None),
         Disposition::Continue(admins[1..].to_vec())
     );
+}
+
+#[test]
+fn suspension_is_checked_at_final_closure_against_the_closing_private_owner() {
+    let k = server();
+    let at = origin(&k);
+    let hold = event(Standing::Suspended { until: Some(105) }, 1);
+    let disable = event(Standing::Disabled, 2);
+    let released = event(Standing::Resumed { hold: hold.event }, 2);
+    let mut last = event(Standing::Closed, 3);
+    let grant = consent(Reply::Accept).digest();
+    let check = |last: &AccountStanding,
+                 previous: &AccountStanding,
+                 active: Option<&AccountStanding>,
+                 suspension: Option<Id>,
+                 private: bool| {
+        let authority = Authority { private, ..head() };
+        let signed = Signed::sign(last, &key(7)).unwrap();
+        let decision = OwnershipDecision {
+            authority: authority.clone(),
+            holding: owner().holding,
+            issuer: last.issuer.clone(),
+            event: signed.digest(),
+            suspension,
+            grant: suspension.is_none().then_some(grant),
+            operation: Id::fresh(),
+        };
+        let current = Holding {
+            assignment: &owner(),
+            head: &authority,
+            grant: Some(grant),
+            suspension: active,
+        };
+        Signed::sign(&decision, &key(7)).unwrap().final_closure(
+            &at,
+            &signed,
+            &at,
+            Some(previous),
+            &current,
+            110,
+        )
+    };
+    let active = Some(hold.event);
+    let end = check(&last, &disable, Some(&hold), active, true).unwrap();
+    let roster = [Admin {
+        address: owner().owner.address,
+        key: owner().owner.identity.to_vec(),
+        level: Level::Owner,
+    }];
+    assert_eq!(
+        on_closure(&end, &roster, true, Successor::Unknown),
+        Disposition::Delete
+    );
+    assert!(check(&last, &disable, Some(&hold), None, true).is_none());
+    assert!(check(&last, &disable, Some(&hold), Some(Id::fresh()), true).is_none());
+    assert!(check(&last, &disable, Some(&disable), Some(disable.event), true).is_none());
+    assert!(check(&last, &released, Some(&hold), active, true).is_none());
+    assert!(!check(&last, &released, None, None, true).unwrap().suspended);
+    assert!(
+        !check(&last, &disable, Some(&hold), None, false)
+            .unwrap()
+            .suspended
+    );
+    last.issuer.at = 105;
+    assert!(check(&last, &disable, Some(&hold), active, true).is_none());
+    assert!(!check(&last, &disable, None, None, true).unwrap().suspended);
 }
 
 #[test]
@@ -1114,6 +1186,7 @@ fn even_a_willing_pair_cannot_edit_rules_or_staff_during_a_handover() {
     let event = Signed::sign(&event(Standing::Closed, 1), &key(7)).unwrap();
     let decision = Signed::sign(
         &OwnershipDecision {
+            suspension: None,
             issuer: issuer(),
             authority: source.clone(),
             holding: kim.holding,
@@ -1131,6 +1204,7 @@ fn even_a_willing_pair_cannot_edit_rules_or_staff_during_a_handover() {
     };
     let before = || closure::Before {
         holding: Holding {
+            suspension: None,
             assignment: &kim,
             head: &source,
             grant: active,
