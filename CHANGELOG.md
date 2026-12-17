@@ -12,6 +12,8 @@ Start each server with an empty database and log in again from each app, so that
 
 ### Versions and connections
 
+- Bound uploads and fetches to one room generation, attempt, revision and object digest with separate limits for sealed messages and public trees.
+
 - Bound final account deletion to the reviewed holdings, fresh confirmation and durable host receipts. Added private case delivery without room identifiers.
 
 - Added signed owner offers, consent, home decisions and separate reversible and final account states.

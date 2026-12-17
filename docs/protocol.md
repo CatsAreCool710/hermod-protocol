@@ -1406,6 +1406,24 @@ purpose, id, result and exact request digest before releasing an outbox
 entry. Conflicts remain pending. Process a withdrawal even if the
 matching report has yet to arrive.
 
+### Objects for one change
+
+A submission manifest names the group and attempt, object type, byte
+length, part count and digest. Fetches also name the snapshot. An
+initial clear GroupInfo can only be submitted with creation, adoption
+or an authorized start-over. A join needs its sealed copy. An ordinary
+removal or renewal uploads only the commit and sealed successor info.
+
+Check each sealed or public message separately against 256 KiB after
+padding and sealing. A tree or replay side record has at most 16 parts
+and 4 MiB. Parts have 256 KiB except for the final remainder. Check
+the complete encoded frame against 1 MiB on each transport. Reject a
+changed head, different submitter, wrong length, conflicting part or
+digest mismatch. Identical retransmission is harmless. Decode only
+after complete ordered reassembly. Expire incomplete transfers after
+ten minutes. Discard them sooner on completion, refusal, supersession
+or retirement. Keep at most 64 complete replay records for 30 days.
+
 ## Versioning
 
 `PROTOCOL_VERSION` goes up whenever the wire format changes
