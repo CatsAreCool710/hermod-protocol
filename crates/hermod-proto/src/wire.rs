@@ -644,6 +644,15 @@ mod tests {
             }),
         };
         assert_eq!(ClientMessage::from_json(&ask.to_json()).unwrap(), ask);
+        let receipt = ClientMessage::DeletionReceipt {
+            protocol: crate::PROTOCOL_VERSION,
+            proof: Digest([7; 32]),
+        };
+        assert_eq!(
+            ClientMessage::from_json(&receipt.to_json()).unwrap(),
+            receipt
+        );
+        assert_eq!(format!("{receipt:?}"), "DeletionReceipt");
     }
 
     #[test]

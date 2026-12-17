@@ -121,7 +121,8 @@ impl Signed<ControlReceipt> {
 #[debug("OwnedChannel(<redacted>)")]
 pub struct OwnedChannel {
     pub holding: Id,
-    pub host: String,
+    /// Match the device's local copy across a move or a fresh group.
+    pub channel: Channel,
     pub revision: u64,
     pub public_name: Option<String>,
     pub other_owners: Vec<Account>,
@@ -141,7 +142,7 @@ pub enum AssignmentState {
 
 impl OwnedChannel {
     fn valid(&self, host: &str) -> bool {
-        self.host == host
+        self.channel.host == host
             && domain(host)
             && self.other_owners.len() < MAX_ADMINS
             && (self.public_name.is_some() || self.other_owners.is_empty())
@@ -239,7 +240,7 @@ impl AccountDeletionPlan {
             ],
         );
         for row in rows {
-            if !account.at_home(&row.host) || !row.valid(&row.host) {
+            if !account.at_home(&row.channel.host) || !row.valid(&row.channel.host) {
                 return None;
             }
             let state =
@@ -250,7 +251,9 @@ impl AccountDeletionPlan {
                 &[
                     &snapshot.0,
                     &row.holding.0,
-                    row.host.as_bytes(),
+                    row.channel.host.as_bytes(),
+                    &row.channel.creation.0,
+                    &row.channel.origin_hash,
                     &row.revision.to_be_bytes(),
                     &state,
                 ],

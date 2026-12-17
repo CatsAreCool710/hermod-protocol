@@ -2036,14 +2036,21 @@ pub struct InboxItem {
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ClientMessage {
+    /// One read-only request on a new connection after a lost deletion
+    /// answer. The digest of the exact signed confirmation is a secret.
+    /// There is no name lookup or authority to start a deletion here.
+    DeletionReceipt {
+        protocol: u32,
+        proof: record::Digest,
+    },
     AccountControl {
         action: Box<wire::AccountRequest>,
     },
     /// Log in with a password: the first step of an OPAQUE login (RFC
     /// 9807, through the `hermod-opaque` crate), so the password itself
     /// never leaves the device. `request` is the client's first OPAQUE
-    /// message. This, `TokenLogin` or `SignupStart` must be the first
-    /// message on a connection, only over TLS (`wss://`). Answered with
+    /// message. To begin a session send this, `TokenLogin` or `SignupStart`
+    /// first, only over TLS (`wss://`). Answered with
     /// `LoginChallenge`, or an `Error`. With `device` set, the server also
     /// returns a device token in `Welcome`, so this device can log in again
     /// without the password.
@@ -3004,6 +3011,7 @@ impl std::fmt::Debug for ClientMessage {
                 .finish(),
             ClientMessage::EchoStart => f.write_str("EchoStart"),
             ClientMessage::EchoEnd => f.write_str("EchoEnd"),
+            ClientMessage::DeletionReceipt { .. } => f.write_str("DeletionReceipt"),
             ClientMessage::AccountControl { .. } => f.write_str("AccountControl"),
             ClientMessage::Room { request } => {
                 f.debug_struct("Room").field("request", request).finish()

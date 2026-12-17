@@ -739,7 +739,7 @@ fn deletion_is_fenced_by_the_complete_settled_index_and_fresh_step_up() {
     let challenge = Id::fresh();
     let mut row = OwnedChannel {
         holding: owner().holding,
-        host: head().channel.host,
+        channel: head().channel,
         revision: 5,
         public_name: None,
         other_owners: vec![],
@@ -772,6 +772,12 @@ fn deletion_is_fenced_by_the_complete_settled_index_and_fresh_step_up() {
         .unwrap()
     };
     let signed = confirm(current.clone());
+    let mut changed = row.clone();
+    changed.channel.creation = Id::fresh();
+    assert_ne!(make(&changed, true).snapshot, current.snapshot);
+    changed = row.clone();
+    changed.channel.origin_hash[0] ^= 1;
+    assert_ne!(make(&changed, true).snapshot, current.snapshot);
     assert_eq!(
         signed.confirmed(&current, challenge, std::slice::from_ref(&row)),
         Some(request)

@@ -70,6 +70,13 @@ keeps its original generation and retention.
 
 ## Staff control references
 
+Only the reauthenticated account holder gets the list of their own
+assignments for deletion. Private titles come from the device.
+Delete plan records on cancellation, account erasure or 30 days of
+inactivity. For 30 days after erasure the home can answer a lost
+reply from a hash and random request and receipt ids. It needs no
+account name, channel, signature or login token for that lookup.
+
 Keep one independent reference for each suspension in an authorized view.
 A private case shows only the holds it can lift. Never send a private id
 or title with a staff action or audit record. A name-block receipt can

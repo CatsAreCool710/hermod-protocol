@@ -1340,6 +1340,30 @@ receipt. A new holding, unconfirmed transfer, uncertainty
 or stale confirmation prevents deletion. Keep completed actions when
 canceling. A repeat request uses the original result.
 
+Use a fresh password login including any second factor for settlement.
+The device can open a separate connection for this. A saved token,
+one-time link or sign-up cannot stand in for reauthentication. After
+five minutes authenticate again. Read the same outstanding plan from
+another login with a fresh challenge. Each assignment identifies the
+host, creation, signed origin and holding. Include all four in the
+snapshot. The private name stays on the device.
+
+The first request supplies a fresh plan id. Return the open plan if
+there is one, even when another device asks. Cancel only by its exact
+id. Expire an inactive plan after 30 days. Reload after a change.
+Settled rows reflect verified local decisions during the plan.
+Canceling removes the checklist and preserves their effects.
+
+Before sending the final signed confirmation save its digest and
+request id in protected storage. If the reply is lost, send only
+`DeletionReceipt` with version 1 and this secret digest on a new TLS
+connection to the same home. It answers once and closes. Accept only
+the matching `Deleted` result. A miss is inconclusive. No login or
+deletion can start this way. Store only a purpose-separated hash of
+the digest and the two random result ids for up to 30 days. A replay
+cannot affect a new account. Erase the local lookup secret on receipt
+or expiry. Never log it.
+
 The original sender signs the destination, purpose, id and digest of
 the exact delivery body. The recipient stores the outcome with that
 request before signing its receipt. Verify both domains, key periods,

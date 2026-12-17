@@ -12,6 +12,8 @@ Start each server with an empty database and log in again from each app, so that
 
 ### Versions and connections
 
+- Bind deletion pages to the original channel and let a device recover a lost deletion receipt without a login or an account name.
+
 - Review final account closure through an opaque confirmation for one staff login and one account lifetime. Keep identity keys and channel details out of the review.
 
 - Require verified inheritance before using a successor's authority. Continue enforcing the original signed policy until the effective Owner signs the next roster and unchanged rules.
