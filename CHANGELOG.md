@@ -12,6 +12,9 @@ Start each server with an empty database and log in again from each app, so that
 
 ### Versions and connections
 
+- Bind each distinct Remove to one admission and its full signed cause.
+  A repeated reference resolves to that same admission once.
+
 - Bound uploads and fetches to one room generation, attempt, revision and object digest with separate limits for sealed messages and public trees.
 
 - Bound final account deletion to the reviewed holdings, fresh confirmation and durable host receipts. Added private case delivery without room identifiers.

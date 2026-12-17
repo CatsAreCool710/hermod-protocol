@@ -328,6 +328,15 @@ It has a different purpose from ownership changes. A delivery signature
 binds a server to a particular request. It provides no proof that the
 author of reported content signed it. No MLS secret goes in a receipt.
 
+### Evidence on a removal commit
+
+The carrier signs the mapping and its original evidence in MLS
+authenticated data. Receivers compare the distinct references resolved
+by OpenMLS. Repeated use of the same reference is harmless. Resolve
+and check the exact admission including device and membership keys.
+Only an independently verified cause is sufficient. In particular,
+an idle observation needs corroborating continuous history.
+
 ### Who may take whom out
 
 MLS lets any member propose and commit a removal. Hermod limits what

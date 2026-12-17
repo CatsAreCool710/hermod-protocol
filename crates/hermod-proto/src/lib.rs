@@ -73,6 +73,7 @@ pub mod keys;
 pub mod moderation;
 pub mod names;
 pub mod objects;
+pub mod proposed;
 pub mod record;
 pub mod report;
 pub mod security;

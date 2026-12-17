@@ -35,6 +35,15 @@ consent choices. Remove item numbers, bystander names and private
 routing data from the reviewed copy. A receipt acknowledges storage
 without disclosing whether an actionable channel was found.
 
+## Removal records
+
+The host learns which certified admissions are due, the reporter,
+their signed reasons and timing. The batch and commit carry the proof
+for members to audit later. Keep invitation labels and original join
+notes under the room seal. Drop completed and superseded working copies
+when accepting the change. Recheck unresolved holds at seven days and
+regularly thereafter. A timeout never clears one.
+
 ## What staff can see
 
 Staff tools list hosted public channels only. An invite-only channel

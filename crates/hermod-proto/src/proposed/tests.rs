@@ -1,0 +1,237 @@
+use super::*;
+use crate::federation::{ServerKey, key_id};
+use ed25519_dalek::SigningKey;
+
+fn key(seed: u8) -> SigningKey {
+    SigningKey::from_bytes(&[seed; 32])
+}
+
+fn example() -> (Position, Backing) {
+    let room = crate::to_b64(&[5; 32]);
+    let group = Group {
+        group: [room.as_bytes(), b"\0", &[9; 16]].concat(),
+        room,
+        generation: 1,
+    };
+    let at = Position {
+        group: group.clone(),
+        epoch: 12,
+        revision: 5,
+        control_revision: 3,
+    };
+    let place = Admission {
+        group,
+        leaf: 1,
+        admitted: Some(3),
+        account: Account {
+            address: "kim@example.org".into(),
+            identity: key(1).verifying_key().to_bytes(),
+            incarnation: Id::fresh(),
+        },
+        device: "device_1".into(),
+        device_key: key(2).verifying_key().to_bytes(),
+        membership_key: key(3).verifying_key().to_bytes(),
+    };
+    let departure = Signed::sign(
+        &Departure {
+            place: place.clone(),
+            at: 100,
+        },
+        &key(2),
+    )
+    .unwrap();
+    let id = Id([8; 16]);
+    let b = Backing {
+        batch: Id::fresh(),
+        targets: vec![Target {
+            reference: Digest([4; 32]),
+            place,
+            cause: id,
+            overlaps: vec![],
+        }],
+        evidence: vec![Evidence {
+            id,
+            source: Cause::Left { departure },
+        }],
+    };
+    (at, b)
+}
+fn attempt(at: &Position) -> Attempt {
+    Attempt {
+        group: at.group.clone(),
+        base: at.epoch,
+        revision: at.revision,
+        control_revision: at.control_revision,
+        operation: Operation::Remove,
+        attempt: Id::fresh(),
+    }
+}
+
+#[test]
+fn only_the_same_reference_for_the_same_admission_can_repeat() {
+    let (at, mut b) = example();
+    let place = b.targets[0].place.clone();
+    let r = b.targets[0].reference;
+    let other = Digest([7; 32]);
+    assert!(b.exact(&at, [(r, &place), (r, &place)]));
+    assert!(!b.exact(&at, []));
+    assert!(!b.exact(&at, [(r, &place), (other, &place)]));
+    for change in 0..6 {
+        let mut later = place.clone();
+        match change {
+            0 => later.admitted = Some(5),
+            1 => later.account.incarnation = Id::fresh(),
+            2 => later.device_key[0] ^= 1,
+            3 => later.membership_key[0] ^= 1,
+            4 => later.leaf = 9,
+            _ => later.group.generation += 1,
+        }
+        assert!(!b.exact(&at, [(r, &place), (r, &later)]));
+        assert!(!b.evidence[0].source.covers_departure(&later));
+    }
+    assert!(b.evidence[0].source.covers_departure(&place));
+    b.targets.push(b.targets[0].clone());
+    assert!(!b.complete(&at));
+    b.targets[1].reference = other;
+    assert!(!b.complete(&at));
+    b.targets[1].place.leaf += 1;
+    assert!(b.complete(&at));
+    assert!(!b.exact(&at, [(r, &place), (r, &place)]));
+    assert!(b.exact(&at, [(other, &b.targets[1].place), (r, &place)]));
+    b.targets[1].reference = r;
+    assert!(!b.complete(&at));
+}
+
+#[test]
+fn one_copy_of_each_required_source_in_bounded_signed_data() {
+    let (at, mut b) = example();
+    let data = |b: &Backing| Authenticated {
+        attempt: attempt(&at),
+        content: Content::Remove { backing: b.clone() },
+    };
+    let a = data(&b);
+    let bytes = a.encode(&at).unwrap();
+    assert_eq!(Authenticated::decode(&bytes, &at), Some(a));
+    let mut changed = at.clone();
+    changed.revision += 1;
+    assert!(Authenticated::decode(&bytes, &changed).is_none());
+    let duplicate = String::from_utf8(bytes)
+        .unwrap()
+        .replace("\"targets\":", "\"targets\":[],\"targets\":");
+    assert!(Authenticated::decode(duplicate.as_bytes(), &at).is_none());
+    b.evidence.push(b.evidence[0].clone());
+    assert!(data(&b).encode(&at).is_none());
+    b.evidence.pop();
+    for i in 2..=65u8 {
+        let mut t = b.targets[0].clone();
+        t.place.leaf = i.into();
+        t.reference = Digest([i + 10; 32]);
+        b.targets.push(t);
+    }
+    assert!(!b.complete(&at));
+    b.targets.pop();
+    assert!(data(&b).encode(&at).is_some());
+    b.targets[0].overlaps = (1..=4000u128).map(|x| Id(x.to_be_bytes())).collect();
+    assert!(b.complete(&at));
+    assert!(data(&b).encode(&at).is_none());
+    b.evidence.clear();
+    assert!(!b.complete(&at));
+}
+
+fn origin() -> ServerKey {
+    let key = key(9).verifying_key().to_bytes().to_vec();
+    ServerKey {
+        id: key_id(&key),
+        key,
+        expires: i64::MAX,
+    }
+}
+fn issuer() -> Issuance {
+    Issuance {
+        domain: "hermod.test".into(),
+        key: origin().id,
+        generation: 1,
+        at: 30 * 86400 + 10,
+    }
+}
+#[test]
+fn a_signed_interval_alone_never_proves_idleness() {
+    let (_, b) = example();
+    let place = &b.targets[0].place;
+    let policy = Digest([1; 32]);
+    let hub = Origin {
+        key: &origin(),
+        since: 0,
+        domain: "hermod.test",
+        generation: 1,
+    };
+    let idle = Idle {
+        issuer: issuer(),
+        since: 10,
+        place: place.clone(),
+        days: 30,
+        policy,
+    };
+    let now = idle.issuer.at;
+    let cause = Cause::Idle {
+        observation: Signed::sign(&idle, &key(9)).unwrap(),
+    };
+    assert!(cause.covers_idle(place, &hub, policy, Some(10), now));
+    assert!(!cause.covers_idle(place, &hub, policy, None, now));
+    assert!(!cause.covers_idle(place, &hub, policy, Some(11), now));
+    assert!(!cause.covers_idle(place, &hub, Digest([2; 32]), Some(10), now));
+    assert!(!cause.covers_idle(place, &hub, policy, Some(10), now - 1));
+}
+#[test]
+fn an_incomplete_or_canceled_batch_is_only_for_audit() {
+    let (at, b) = example();
+    let mut state = State {
+        issuer: issuer(),
+        position: at,
+        generation: 1,
+        batch: b.batch,
+        held: true,
+        remaining: 0,
+        proposals: vec![Proposed {
+            target: b.targets[0].clone(),
+            proposal: vec![1],
+        }],
+        available: b.evidence.clone(),
+        missing: vec![],
+        canceled: vec![],
+    };
+    assert_eq!(state.ready_batch(), Some(b.clone()));
+    state.missing.push(b.evidence[0].id);
+    assert!(state.ready_batch().is_none());
+    state.missing.clear();
+    state.canceled.push(Cancellation {
+        reference: b.targets[0].reference,
+        cause: b.evidence[0].id,
+        superseding: Superseding::MemberHead {
+            head: Digest([4; 32]),
+        },
+    });
+    assert!(state.ready_batch().is_none());
+}
+#[test]
+fn a_delayed_answer_never_completes_a_different_attempt() {
+    let (mut at, _) = example();
+    let a = attempt(&at);
+    at.epoch += 1;
+    let digest = Digest([6; 32]);
+    let s = Status {
+        attempt: a.clone(),
+        submission: digest,
+        current: at,
+        outcome: Outcome::Accepted,
+        winner: Some(a.attempt),
+    };
+    assert!(s.answers(&a, digest));
+    assert!(!s.answers(&a, Digest([7; 32])));
+    let mut next = a.clone();
+    next.revision += 1;
+    assert!(!s.answers(&next, digest));
+    next = a;
+    next.attempt = Id::fresh();
+    assert!(!s.answers(&next, digest));
+}

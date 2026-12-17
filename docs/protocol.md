@@ -1424,6 +1424,28 @@ after complete ordered reassembly. Expire incomplete transfers after
 ten minutes. Discard them sooner on completion, refusal, supersession
 or retirement. Keep at most 64 complete replay records for 30 days.
 
+## Removal evidence and status
+
+The host signs `proposed::State` for one group, epoch, control and
+removal revision, installed generation and batch. Keep missing evidence
+explicit. Only a held batch with every required proof can go forward
+for verification. A cancellation must identify the affected cause and
+supply the later verifiable fact. Refusing a nomination leaves all
+causes intact. Keep the exact signed source bytes for replay.
+
+Use `Authenticated` for the MLS authenticated data. Carry one complete
+source per required id in ascending id order. Map each distinct reference
+to an exact pre-change admission in ascending leaf order. Include other
+pending cause ids for overlapping work. Reject a repeated mapping, a
+second reference for a leaf, different admissions for one reference,
+missing or surplus items, and more than 64 targets or 64 KiB of data.
+A repeated use of one MLS reference leaves that set unchanged. A shape
+check never substitutes for checking every source and its authority.
+
+Match status to the entire attempt and submitted digest. An accepted
+change identifies its winner. A snapshot repair keeps the epoch. Losing
+an answer warrants a lookup before destroying pending state.
+
 ## Versioning
 
 `PROTOCOL_VERSION` goes up whenever the wire format changes

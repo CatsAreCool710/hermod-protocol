@@ -1,0 +1,543 @@
+//! Evidence for a distinct set of external Removes. OpenMLS authenticates
+//! and resolves MLS objects. This module deals only with Hermod records
+//! and opaque bytes returned by the library.
+
+use crate::{
+    binding::{Account, Admission, Attempt, Group, Id, Operation},
+    control::{AccountStanding, Authority, Issuance, Origin, Standing},
+    due::{ActionKind, LEAST_IDLE_DAYS, MOST_IDLE_DAYS, MOST_REMOVALS, SignedChannelAction},
+    keys::{MAX_DEVICE_LIST, SignedDeviceList},
+    moderation::SignedPolicy,
+    objects::{Commit, Manifest, REPLAY_SIDE},
+    record::{Digest, Signed, Statement, private::Sealed},
+    same_address, valid_key_device,
+};
+use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
+
+pub const MAX_COMMIT_DATA: usize = 64 * 1024;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Position {
+    pub group: Group,
+    pub epoch: u64,
+    pub revision: u64,
+    pub control_revision: u64,
+}
+
+impl Position {
+    pub fn matches(&self, a: &Attempt) -> bool {
+        self.group == a.group
+            && self.epoch == a.base
+            && self.revision == a.revision
+            && self.control_revision == a.control_revision
+    }
+    pub fn contains(&self, a: &Admission) -> bool {
+        self.group == a.group
+            && a.admitted.is_none_or(|at| at <= self.epoch)
+            && valid_key_device(&a.device)
+            && crate::split_address(&a.account.address)
+                .1
+                .is_some_and(|h| a.account.at_home(h))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Departure {
+    pub place: Admission,
+    pub at: i64,
+}
+impl Sealed for Departure {}
+impl Statement for Departure {
+    const PURPOSE: &'static str = "leave admission";
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Idle {
+    pub issuer: Issuance,
+    pub place: Admission,
+    pub since: i64,
+    pub days: u32,
+    pub policy: Digest,
+}
+impl Sealed for Idle {}
+impl Statement for Idle {
+    const PURPOSE: &'static str = "unrenewed admission";
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FailedRule {
+    Admission,
+    Ticket,
+    Guest,
+    DeviceList,
+    Kick,
+    Invitation,
+    Membership,
+}
+
+#[derive(derive_more::Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[debug("Refusal(<redacted>)")]
+#[serde(deny_unknown_fields)]
+pub struct Refusal {
+    pub witness: Admission,
+    pub place: Admission,
+    pub rule: FailedRule,
+    pub prior: Digest,
+    #[serde(with = "serde_with::As::<crate::B64>")]
+    pub sealed_note: Vec<u8>,
+}
+impl Sealed for Refusal {}
+impl Statement for Refusal {
+    const PURPOSE: &'static str = "refused admission";
+}
+
+/// Preserve source signatures. A ticket and its signed acceptance remain
+/// together under the original room seal, including any signed label.
+#[derive(derive_more::Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Cause {
+    #[debug("Ban(<redacted>)")]
+    Ban {
+        rules: SignedPolicy,
+        authority: Authority,
+    },
+    #[debug("Kick(<redacted>)")]
+    Kick {
+        action: SignedChannelAction,
+        authority: Authority,
+    },
+    #[debug("Left(<redacted>)")]
+    Left { departure: Signed<Departure> },
+    #[debug("GuestEnded(<redacted>)")]
+    GuestEnded {
+        #[serde(with = "serde_with::As::<crate::B64>")]
+        sealed_note: Vec<u8>,
+        authority: Authority,
+    },
+    #[debug("Delisted(<redacted>)")]
+    Delisted {
+        account: Account,
+        list: SignedDeviceList,
+    },
+    #[debug("Closed(<redacted>)")]
+    Closed { event: Signed<AccountStanding> },
+    #[debug("Idle(<redacted>)")]
+    Idle { observation: Signed<Idle> },
+    #[debug("Refused(<redacted>)")]
+    Refused { report: Signed<Refusal> },
+}
+
+/// These are necessary source checks. The application still checks the
+/// signed authority chain, list freshness, renewed passes and later facts.
+impl Cause {
+    pub fn covers_departure(&self, place: &Admission) -> bool {
+        matches!(self,Self::Left{departure} if departure.open(&place.device_key).is_some_and(|leave|leave.place==*place))
+    }
+    pub fn covers_delisting(&self, place: &Admission, current: &SignedDeviceList) -> bool {
+        let Self::Delisted { account, list } = self else {
+            return false;
+        };
+        account == &place.account
+            && list == current
+            && list.list.len() <= MAX_DEVICE_LIST
+            && list.open(&account.identity).is_some_and(|l| {
+                l.address == account.address && !l.has(&place.device, &place.device_key)
+            })
+    }
+    pub fn covers_kick(&self, place: &Admission, position: &Position) -> bool {
+        let Self::Kick { action, .. } = self else {
+            return false;
+        };
+        position.contains(place)
+            && action.open(&place.group.room).is_some_and(|k| {
+                k.kind == ActionKind::Kick
+                    && same_address(&k.account, &place.account.address)
+                    && k.group == place.group.group
+                    && k.epoch <= position.epoch
+                    && place.admitted.is_some_and(|at| at <= k.epoch)
+            })
+    }
+    pub fn covers_closure(&self, place: &Admission, home: &Origin<'_>, now: i64) -> bool {
+        let Self::Closed { event } = self else {
+            return false;
+        };
+        event.open(&home.key.key).is_some_and(|e| {
+            e.account == place.account
+                && e.account.at_home(home.domain)
+                && home.issued(&e.issuer, now)
+                && e.standing == Standing::Closed
+        })
+    }
+    pub fn covers_idle(
+        &self,
+        place: &Admission,
+        hub: &Origin<'_>,
+        policy: Digest,
+        observed_since: Option<i64>,
+        now: i64,
+    ) -> bool {
+        let Self::Idle { observation } = self else {
+            return false;
+        };
+        let Some(idle) = observation.open(&hub.key.key) else {
+            return false;
+        };
+        idle.place == *place
+            && hub.issued(&idle.issuer, now)
+            && idle.policy == policy
+            && (LEAST_IDLE_DAYS..=MOST_IDLE_DAYS).contains(&idle.days)
+            && observed_since.is_some_and(|since| since <= idle.since)
+            && idle
+                .since
+                .checked_add(i64::from(idle.days) * 86400)
+                .is_some_and(|end| end <= idle.issuer.at)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Evidence {
+    pub id: Id,
+    pub source: Cause,
+}
+
+/// The reference is the hash octets obtained from OpenMLS. No Hermod
+/// code computes a proposal reference or parses the PublicMessage.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Target {
+    pub reference: Digest,
+    pub place: Admission,
+    pub cause: Id,
+    pub overlaps: Vec<Id>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Backing {
+    pub batch: Id,
+    pub targets: Vec<Target>,
+    pub evidence: Vec<Evidence>,
+}
+
+impl Backing {
+    /// The authenticated table is strictly unique. An MLS reference
+    /// repeated in the signed commit does not repeat a proof here.
+    pub fn complete(&self, at: &Position) -> bool {
+        if !at.group.valid()
+            || self.targets.is_empty()
+            || self.targets.len() > MOST_REMOVALS
+            || self.evidence.is_empty()
+            || self.evidence.len() > self.targets.len()
+            || !self
+                .targets
+                .windows(2)
+                .all(|w| w[0].place.leaf < w[1].place.leaf)
+            || !self.evidence.windows(2).all(|w| w[0].id.0 < w[1].id.0)
+        {
+            return false;
+        }
+        let mut refs = HashSet::new();
+        let mut needed = HashSet::new();
+        for target in &self.targets {
+            if !at.contains(&target.place)
+                || !refs.insert(target.reference)
+                || target.overlaps.contains(&target.cause)
+                || !target.overlaps.windows(2).all(|w| w[0].0 < w[1].0)
+            {
+                return false;
+            }
+            needed.insert(target.cause);
+        }
+        self.evidence.len() == needed.len() && self.evidence.iter().all(|e| needed.contains(&e.id))
+    }
+
+    /// Use only after all senders, proposal types, path and reference
+    /// forms have passed MLS intake. Never deduplicate by leaf index.
+    pub fn exact<'a>(
+        &self,
+        at: &Position,
+        resolved: impl IntoIterator<Item = (Digest, &'a Admission)>,
+    ) -> bool {
+        if !self.complete(at) {
+            return false;
+        }
+        let expected: HashMap<_, _> = self
+            .targets
+            .iter()
+            .map(|t| (t.reference, &t.place))
+            .collect();
+        let mut seen = HashSet::new();
+        for (reference, place) in resolved {
+            if expected.get(&reference) != Some(&place) {
+                return false;
+            }
+            seen.insert(reference);
+        }
+        seen.len() == expected.len()
+    }
+}
+
+#[derive(derive_more::Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "purpose", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Content {
+    Create,
+    Adopt,
+    Renew,
+    Rotate,
+    #[debug("StartOver(<redacted>)")]
+    StartOver {
+        previous: Digest,
+        coverage: Digest,
+    },
+    #[debug("Join(<redacted>)")]
+    Join {
+        #[serde(with = "serde_with::As::<crate::B64>")]
+        sealed_note: Vec<u8>,
+    },
+    #[debug("Remove(<redacted>)")]
+    Remove {
+        backing: Backing,
+    },
+}
+
+/// Keep the original authenticated data when processing a signed commit.
+/// Failure to parse a removal table is an audit finding, never evidence
+/// that an unbacked removal was justified.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Authenticated {
+    pub attempt: Attempt,
+    pub content: Content,
+}
+impl Authenticated {
+    pub fn valid(&self, at: &Position) -> bool {
+        at.group.valid()
+            && at.matches(&self.attempt)
+            && match (&self.content, self.attempt.operation) {
+                (Content::Create, Operation::Create)
+                | (Content::StartOver { .. }, Operation::StartOver) => at.epoch == 0,
+                (Content::Adopt, Operation::Adopt)
+                | (Content::Renew, Operation::Renew)
+                | (Content::Rotate, Operation::Rotate) => true,
+                (Content::Join { sealed_note }, Operation::Join) => {
+                    (1..=crate::MAX_JOIN_NOTE).contains(&sealed_note.len())
+                }
+                (Content::Remove { backing }, Operation::Remove) => backing.complete(at),
+                _ => false,
+            }
+    }
+
+    pub fn encode(&self, at: &Position) -> Option<Vec<u8>> {
+        if !self.valid(at) {
+            return None;
+        }
+        let bytes = serde_json::to_vec(self).ok()?;
+        (bytes.len() <= MAX_COMMIT_DATA).then_some(bytes)
+    }
+    pub fn decode(bytes: &[u8], at: &Position) -> Option<Self> {
+        if bytes.len() > MAX_COMMIT_DATA {
+            return None;
+        }
+        let data: Self = serde_json::from_slice(bytes).ok()?;
+        data.valid(at).then_some(data)
+    }
+}
+
+#[derive(derive_more::Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[debug("Proposed(<redacted>)")]
+#[serde(deny_unknown_fields)]
+pub struct Proposed {
+    pub target: Target,
+    #[serde(with = "serde_with::As::<crate::B64>")]
+    pub proposal: Vec<u8>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct State {
+    pub issuer: Issuance,
+    pub position: Position,
+    pub generation: u64,
+    pub batch: Id,
+    pub held: bool,
+    pub remaining: u32,
+    pub proposals: Vec<Proposed>,
+    /// Missing records permit staging for audit only.
+    pub available: Vec<Evidence>,
+    pub missing: Vec<Id>,
+    pub canceled: Vec<Cancellation>,
+}
+impl Sealed for State {}
+impl Statement for State {
+    const PURPOSE: &'static str = "room removal state";
+    const LIMIT: usize = REPLAY_SIDE;
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Cancellation {
+    pub reference: Digest,
+    pub cause: Id,
+    pub superseding: Superseding,
+}
+
+/// Proof of the later fact, checked against the same authority and
+/// admission as the cause. A member head identifies a verified renewal
+/// or an admission change in the accepted chain.
+#[derive(derive_more::Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Superseding {
+    #[debug("Rules(<redacted>)")]
+    Rules {
+        rules: SignedPolicy,
+        authority: Authority,
+    },
+    #[debug("Devices(<redacted>)")]
+    Devices { list: SignedDeviceList },
+    #[debug("MemberHead(<redacted>)")]
+    MemberHead { head: Digest },
+    #[debug("Terms(<redacted>)")]
+    Terms {
+        action: SignedChannelAction,
+        authority: Authority,
+    },
+    #[debug("Admission(<redacted>)")]
+    Admission { proof: Digest },
+}
+
+impl State {
+    pub fn ready_batch(&self) -> Option<Backing> {
+        if !self.position.group.valid()
+            || !self.held
+            || !self.missing.is_empty()
+            || self.canceled.iter().any(|c| {
+                self.proposals.iter().any(|p| {
+                    p.target.reference == c.reference
+                        && (p.target.cause == c.cause || p.target.overlaps.contains(&c.cause))
+                })
+            })
+            || self.proposals.len() > MOST_REMOVALS
+            || self
+                .proposals
+                .iter()
+                .any(|p| p.proposal.is_empty() || p.proposal.len() > crate::MAX_GROUP_MESSAGE)
+        {
+            return None;
+        }
+        let b = Backing {
+            batch: self.batch,
+            targets: self.proposals.iter().map(|p| p.target.clone()).collect(),
+            evidence: self.available.clone(),
+        };
+        b.complete(&self.position).then_some(b)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Nominated {
+    pub position: Position,
+    pub batch: Id,
+    pub session: Id,
+    pub expires: i64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Reason {
+    MissingProof,
+    Contradicted,
+    NoLongerMember,
+    TooLarge,
+    Unavailable,
+    Stale,
+    Conflict,
+    Invalid,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DueRefused {
+    pub nomination: Nominated,
+    pub by: Admission,
+    pub reason: Reason,
+}
+impl Sealed for DueRefused {}
+impl Statement for DueRefused {
+    const PURPOSE: &'static str = "refuse nomination";
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RemoveWanted {
+    pub position: Position,
+    pub observer: Admission,
+    pub target: Admission,
+    pub evidence: Evidence,
+}
+impl Sealed for RemoveWanted {}
+impl Statement for RemoveWanted {
+    const PURPOSE: &'static str = "request removal";
+    const LIMIT: usize = MAX_COMMIT_DATA;
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "outcome", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Outcome {
+    Pending,
+    Accepted,
+    Committed,
+    Rejected { reason: Reason },
+    Unknown,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Status {
+    pub attempt: Attempt,
+    pub submission: Digest,
+    pub current: Position,
+    pub outcome: Outcome,
+    pub winner: Option<Id>,
+}
+impl Status {
+    pub fn answers(&self, pending: &Attempt, digest: Digest) -> bool {
+        self.attempt == *pending
+            && self.submission == digest
+            && match self.outcome {
+                Outcome::Accepted | Outcome::Committed => {
+                    self.winner == Some(pending.attempt)
+                        && self.current.group == pending.group
+                        && self.current.revision >= pending.revision
+                        && self.current.control_revision >= pending.control_revision
+                        && match pending.operation {
+                            Operation::Repair | Operation::Control => {
+                                pending.base == self.current.epoch
+                            }
+                            _ => pending.base.checked_add(1) == Some(self.current.epoch),
+                        }
+                }
+                Outcome::Rejected { .. } => self.winner != Some(pending.attempt),
+                Outcome::Pending | Outcome::Unknown => self.winner.is_none(),
+            }
+    }
+}
+
+/// Exact stored commit plus the manifest for the original proposal bytes,
+/// installed key history and admission evidence needed to replay it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RoomCommit {
+    pub commit: Commit,
+    pub replay: Manifest,
+    pub sequence: u64,
+}
+
+#[cfg(test)]
+mod tests;
