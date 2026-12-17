@@ -14,6 +14,10 @@ get only a commitment to that review. The public key log adds a signed
 event digest under the account tag and a time. Keep the linkage out of
 staff views, diagnostic logs and unrelated deliveries.
 
+The home receives one signed continuation per retained channel.
+An unfinished approval expires in ten minutes. Clear it on completion,
+replacement or loss of the holding. Review pages add no new audience.
+
 ## Room device proofs
 
 The channel host can associate each guest device with its signed

@@ -9,6 +9,9 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 
+mod pages;
+pub use pages::{Cursor, ReviewPage};
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Mode {
@@ -78,7 +81,7 @@ impl Review {
             last: self.last,
             operation: self.operation,
             mode: self.mode,
-            review: Digest::of("identity review", &[&serde_json::to_vec(self).ok()?]),
+            review: self.digest()?,
             next: next.identity_key.as_slice().try_into().ok()?,
             published: Digest(identity_hash(next)),
             first: Digest(device_list_hash(first)),
@@ -164,9 +167,10 @@ pub struct Replace {
     pub identity: IdentityInfo,
     pub certificate: DeviceCert,
     pub first: SignedDeviceList,
-    pub holdings: Vec<Continuation>,
 }
 impl Replace {
+    /// Verifies the device and consent. Independently verify every
+    /// staged continuation against the current holding before writing.
     pub fn confirms(&self, current: &Review, device: &str) -> bool {
         let Some(expected) = current.change(&self.identity, &self.first) else {
             return false;
@@ -181,11 +185,5 @@ impl Replace {
                 .first
                 .open(&self.identity.identity_key)
                 .is_some_and(|l| l.has(device, &cert.key))
-            && self.holdings.len()
-                == current
-                    .holdings
-                    .iter()
-                    .filter(|e| e.outcome == Outcome::Continue)
-                    .count()
     }
 }

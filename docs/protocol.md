@@ -19,6 +19,17 @@ one version and certifies just the initiating device. Each continued
 holding also needs the old Owner's signature on the exact authority,
 assignment and next roster and rules. Only that Owner key may change.
 
+Fetch `ReviewIdentity` pages of up to 64 holdings. Use the digest of
+the complete review and the last holding as the next cursor. Assemble
+and verify every page before confirmation. Restart on any change.
+On a linked change, send one `StageIdentity` per holding with both
+signatures and its signed continuation. Match `IdentityStaged` to the
+approval digest. The home keeps one pending continuation per holding
+for up to ten minutes. Retry identical bytes after a lost answer.
+Only `ReplaceIdentity` takes effect. Recheck every continuation and
+the entire review in the same write, including the linking device.
+Confirm the result against the signed receipt.
+
 Without the secret, review the effects after a fresh password login.
 The new key signs explicit confirmation bound to that session's
 challenge. The home can force exclusion here. It settles the old

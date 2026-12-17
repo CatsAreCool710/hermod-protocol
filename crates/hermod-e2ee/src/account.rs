@@ -1109,7 +1109,6 @@ mod tests {
             first,
             certificate: cert,
             identity: new.identity_info(),
-            holdings: vec![],
         };
         assert!(request.confirms(&review, device));
         assert!(!request.confirms(&review, "stolen_phone"));

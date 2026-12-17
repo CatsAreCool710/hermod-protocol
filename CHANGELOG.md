@@ -4,6 +4,8 @@ What changed in each release of the Hermod protocol, the wire protocol and end-t
 
 ## [0.1.0] Unreleased
 
+- Page identity reviews and send each signed Owner continuation separately. Check the whole review before signing or changing keys.
+
 - Remove the list of completed requests from commits. The host can verify renewal and history delivery directly.
 
 - Separate signed identity changes from confirmed loss of the old key. Bind retirement to one lifetime and both device lists. Require exact signed continuity for each retained holding.

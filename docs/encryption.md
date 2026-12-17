@@ -13,6 +13,10 @@ linked change needs both signatures. A confirmed start-over can
 exclude the old key without granting the new one a place. Keep local
 history and wait for verified settlement before enabling output.
 
+The signatures cover the digest of the full ordered review across
+all pages. A staged roster alone cannot authorize any change or
+transfer a room key.
+
 For contacts, the inviter places a signed offer inside the padded
 inbox seal. Its digest is also covered by the invitation signature.
 The other account signs that exact offer on acceptance. The host

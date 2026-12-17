@@ -30,6 +30,12 @@ pub enum AccountRequest {
     ReviewIdentity {
         operation: Id,
         mode: crate::identity::Mode,
+        cursor: Option<crate::identity::Cursor>,
+    },
+    /// One signed holding per frame, never the entire set.
+    StageIdentity {
+        proof: Box<crate::identity::Proof>,
+        continuation: Box<crate::identity::Continuation>,
     },
     ReplaceIdentity {
         change: Box<crate::identity::Replace>,
@@ -62,7 +68,10 @@ pub enum AccountRequest {
 #[serde(tag = "result", rename_all = "snake_case", deny_unknown_fields)]
 pub enum AccountResult {
     IdentityReview {
-        review: Box<crate::identity::Review>,
+        page: Box<crate::identity::ReviewPage>,
+    },
+    IdentityStaged {
+        approval: Digest,
     },
     IdentityRetired {
         event: Signed<AccountStanding>,
