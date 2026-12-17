@@ -22,10 +22,17 @@ pub struct Right<'a> {
 
 impl Right<'_> {
     pub fn allows(&self, verified: &Verified, device: &Recipient, now: i64) -> bool {
-        self.signed.confirms(self.place, self.issuer)
+        self.listed(device, now)
             && verified
                 .coverage()
                 .allows(&verified.state().authority, device, self.place, now)
+    }
+
+    pub(crate) fn listed(&self, device: &Recipient, now: i64) -> bool {
+        self.place.account == device.account
+            && device.valid()
+            && self.place.guest_until.is_none_or(|end| now < end)
+            && self.signed.confirms(self.place, self.issuer)
             && self
                 .current
                 .open(&device.account.identity)
@@ -83,6 +90,10 @@ fn scope(a: &Attempt, n: usize) -> Result<Vec<u8>> {
     ))
 }
 
+pub(crate) fn review_key(room: &RoomKey) -> Zeroizing<[u8; 32]> {
+    derive(&room.to_bytes(), "hermod restart review v1")
+}
+
 impl Proof {
     /// Use only after the enclosing starter request and manifests have
     /// been checked. Repeat Recovery::verify with the prior trusted head.
@@ -98,7 +109,19 @@ impl Proof {
                 && start.create.valid(),
             "wrong review room"
         );
-        let key = derive(&room.to_bytes(), "hermod restart review v1");
+        Self::open_evidence(&review_key(room), start, pages)
+    }
+
+    pub(crate) fn open_evidence<'a>(
+        key: &[u8; 32],
+        start: &StartOver,
+        pages: impl IntoIterator<Item = &'a [u8]>,
+    ) -> Result<Self> {
+        let a = &start.create.attempt;
+        ensure!(
+            a.operation == Operation::StartOver && start.create.valid(),
+            "invalid evidence manifest"
+        );
         let mut plain = Zeroizing::new(Vec::new());
         let mut pages = pages.into_iter();
         for (n, m) in start
@@ -110,7 +133,7 @@ impl Proof {
         {
             let sealed = pages.next().context("missing review page")?;
             ensure!(m.matches(sealed), "wrong review page");
-            plain.extend(open(&key, &scope(a, n)?, sealed)?);
+            plain.extend(open(key, &scope(a, n)?, sealed)?);
         }
         ensure!(pages.next().is_none(), "extra review page");
         let proof: Proof = serde_json::from_slice(&plain)?;
@@ -149,7 +172,7 @@ impl Start<'_> {
             info: self.frozen.sealed_info.to_vec(),
             pages: self.frozen.pages.to_vec(),
         };
-        let key = derive(&self.room.to_bytes(), "hermod restart review v1");
+        let key = review_key(self.room);
         let plain = Zeroizing::new(serde_json::to_vec(&data)?);
         plain
             .chunks(REPLAY_SIDE - SEAL_BYTES)

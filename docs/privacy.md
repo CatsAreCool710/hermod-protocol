@@ -70,7 +70,8 @@ tag, channel, device, group or usage count.
 ## Fresh groups
 
 The host learns the identity of the starter, the covered admissions and
-which eligible devices ask for private access. Keep the signed transition
+which eligible devices ask for evidence or private access. Each request
+identifies its purpose. Keep the signed transition
 receipt for the channel’s lifetime. Expire undelivered grants within
 seven days. Discard the old server history on replacement. Local history
 keeps its original generation and retention.

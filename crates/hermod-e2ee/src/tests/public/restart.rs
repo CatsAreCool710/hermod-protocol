@@ -579,6 +579,169 @@ async fn private_restart(starter: &str, holder: &str) {
             .is_err()
     );
     assert!(!sibling.is_ready(&room.id()));
+    // This device did not see the frozen tree before the restart.
+    // It has an independent old anchor and the signed headers, but
+    // neither the old MLS member keys nor the new private room key.
+    let mut offline = accounts.device(starter).await;
+    let latest_list = secret.sign_device_list(
+        &account.address,
+        4,
+        [&phone, &sibling, &offline]
+            .map(|device| DeviceEntry {
+                device: device.id.clone(),
+                key: device.device_key(),
+            })
+            .to_vec(),
+    );
+    let offline_right = Right {
+        current: &latest_list,
+        ..right
+    };
+    let who = Recipient {
+        account: account.clone(),
+        id: offline.id.clone(),
+        key: offline.device_key.verifying_key().to_bytes(),
+    };
+    let headers = crate::grant::Checkpoint {
+        review: &review,
+        anchor,
+        state: &signed,
+        issuer: &origin,
+        approval: &approval,
+        receipt: &receipt,
+        origin: &origin,
+    };
+    let bad = crate::grant::Checkpoint {
+        approval: &altered,
+        ..headers
+    };
+    assert!(
+        offline
+            .request_restart_evidence(&bad, &offline_right)
+            .is_err()
+    );
+    assert!(
+        offline
+            .request_restart_evidence(&headers, &allowed)
+            .is_err()
+    );
+    let inspect = offline
+        .request_restart_evidence(&headers, &offline_right)
+        .unwrap();
+    assert_eq!(
+        offline
+            .request_restart_evidence(&headers, &offline_right)
+            .unwrap(),
+        inspect
+    );
+    assert!(
+        offline
+            .request_restart_key(&transition, &offline_right)
+            .is_err()
+    );
+    let answer = phone
+        .grant_restart_key(&transition, &live, &room, &inspect, &who, &offline_right)
+        .unwrap();
+    assert!(
+        offline
+            .open_restart_key(
+                &transition,
+                &offline_right,
+                &inspect,
+                draft.actor(),
+                &answer
+            )
+            .is_err()
+    );
+    assert!(
+        offline
+            .open_restart_evidence(
+                &headers,
+                &offline_right,
+                &inspect,
+                draft.actor(),
+                &answer,
+                []
+            )
+            .is_err()
+    );
+    let recovered = offline
+        .open_restart_evidence(
+            &headers,
+            &offline_right,
+            &inspect,
+            draft.actor(),
+            &answer,
+            draft.restart_pages(),
+        )
+        .unwrap();
+    assert!(
+        offline
+            .open_restart_evidence(
+                &headers,
+                &offline_right,
+                &inspect,
+                draft.actor(),
+                &answer,
+                draft.restart_pages()
+            )
+            .is_err()
+    );
+    assert!(!offline.is_ready(&room.id()));
+    let earlier = Frozen {
+        origin: &origin,
+        signed: &recovered.state,
+        anchor,
+        tree: &recovered.tree,
+        sealed_info: &recovered.info,
+        pages: &recovered.pages,
+    };
+    let checked = Recovery {
+        old_room: &old_key,
+        base: &hub.base(),
+        frozen: &earlier,
+    }
+    .verify(&offline, &mut check)
+    .unwrap();
+    let confirmed = Transition {
+        verified: &checked,
+        ..transition
+    };
+    let join = offline
+        .request_restart_key(&confirmed, &offline_right)
+        .unwrap();
+    assert_ne!(
+        inspect.open(&who.key).unwrap().hpke,
+        join.open(&who.key).unwrap().hpke
+    );
+    let room_answer = phone
+        .grant_restart_key(&confirmed, &live, &room, &join, &who, &offline_right)
+        .unwrap();
+    assert!(
+        offline
+            .open_restart_evidence(
+                &headers,
+                &offline_right,
+                &join,
+                draft.actor(),
+                &room_answer,
+                draft.restart_pages()
+            )
+            .is_err()
+    );
+    assert_eq!(
+        offline
+            .open_restart_key(
+                &confirmed,
+                &offline_right,
+                &join,
+                draft.actor(),
+                &room_answer
+            )
+            .unwrap(),
+        room
+    );
+    assert!(!offline.is_ready(&room.id()));
     let other = sibling.request_restart_key(&transition, &allowed).unwrap();
     assert_ne!(other, ask);
     let another = phone

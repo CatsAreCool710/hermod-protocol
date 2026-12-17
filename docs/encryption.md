@@ -307,7 +307,16 @@ An original signed invitation and acceptance can prove a continuing
 private place even when the account has no current leaf. Verify both
 against their original room and recheck the current restrictions.
 
-Use a fresh device-signed `RestartKeyRequest` with an independent HPKE
+An offline device with a trusted previous head can ask first for the
+key that opens only the saved verification bundle. Check the signed
+frozen manifest, host receipt, starter, Owner and unchanged rules.
+The granting member verifies the full old tree, exclusions, current
+list and continuing rights for either purpose. Use a distinct signed
+purpose and HPKE context for evidence. Open the bundle locally and
+verify every removal against the trusted old head before requesting
+room access. An incomplete bundle leaves the device waiting.
+
+For room access use a fresh device-signed `RestartKeyRequest` with an independent HPKE
 recipient key, a challenge, the channel, new group and receipt digest.
 Only a verified current member can issue a `RestartKeyGrant` in answer
 to those exact signed bytes. Seal just the new private room key. Check

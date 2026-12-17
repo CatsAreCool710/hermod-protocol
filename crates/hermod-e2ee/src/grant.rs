@@ -1,12 +1,15 @@
-//! A private restart grant carries only the fresh room key. It never
-//! supplies membership, an MLS secret or a history hand-off.
+//! Private restart grants use independent recipients for reviewing
+//! evidence and for the room key. Neither grants MLS membership.
 
 use crate::{
     Device, RoomKey,
     account::random32,
     block,
     handoff::hpke,
-    round::{Base, restart::Right},
+    round::{
+        Base,
+        restart::{Proof, Right, review_key},
+    },
 };
 use anyhow::{Context, Result, anyhow, ensure};
 use hermod_mls::coverage::Verified;
@@ -16,8 +19,8 @@ use hermod_proto::{
     keys,
     record::{Digest, Signed},
     restart::{
-        Device as Recipient, GRANT_SECONDS, Head, RestartKeyGrant, RestartKeyRequest, Restarted,
-        StartOver,
+        Device as Recipient, GRANT_SECONDS, Head, Purpose, RestartKeyGrant, RestartKeyRequest,
+        Restarted, StartOver,
     },
 };
 use openmls::prelude::{
@@ -126,8 +129,58 @@ impl Transition<'_> {
     }
 }
 
-fn scope(r: &Signed<RestartKeyRequest>) -> Vec<u8> {
-    keys::signed("private restart grant", &[&r.digest().0])
+/// These signed headers are available to an entitled device before it
+/// has the encrypted tree. They authorize asking for evidence only.
+/// Supply the independently trusted old head, Owner and channel rules.
+pub struct Checkpoint<'a> {
+    pub review: &'a hermod_proto::restart::approval::Review<'a>,
+    pub anchor: &'a Head,
+    pub state: &'a Signed<hermod_proto::restart::RestartState>,
+    pub issuer: &'a Origin<'a>,
+    pub approval: &'a hermod_proto::restart::approval::Approval,
+    pub receipt: &'a Signed<Restarted>,
+    pub origin: &'a Origin<'a>,
+}
+
+impl Checkpoint<'_> {
+    fn check(&self, recipient: &Recipient, right: &Right<'_>, now: i64) -> Result<Restarted> {
+        let state = self.review.state;
+        let outcome = self
+            .receipt
+            .open(&self.origin.key.key)
+            .context("invalid restart receipt")?;
+        let next = self
+            .review
+            .next
+            .open(&self.review.starter.key)
+            .context("invalid restart head")?;
+        ensure!(
+            self.state.digest() == self.review.frozen
+                && self.state.open(&self.issuer.key.key).as_ref() == Some(state)
+                && state.binds(self.anchor, self.issuer, now)
+                && self.review.approved(self.approval).is_some()
+                && outcome.approval == Some(self.approval.decision.digest())
+                && self.origin.issued(&outcome.issuer, now)
+                && self.origin.domain == outcome.channel.host
+                && outcome.channel == state.authority.channel
+                && outcome.previous == state.head.digest()
+                && outcome.accepted == self.review.request.digest()
+                && outcome.next == self.review.next.digest()
+                && outcome.attempt == next.attempt
+                && right.place.authority == state.authority
+                && right.listed(recipient, now),
+            "unverified restart headers"
+        );
+        Ok(outcome)
+    }
+}
+
+fn scope(r: &Signed<RestartKeyRequest>, purpose: Purpose) -> Vec<u8> {
+    let label = match purpose {
+        Purpose::Evidence => "private restart evidence grant",
+        Purpose::Room => "private restart grant",
+    };
+    keys::signed(label, &[&r.digest().0])
 }
 
 impl Device {
@@ -161,6 +214,38 @@ impl Device {
             right.allows(transition.verified, &recipient, now),
             "ineligible recipient"
         );
+        self.request_key(
+            receipt,
+            transition.receipt.digest(),
+            recipient,
+            Purpose::Room,
+        )
+    }
+
+    pub fn request_restart_evidence(
+        &mut self,
+        checkpoint: &Checkpoint<'_>,
+        right: &Right<'_>,
+    ) -> Result<Signed<RestartKeyRequest>> {
+        self.expire_restart_keys()?;
+        let recipient = self.recipient(right)?;
+        let receipt = checkpoint.check(&recipient, right, self.now())?;
+        self.request_key(
+            receipt,
+            checkpoint.receipt.digest(),
+            recipient,
+            Purpose::Evidence,
+        )
+    }
+
+    fn request_key(
+        &mut self,
+        receipt: Restarted,
+        digest: Digest,
+        recipient: Recipient,
+        purpose: Purpose,
+    ) -> Result<Signed<RestartKeyRequest>> {
+        let now = self.now();
         let group = receipt.attempt.group;
         let saved: Option<String> = block(
             sqlx::query_scalar("SELECT signed FROM hermod_restart_keys WHERE room=?")
@@ -168,8 +253,13 @@ impl Device {
                 .fetch_optional(&mut self.conn),
         )?;
         if let Some(s) = saved {
-            let request = serde_json::from_str(&s)?;
-            transition.recipient(&request, &recipient, right, now)?;
+            let request: Signed<RestartKeyRequest> = serde_json::from_str(&s)?;
+            ensure!(
+                request
+                    .recipient(&recipient, &receipt.channel, &group, digest, now)
+                    .is_some_and(|r| r.purpose == purpose),
+                "different pending request"
+            );
             return Ok(request);
         }
         let seed = Zeroizing::new(random32());
@@ -178,9 +268,10 @@ impl Device {
             .derive_hpke_keypair(hpke(), seed.as_slice())
             .map_err(|_| anyhow!("recipient key generation failed"))?;
         let r = RestartKeyRequest {
+            purpose,
             channel: receipt.channel,
             group,
-            receipt: transition.receipt.digest(),
+            receipt: digest,
             recipient,
             challenge: Id::fresh(),
             issued: now,
@@ -188,7 +279,13 @@ impl Device {
             hpke: pair.public.as_slice().try_into()?,
         };
         let request = Signed::sign(&r, &self.device_key).context("request too large")?;
-        transition.recipient(&request, &r.recipient, right, now)?;
+        ensure!(
+            request
+                .recipient(&r.recipient, &r.channel, &r.group, digest, now)
+                .as_ref()
+                == Some(&r),
+            "invalid recipient request"
+        );
         let secret = Zeroizing::new(pair.private.to_vec());
         block(sqlx::query("INSERT INTO hermod_restart_keys(room,request,signed,secret,expires) VALUES(?,?,?,?,?)")
             .bind(&r.group.room).bind(request.digest().0.as_slice()).bind(serde_json::to_string(&request)?)
@@ -221,10 +318,19 @@ impl Device {
             .find(|p| p.leaf == g.mls.own_leaf_index().u32())
             .context("missing grant signer")?;
         self.retained(by)?;
-        let key = Zeroizing::new(room.to_bytes());
+        let key = match r.purpose {
+            Purpose::Room => Zeroizing::new(room.to_bytes()),
+            Purpose::Evidence => review_key(room),
+        };
         let sealed = self
             .crypto
-            .hpke_seal(hpke(), &r.hpke, &scope(request), &[], key.as_slice())
+            .hpke_seal(
+                hpke(),
+                &r.hpke,
+                &scope(request, r.purpose),
+                &[],
+                key.as_slice(),
+            )
             .map_err(|_| anyhow!("restart key sealing failed"))?;
         let grant = RestartKeyGrant {
             request: request.digest(),
@@ -248,8 +354,60 @@ impl Device {
         self.expire_restart_keys()?;
         let now = self.now();
         let r = transition.recipient(request, &self.recipient(right)?, right, now)?;
+        ensure!(r.purpose == Purpose::Room, "wrong grant purpose");
+        let key = self.open_key(&r, request, signer, grant)?;
+        let room = RoomKey::from_bytes(*key);
+        ensure!(room.id() == r.group.room, "wrong granted key");
+        self.cancel_restart_key(request.digest())?;
+        Ok(room)
+    }
+
+    /// This path returns the old evidence only. Run Recovery::verify
+    /// against an independent anchor before requesting a room key.
+    pub fn open_restart_evidence<'a>(
+        &mut self,
+        checkpoint: &Checkpoint<'_>,
+        right: &Right<'_>,
+        request: &Signed<RestartKeyRequest>,
+        signer: &Admission,
+        grant: &Signed<RestartKeyGrant>,
+        pages: impl IntoIterator<Item = &'a [u8]>,
+    ) -> Result<Proof> {
+        self.expire_restart_keys()?;
+        let now = self.now();
+        let recipient = self.recipient(right)?;
+        let receipt = checkpoint.check(&recipient, right, now)?;
+        let r = request
+            .recipient(
+                &recipient,
+                &receipt.channel,
+                &receipt.attempt.group,
+                checkpoint.receipt.digest(),
+                now,
+            )
+            .filter(|r| r.purpose == Purpose::Evidence)
+            .context("invalid evidence request")?;
+        let start = checkpoint
+            .review
+            .request
+            .open(&checkpoint.review.starter.key)
+            .context("invalid restart request")?;
+        let key = self.open_key(&r, request, signer, grant)?;
+        let proof = Proof::open_evidence(&key, &start, pages)?;
+        self.cancel_restart_key(request.digest())?;
+        Ok(proof)
+    }
+
+    fn open_key(
+        &mut self,
+        r: &RestartKeyRequest,
+        request: &Signed<RestartKeyRequest>,
+        signer: &Admission,
+        grant: &Signed<RestartKeyGrant>,
+    ) -> Result<Zeroizing<[u8; 32]>> {
+        let now = self.now();
         let g = grant
-            .grant(signer, request, &r, now)
+            .grant(signer, request, r, now)
             .context("invalid private grant")?;
         let secret: Vec<u8> = block(
             sqlx::query_scalar(
@@ -265,13 +423,10 @@ impl Device {
         let cipher = HpkeCiphertext::tls_deserialize_exact(g.sealed_key)?;
         let key = Zeroizing::new(
             self.crypto
-                .hpke_open(hpke(), &cipher, &secret, &scope(request), &[])
+                .hpke_open(hpke(), &cipher, &secret, &scope(request, r.purpose), &[])
                 .map_err(|_| anyhow!("grant does not open"))?,
         );
-        let room = RoomKey::from_bytes(key.as_slice().try_into()?);
-        ensure!(room.id() == r.group.room, "wrong granted key");
-        self.cancel_restart_key(g.request)?;
-        Ok(room)
+        Ok(Zeroizing::new(key.as_slice().try_into()?))
     }
 
     pub fn cancel_restart_key(&mut self, request: Digest) -> Result<()> {

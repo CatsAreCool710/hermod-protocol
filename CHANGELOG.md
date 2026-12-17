@@ -4,6 +4,8 @@ What changed in each release of the Hermod protocol, the wire protocol and end-t
 
 ## [0.1.0] Unreleased
 
+- Let an offline device verify a private restart through a separate evidence grant before requesting the room key.
+
 - Recheck restart evidence on the stored public tree with the same OpenMLS checks as a recovering member.
 
 - End a suspended Owner's private channels on final account closure. Apply ordinary succession after a release or expiry.

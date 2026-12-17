@@ -201,6 +201,7 @@ fn a_restart_extends_the_independent_anchor_and_changes_group() {
 fn grants_expire_with_their_request_and_bind_the_new_group_and_recipient() {
     let device = Device::from(&leaf(1));
     let request = RestartKeyRequest {
+        purpose: Purpose::Room,
         channel: channel(),
         group: at().group,
         receipt: digest(3),
@@ -242,6 +243,10 @@ fn grants_expire_with_their_request_and_bind_the_new_group_and_recipient() {
     assert_eq!(reply.grant(&leaf(2), &signed, &request, 11), Some(grant));
     assert!(reply.grant(&leaf(3), &signed, &request, 11).is_none());
     let mut changed = request.clone();
+    changed.purpose = Purpose::Evidence;
+    let review = Signed::sign(&changed, &key(1)).unwrap();
+    assert!(reply.grant(&leaf(2), &review, &changed, 11).is_none());
+    changed.purpose = Purpose::Room;
     changed.challenge = Id::fresh();
     let fresh = Signed::sign(&changed, &key(1)).unwrap();
     assert!(reply.grant(&leaf(2), &fresh, &changed, 11).is_none());

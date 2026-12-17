@@ -242,6 +242,19 @@ pub enum Request {
     RestartResult {
         attempt: Attempt,
     },
+    /// A continuing device may still be bound in the previous room.
+    /// Resolve only the exact creation and predecessor group.
+    RestartFollow {
+        channel: crate::binding::Channel,
+        previous: crate::binding::Group,
+    },
+    RestartProof {
+        attempt: Attempt,
+    },
+    NextRestartKey {
+        position: Position,
+        after: Option<Digest>,
+    },
     ApproveRestart {
         approval: crate::restart::approval::Approval,
     },
@@ -356,8 +369,14 @@ pub enum Event {
         receipt: Signed<Restarted>,
         approval: Option<crate::restart::approval::Approval>,
     },
+    RestartProof {
+        headers: Box<crate::restart::RestartHeaders>,
+        recipient: Signed<crate::restart::Place>,
+    },
     RestartKeyRequested {
         request: Signed<RestartKeyRequest>,
+        recipient: crate::restart::Device,
+        place: Signed<crate::restart::Place>,
     },
     RestartKeyGranted {
         grant: Signed<RestartKeyGrant>,

@@ -305,6 +305,21 @@ impl Coverage {
         &self.position
     }
 
+    /// Persist the exclusion scope checked by OpenMLS before the old
+    /// tree goes away. A device exclusion covers either key or local id.
+    pub fn exclusions(&self) -> impl Iterator<Item = (&Device, Scope)> {
+        self.devices.iter().map(|d| {
+            (
+                d,
+                if self.accounts.contains(&d.account) {
+                    Scope::Account
+                } else {
+                    Scope::Device
+                },
+            )
+        })
+    }
+
     /// The device and place are independently verified against current
     /// authority, directory, standing and bans. Preserve all restrictions.
     pub fn allows(
@@ -478,10 +493,35 @@ impl Statement for Restarted {
 
 pub const GRANT_SECONDS: i64 = 7 * 86400;
 
+/// Signed headers for the original transition. Fetch separately from
+/// the receipt and from the bound, sealed evidence pages. Never include
+/// the clear starting export, room secret or a history hand-off.
+#[derive(derive_more::Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[debug("RestartHeaders(<redacted>)")]
+pub struct RestartHeaders {
+    pub state: Signed<RestartState>,
+    pub request: Signed<StartOver>,
+    pub head: Signed<Head>,
+    pub starter: Device,
+    pub place: Signed<Place>,
+}
+
+/// An offline reviewer first obtains only the key for the retained
+/// verification bundle. A separate fresh recipient is required for
+/// access to the room itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Purpose {
+    Evidence,
+    Room,
+}
+
 #[derive(derive_more::Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[debug("RestartKeyRequest(<redacted>)")]
 #[serde(deny_unknown_fields)]
 pub struct RestartKeyRequest {
+    pub purpose: Purpose,
     pub channel: Channel,
     pub group: Group,
     pub receipt: Digest,
