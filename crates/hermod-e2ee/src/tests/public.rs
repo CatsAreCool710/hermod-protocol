@@ -56,6 +56,9 @@ impl Hub {
         }
     }
     async fn create(kim: &mut Device) -> Self {
+        Self::create_in(kim, &lobby()).await
+    }
+    async fn create_in(kim: &mut Device, room: &crate::RoomKey) -> Self {
         let mut db = SqliteConnection::connect("sqlite::memory:").await.unwrap();
         Storage::new(&mut db).run_migrations().unwrap();
         let signer = hermod_proposer::Proposer::generate(&Storage::new(&mut db)).unwrap();
@@ -72,7 +75,7 @@ impl Hub {
             key: signer.public().try_into().unwrap(),
         };
         let at = Position {
-            group: kim.fresh_group(&lobby(), 1).unwrap(),
+            group: kim.fresh_group(room, 1).unwrap(),
             epoch: 0,
             revision: 1,
             control_revision: 1,
@@ -90,7 +93,7 @@ impl Hub {
             tree: vec![],
             info: vec![],
         };
-        let draft = kim.start_group(&lobby(), &hub.base(), &e).unwrap();
+        let draft = kim.start_group(room, &hub.base(), &e).unwrap();
         hub.accept(kim, &draft, None);
         hub
     }
@@ -502,3 +505,5 @@ async fn replay_needs_the_original_proposal_and_a_removed_device_keeps_its_own_a
     }
     bo.close().await.unwrap();
 }
+
+mod restart;

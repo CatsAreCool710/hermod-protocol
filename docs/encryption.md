@@ -414,6 +414,15 @@ cannot derive the new epoch secrets. Record its own pre-removal
 admission and any unanswered evidence checks before retiring its
 signer. Reopening the device store preserves these disputes.
 
+### Checking every exclusion
+
+A replacement phone opens the old sealed GroupInfo locally and
+uses a disposable OpenMLS public group to verify the snapshot.
+It checks the trusted member head, logged proposer, every occupied
+place and every external Remove. Missing evidence stops recovery.
+The new group begins with one authorized device. No old path secret,
+history key or old member signer is used to create it.
+
 ### Who may take whom out
 
 MLS lets any member propose and commit a removal. Hermod limits what

@@ -12,6 +12,8 @@ Start each server with an empty database and log in again from each app, so that
 
 ### Versions and connections
 
+- Verify all-target recovery against the frozen public tree and bind a fresh creation to the prior signed head and restart evidence.
+
 - Verify delivered commits against both public and member state. Keep unresolved removal evidence across eviction and restart.
 
 - Bind a sealed external self-join to a verified snapshot and keep the accepted place until its replacement wins.

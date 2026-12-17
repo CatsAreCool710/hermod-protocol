@@ -1,6 +1,7 @@
 //! OpenMLS public checks common to hosts and members. This crate
 //! neither creates member secrets nor holds a proposal signing key.
 
+pub mod coverage;
 pub mod intake;
 pub mod observer;
 pub mod policy;

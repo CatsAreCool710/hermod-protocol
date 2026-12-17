@@ -196,6 +196,7 @@ impl Device {
             actor: &actor,
             auth,
             replacement: None,
+            restart: None,
         };
         let mut draft = build.finish(&self.device_key, stage.group_context(), objects)?;
         draft.parked = parked;

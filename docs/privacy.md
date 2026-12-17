@@ -94,6 +94,15 @@ the signed handshake, the acting member and the proposing server.
 These records stay local until judged or the room is erased. Overflow
 sets an explicit audit gap.
 
+## Reviewing a restart
+
+The new group has fresh secrets. In a private channel the starter
+generates a fresh room key. The host retains a minimal transition
+receipt and temporary encrypted review pages. These contain the
+prior public tree, signed evidence and still-sealed GroupInfo.
+A reviewer needs independent continuity evidence. The former group
+gets no new room key.
+
 ## What staff can see
 
 Staff tools list hosted public channels only. An invite-only channel

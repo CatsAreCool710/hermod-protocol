@@ -162,7 +162,7 @@ impl Observer {
         Ok(observer)
     }
 
-    fn view<'a>(&'a self, current: &Current<'a>) -> Result<View<'a>> {
+    pub fn view<'a>(&'a self, current: &Current<'a>) -> Result<View<'a>> {
         View::check(&self.0, current.at, current.installed, current.occupied)
     }
 

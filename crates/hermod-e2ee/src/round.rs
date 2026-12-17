@@ -23,6 +23,7 @@ use hermod_proto::{
 };
 use openmls::prelude::tls_codec::Serialize as _;
 mod joining;
+pub mod restart;
 pub use joining::{Join, Snapshot};
 use openmls::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -52,6 +53,10 @@ pub struct Draft {
 }
 
 impl Draft {
+    /// The authenticated body only. No key-store record or signer.
+    pub fn change(&self) -> Result<Change> {
+        Ok(serde_json::from_slice(&self.body)?)
+    }
     pub fn attempt(&self) -> &Attempt {
         &self.commit.attempt
     }
@@ -70,6 +75,13 @@ impl Draft {
             .find(|b| b.kind == kind)
             .map(|b| b.data.as_slice())
     }
+    pub fn restart_pages(&self) -> impl Iterator<Item = &[u8]> {
+        self.objects
+            .iter()
+            .filter(|b| b.kind == Object::RestartEvidence)
+            .map(|b| b.data.as_slice())
+    }
+
     pub fn parts(&self) -> impl Iterator<Item = Part> + '_ {
         self.commit
             .objects
@@ -160,6 +172,7 @@ struct Build<'a> {
     actor: &'a Admission,
     auth: Authenticated,
     replacement: Option<&'a Proposer>,
+    restart: Option<&'a restart::Start<'a>>,
 }
 
 impl Build<'_> {
@@ -167,26 +180,29 @@ impl Build<'_> {
         &self,
         signer: &ed25519_dalek::SigningKey,
         ctx: &GroupContext,
-        objects: Vec<Bytes>,
+        mut objects: Vec<Bytes>,
     ) -> Result<Draft> {
         let attempt = &self.auth.attempt;
+        let previous = if let Some(start) = self.restart {
+            objects.extend(start.sealed(attempt)?);
+            Some((start.anchor(), start.frozen.anchor))
+        } else {
+            self.base.previous
+        };
         let wire = objects
             .iter()
             .find(|b| b.kind == Object::Commit)
             .context("missing commit")?;
         let h = head(
             self.base.channel,
-            self.base.previous.map(|p| p.0),
+            previous.map(|p| p.0),
             attempt,
             self.actor,
             ctx,
             &wire.data,
         )?;
         let signed = Signed::sign(&h, signer).context("cannot sign group head")?;
-        ensure!(
-            signed.follows(&h, self.base.previous),
-            "invalid head transition"
-        );
+        ensure!(signed.follows(&h, previous), "invalid head transition");
         let manifests = objects
             .iter()
             .map(|b| {
@@ -199,10 +215,15 @@ impl Build<'_> {
             objects: manifests,
         };
         ensure!(commit.valid(), "incomplete submission");
-        let body = serde_json::to_vec(&Change::Advance {
-            commit: commit.clone(),
-            head: signed.clone(),
-        })?;
+        let change = if let Some(start) = self.restart {
+            start.change(signer, self.actor, commit.clone(), signed.clone())?
+        } else {
+            Change::Advance {
+                commit: commit.clone(),
+                head: signed.clone(),
+            }
+        };
+        let body = serde_json::to_vec(&change)?;
         Ok(Draft {
             commit,
             head: signed,
@@ -373,6 +394,16 @@ impl Device {
         base: &Base<'_>,
         enrollment: &Enrollment,
     ) -> Result<Draft> {
+        self.create_group(room, base, enrollment, None)
+    }
+
+    fn create_group(
+        &mut self,
+        room: &RoomKey,
+        base: &Base<'_>,
+        enrollment: &Enrollment,
+        restart: Option<&restart::Start<'_>>,
+    ) -> Result<Draft> {
         let at = base.at;
         let id = GroupId::from_slice(&at.group.group);
         let key = base.installed.context("missing current proposer")?;
@@ -393,10 +424,14 @@ impl Device {
         let build = Build {
             base,
             actor: &actor,
-            auth: Authenticated {
-                attempt: base.attempt(Operation::Create),
-                content: Content::Create,
+            auth: match restart {
+                Some(start) => start.auth(base),
+                None => Authenticated {
+                    attempt: base.attempt(Operation::Create),
+                    content: Content::Create,
+                },
             },
+            restart,
             replacement: None,
         };
         let mut tx = block(self.conn.begin())?;
@@ -414,6 +449,9 @@ impl Device {
         )?;
         let draft = build.stage(&self.device_key, enrollment, room, &mut group, &provider)?;
         enrollment.retain(&mut tx, &actor)?;
+        if let Some(start) = restart {
+            start.save(&mut tx, draft.attempt())?;
+        }
         draft.save(&mut tx)?;
         block(tx.commit())?;
         self.groups.remove(&at.group.room);
@@ -441,6 +479,7 @@ impl Device {
                     attempt: base.attempt(operation),
                     content,
                 },
+                restart: None,
                 replacement: Some(key),
             },
         )
@@ -461,6 +500,7 @@ impl Device {
                     attempt: base.attempt(Operation::Renew),
                     content: Content::Renew,
                 },
+                restart: None,
                 replacement: None,
             },
         )
@@ -506,6 +546,7 @@ impl Device {
                     attempt: base.attempt(Operation::Remove),
                     content: Content::Remove { backing },
                 },
+                restart: None,
                 replacement: None,
             },
         )
@@ -596,6 +637,9 @@ impl Device {
                 }
                 _ => bail!("unexpected tentative operation"),
             }
+        }
+        if !accepted && draft.attempt().operation == Operation::StartOver {
+            restart::discard(&mut tx, draft.attempt())?;
         }
         block(
             sqlx::query("DELETE FROM hermod_device WHERE key=?")

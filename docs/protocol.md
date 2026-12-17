@@ -1649,6 +1649,17 @@ For an allowed removal, compare the exact signed evidence and audit
 each pre-change admission, including the receiver's own. A dispute
 is recorded before the merge.
 
+## A new group when every occupied leaf is due
+
+Freeze one snapshot and both revisions. Verify an independently
+trusted prior head and every signed Remove for that public tree.
+Match all current admissions and causes, including later batches.
+A single non-target rules out recovery. Check the continuing right,
+signed list and exclusion scope of the acting device. Bind the old
+head and frozen manifest in the new creator's immediate self-update.
+The signed request covers every sealed review page in order. Each
+page has a distinct digest and its own 4 MiB ceiling.
+
 ## Versioning
 
 `PROTOCOL_VERSION` goes up whenever the wire format changes

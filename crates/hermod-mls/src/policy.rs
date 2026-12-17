@@ -47,10 +47,10 @@ fn matches_leaf(a: &Admission, leaf: &LeafNode) -> bool {
 /// A pre-change tree checked against the exact occupied admissions.
 /// None for the installed key is permitted only for adoption.
 pub struct View<'a> {
-    group: &'a PublicGroup,
-    at: &'a Position,
-    installed: Option<&'a Proposer>,
-    places: HashMap<u32, &'a Admission>,
+    pub(crate) group: &'a PublicGroup,
+    pub(crate) at: &'a Position,
+    pub(crate) installed: Option<&'a Proposer>,
+    pub(crate) places: HashMap<u32, &'a Admission>,
 }
 
 impl<'a> View<'a> {

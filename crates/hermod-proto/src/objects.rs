@@ -221,18 +221,20 @@ impl Commit {
             Operation::Repair => &[SealedInfo],
             Operation::Control => return false,
         };
-        let extra = usize::from(self.attempt.operation == Operation::StartOver);
-        if self.objects.len() != required.len() + extra {
-            return false;
-        }
+        let restart = self.attempt.operation == Operation::StartOver;
         let mut seen = std::collections::HashSet::new();
+        let mut pages = std::collections::HashSet::new();
         self.objects.iter().all(|m| {
             m.scope == self.attempt
                 && m.transfer == Transfer::Submit
                 && m.valid()
-                && (required.contains(&m.object) || (extra == 1 && m.object == RestartEvidence))
-                && seen.insert(m.object)
-        })
+                && if m.object == Object::RestartEvidence {
+                    restart && pages.insert(m.digest)
+                } else {
+                    required.contains(&m.object) && seen.insert(m.object)
+                }
+        }) && seen.len() == required.len()
+            && (restart != pages.is_empty())
     }
 }
 
@@ -289,6 +291,20 @@ mod tests {
                     .collect(),
             };
             assert!(commit.valid());
+            if op == Operation::StartOver {
+                let extra = Manifest::describe(
+                    a.clone(),
+                    Transfer::Submit,
+                    Object::RestartEvidence,
+                    b"second",
+                )
+                .unwrap();
+                commit.objects.push(extra.clone());
+                assert!(commit.valid());
+                commit.objects.push(extra);
+                assert!(!commit.valid());
+                commit.objects.pop();
+            }
             commit.objects[0].scope.revision += 1;
             assert!(!commit.valid());
             commit.objects[0].scope.revision -= 1;
