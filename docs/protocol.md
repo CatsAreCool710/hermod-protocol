@@ -1492,6 +1492,17 @@ verified former public name with its `PublicDeletion` receipt or release
 one existing block. `FinalClosure` requires an Admin, the exact account
 incarnation and explicit confirmation. Disable remains reversible.
 
+Send `ReviewClosure` for one account with a fresh operation id.
+Only the requesting login gets `ClosureReview`. The opaque subject
+binds that operation, the authenticated staff login, the current
+target account lifetime and identity on this server. The answer
+contains no keys, channel names or ownership counts. Explain that
+channels without a continuing Owner or accepted successor will end
+for everyone. On confirmation echo the name, operation and subject
+in `FinalClosure`. Recheck rank, login and lifetime in the write.
+An exact retry returns the recorded result. A changed request with
+the same operation id cannot close a second account.
+
 ## Control message routing
 
 Account control requests and replies end at the authenticated home.

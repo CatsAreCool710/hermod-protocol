@@ -12,6 +12,8 @@ Start each server with an empty database and log in again from each app, so that
 
 ### Versions and connections
 
+- Review final account closure through an opaque confirmation for one staff login and one account lifetime. Keep identity keys and channel details out of the review.
+
 - Require verified inheritance before using a successor's authority. Continue enforcing the original signed policy until the effective Owner signs the next roster and unchanged rules.
 
 - Bind each ownership change after a final closure to its predecessor, accepted designation and exact account event. An unresolved place cannot transfer or end a channel.

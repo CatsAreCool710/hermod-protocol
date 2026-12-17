@@ -2617,6 +2617,13 @@ pub enum ServerMessage {
     CaseDetail {
         detail: Box<CaseDetail>,
     },
+    /// Addressed only to the staff login that requested confirmation.
+    /// The opaque binding discloses no channel or identity information.
+    ClosureReview {
+        name: String,
+        operation: binding::Id,
+        subject: record::Digest,
+    },
     /// Public channels hosted here, answer to
     /// [`AdminRequest::PublicChannels`].
     ServerChannels {
@@ -3184,6 +3191,7 @@ impl std::fmt::Debug for ServerMessage {
                 .finish(),
             ServerMessage::PublicDeletion { .. } => f.write_str("PublicDeletion"),
             ServerMessage::CaseDetail { .. } => f.write_str("CaseDetail"),
+            ServerMessage::ClosureReview { .. } => f.write_str("ClosureReview"),
             ServerMessage::ServerChannels { channels } => f
                 .debug_struct("ServerChannels")
                 .field("channels", channels)
@@ -4913,10 +4921,16 @@ pub enum AdminRequest {
     Enable {
         name: String,
     },
-    /// Separate, irreversible action after review. A stale account
-    /// incarnation cannot close a later account under the same name.
+    /// Check rank and prepare an operation for one current account.
+    ReviewClosure {
+        name: String,
+        operation: binding::Id,
+    },
+    /// Separate, irreversible action after review. Echo the exact
+    /// subject from this login. A reused name cannot retarget it.
     FinalClosure {
-        subject: binding::Account,
+        name: String,
+        subject: record::Digest,
         operation: binding::Id,
         confirmed: bool,
     },
@@ -5379,6 +5393,7 @@ impl AdminRequest {
             | AdminRequest::Reject { .. }
             | AdminRequest::ApproveBot { .. }
             | AdminRequest::RejectBot { .. }
+            | AdminRequest::ReviewClosure { .. }
             | AdminRequest::FinalClosure { .. }
             | AdminRequest::Disable { .. }
             | AdminRequest::Enable { .. }
@@ -8023,6 +8038,44 @@ mod tests {
             !serde_json::to_string(&channel)
                 .unwrap()
                 .contains("suspended")
+        );
+    }
+
+    #[test]
+    fn final_closure_reviews_are_private_to_the_requesting_admin() {
+        let name = String::from("Kim");
+        let operation = binding::Id::fresh();
+        let subject = record::Digest::of("test account review", &[&operation.0]);
+        for action in [
+            AdminRequest::ReviewClosure {
+                name: name.clone(),
+                operation,
+            },
+            AdminRequest::FinalClosure {
+                name: name.clone(),
+                operation,
+                subject,
+                confirmed: true,
+            },
+        ] {
+            assert_eq!(action.needs(), ServerRole::Admin);
+            let wire = serde_json::to_vec(&action).unwrap();
+            assert_eq!(
+                serde_json::from_slice::<AdminRequest>(&wire).unwrap(),
+                action
+            );
+        }
+        let reply = ServerMessage::ClosureReview {
+            name,
+            operation,
+            subject,
+        };
+        let wire = serde_json::to_value(&reply).unwrap();
+        assert!(wire.get("identity").is_none() && wire.get("incarnation").is_none());
+        assert_eq!(format!("{reply:?}"), "ClosureReview");
+        assert_eq!(
+            serde_json::from_value::<ServerMessage>(wire).unwrap(),
+            reply
         );
     }
 
