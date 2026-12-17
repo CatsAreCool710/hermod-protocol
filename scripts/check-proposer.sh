@@ -31,6 +31,6 @@ fi
 for method in add sign; do
     printf '%s\n' "$diagnostics" | grep -F "error[E0599]: no method named \`$method\` found for reference \`&Proposer\`" >/dev/null || failed
 done
-printf '%s\n' "$diagnostics" | grep -F 'error[E0616]: field `0` of struct `Proposer` is private' >/dev/null || failed
+printf '%s\n' "$diagnostics" | grep -F "error[E0616]: field \`0\` of struct \`Proposer\` is private" >/dev/null || failed
 printf '%s\n' "$diagnostics" | grep -F 'due to 3 previous errors' >/dev/null || failed
 echo "Proposer checks passed. Only Remove compiled through the host API."
