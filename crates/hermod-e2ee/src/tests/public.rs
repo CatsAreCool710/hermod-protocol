@@ -627,6 +627,7 @@ async fn replay_needs_the_original_proposal_and_a_removed_device_keeps_its_own_a
     bo.close().await.unwrap();
 }
 
+mod guests;
 mod restart;
 
 mod traffic;

@@ -185,6 +185,8 @@ impl Build<'_> {
         signer: &ed25519_dalek::SigningKey,
         ctx: &GroupContext,
         mut objects: Vec<Bytes>,
+        room: &RoomKey,
+        guest_note: Option<&hermod_proto::JoinNote>,
     ) -> Result<Draft> {
         let attempt = &self.auth.attempt;
         let previous = if let Some(start) = self.restart {
@@ -208,6 +210,23 @@ impl Build<'_> {
         )?;
         let signed = Signed::sign(&h, signer).context("cannot sign group head")?;
         ensure!(signed.follows(&h, previous), "invalid head transition");
+        let guest = if let Some(note) = guest_note {
+            let link = hermod_proto::guest::Link {
+                channel: h.channel.clone(),
+                place: h.actor.clone(),
+                head: signed.digest(),
+                terms: hermod_proto::guest::Link::terms(note).context("invalid guest terms")?,
+                sealed: room.seal_guest(&signed.digest(), note)?,
+            };
+            let proof = Signed::sign(&link, signer).context("oversized guest proof")?;
+            ensure!(
+                proof.for_head(&signed, &h).is_some(),
+                "invalid guest admission"
+            );
+            Some(proof)
+        } else {
+            None
+        };
         let manifests = objects
             .iter()
             .map(|b| {
@@ -221,11 +240,12 @@ impl Build<'_> {
         };
         ensure!(commit.valid(), "incomplete submission");
         let change = if let Some(start) = self.restart {
-            start.change(signer, self.actor, commit.clone(), signed.clone())?
+            start.change(signer, self.actor, commit.clone(), signed.clone(), guest)?
         } else {
             Change::Advance {
                 commit: commit.clone(),
                 head: signed.clone(),
+                guest,
             }
         };
         let body = serde_json::to_vec(&change)?;
@@ -357,7 +377,13 @@ impl Build<'_> {
             kind: Object::SealedInfo,
             data: room.wrap_info(stage.epoch().as_u64(), &info),
         });
-        self.finish(device_key, stage.group_context(), objects)
+        self.finish(
+            device_key,
+            stage.group_context(),
+            objects,
+            room,
+            enrollment.guest.as_ref(),
+        )
     }
 }
 
@@ -708,7 +734,7 @@ impl Device {
             let Some(transition) = transition else {
                 return Ok(false);
             };
-            let Change::StartOver { request, head } = draft.change()? else {
+            let Change::StartOver { request, head, .. } = draft.change()? else {
                 bail!("missing private restart");
             };
             ensure!(

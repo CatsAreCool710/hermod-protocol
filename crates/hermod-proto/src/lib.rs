@@ -67,6 +67,7 @@ pub mod binding;
 pub mod control;
 pub mod due;
 pub mod federation;
+pub mod guest;
 pub mod handoff;
 pub mod keylog;
 pub mod keys;
@@ -780,8 +781,8 @@ pub const MOST_GUEST_SECONDS: u32 = 30 * 86_400;
 pub const GUEST_ACCEPT_SKEW: u64 = 300;
 /// Seconds after a guest pass ended during which a member's device
 /// still takes the guest out of the group when the channel's server
-/// says the pass ended ([`due::Due::GuestEnded`]). Later than this, an
-/// old signature does nothing: the account may have joined again since.
+/// says the pass ended ([`due::Due::GuestEnded`]). After that a bare
+/// acceptance expires. See [`guest::History`] for an exact admission.
 pub const GUEST_ENDED_SECONDS: u64 = 86_400;
 
 /// A join ticket: what lets one more account into an invite-only

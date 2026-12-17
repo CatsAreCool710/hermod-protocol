@@ -50,6 +50,7 @@ impl Saved {
 
 /// Ephemeral access to one signer. Never expose a raw signing operation.
 pub struct Enrollment {
+    pub(crate) guest: Option<hermod_proto::JoinNote>,
     pub(crate) signer: SignatureKeyPair,
     pub(crate) credential: CredentialWithKey,
     account: Account,
@@ -57,6 +58,17 @@ pub struct Enrollment {
 }
 
 impl Enrollment {
+    /// Carry the original signed pass across a private move or restart.
+    /// The ordinary join note can then present the separate move pass.
+    pub fn carry_guest(&mut self, note: hermod_proto::JoinNote) -> Result<()> {
+        ensure!(
+            hermod_proto::guest::Link::terms(&note).is_some(),
+            "missing guest terms"
+        );
+        self.guest = Some(note);
+        Ok(())
+    }
+
     pub fn admission(&self, leaf: u32, admitted: Option<u64>) -> Result<Admission> {
         let m: Membership =
             serde_json::from_slice(self.credential.credential.serialized_content())?;
@@ -136,6 +148,7 @@ impl Device {
         );
         let (signer, credential) = self.membership(&group.room)?;
         Ok(Enrollment {
+            guest: None,
             signer,
             credential,
             account: account.clone(),
@@ -195,6 +208,7 @@ impl Device {
             signature_key: signer.public().into(),
         };
         Ok(Enrollment {
+            guest: None,
             signer,
             credential,
             account: a.account.clone(),
@@ -339,6 +353,7 @@ pub(crate) fn retain_existing(
     )
     .context("membership signer unavailable")?;
     let e = Enrollment {
+        guest: None,
         signer,
         credential,
         account: a.account.clone(),

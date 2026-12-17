@@ -191,6 +191,7 @@ impl Start<'_> {
         actor: &Admission,
         create: Commit,
         head: Signed<Head>,
+        guest: Option<Signed<hermod_proto::guest::Link>>,
     ) -> Result<Change> {
         let device = Recipient::from(actor);
         let value = StartOver {
@@ -214,7 +215,11 @@ impl Start<'_> {
                 .is_some(),
             "invalid restart request"
         );
-        Ok(Change::StartOver { request, head })
+        Ok(Change::StartOver {
+            request,
+            head,
+            guest,
+        })
     }
     pub(super) fn save(&self, conn: &mut SqliteConnection, attempt: &Attempt) -> Result<()> {
         let key = Zeroizing::new(hermod_proto::to_b64(&self.room.to_bytes()));

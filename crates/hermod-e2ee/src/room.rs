@@ -121,6 +121,48 @@ impl RoomKey {
             .then_some(key)
     }
 
+    pub(crate) fn seal_guest(
+        &self,
+        head: &hermod_proto::record::Digest,
+        note: &hermod_proto::JoinNote,
+    ) -> anyhow::Result<Vec<u8>> {
+        let bytes = note.to_bytes();
+        anyhow::ensure!(
+            self.private() && bytes.len() <= hermod_proto::MAX_JOIN_NOTE,
+            "invalid guest pass"
+        );
+        let aad = hermod_proto::keys::signed("room guest admission", &[&head.0]);
+        let padded = pad_group_message(&bytes, hermod_proto::proposed::SEALED_JOIN_NOTE);
+        Ok(seal(&self.part(WRAP_LABEL), &aad, &padded))
+    }
+
+    /// Use the verified admission at the action epoch. A later clock
+    /// cannot substitute for the evidence the device is missing.
+    pub fn guest_ended(
+        &self,
+        cause: &hermod_proto::proposed::Cause,
+        history: &hermod_proto::guest::History<'_>,
+        now: u64,
+    ) -> bool {
+        let hermod_proto::proposed::Cause::GuestEnded { admission, .. } = cause else {
+            return false;
+        };
+        let Some(link) = admission.open(&history.place.device_key) else {
+            return false;
+        };
+        if !self.private()
+            || self.id() != history.place.group.room
+            || link.sealed.len() != hermod_proto::proposed::SEALED_JOIN_NOTE
+        {
+            return false;
+        }
+        let aad = hermod_proto::keys::signed("room guest admission", &[&history.head.0]);
+        let Ok(bytes) = open(&self.part(WRAP_LABEL), &aad, &link.sealed).and_then(unpadded) else {
+            return false;
+        };
+        cause.covers_guest(history, &hermod_proto::JoinNote::from_bytes(&bytes), now)
+    }
+
     /// Keep signed invitation labels and acceptances under a separate
     /// purpose. The exact sealed note is authenticated in the MLS commit.
     pub fn seal_join_note(

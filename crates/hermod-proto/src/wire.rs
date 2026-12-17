@@ -77,6 +77,7 @@ pub enum Change {
     Advance {
         commit: Commit,
         head: Signed<Head>,
+        guest: Option<Signed<crate::guest::Link>>,
     },
     Repair {
         snapshot: Id,
@@ -87,6 +88,7 @@ pub enum Change {
     StartOver {
         request: Signed<StartOver>,
         head: Signed<Head>,
+        guest: Option<Signed<crate::guest::Link>>,
     },
     Owner {
         request: Signed<OwnerChange>,
@@ -117,9 +119,12 @@ impl Mutation {
         }
         let change: Change = serde_json::from_slice(&self.body).ok()?;
         let key = &session.binding().membership.cert.key;
-        let checks = |head: &Signed<Head>| {
+        let checks = |head: &Signed<Head>, guest: &Option<Signed<crate::guest::Link>>| {
             head.open(key).is_some_and(|h| {
                 h.attempt == *a
+                    && guest
+                        .as_ref()
+                        .is_none_or(|link| link.for_head(head, &h).is_some())
                     && h.actor.account == session.binding().challenge.account
                     && h.actor.device == session.binding().membership.cert.device
                     && h.actor.device_key.as_slice() == key
@@ -127,23 +132,31 @@ impl Mutation {
             })
         };
         let valid = match &change {
-            Change::Advance { commit, head } => {
+            Change::Advance {
+                commit,
+                head,
+                guest,
+            } => {
                 !matches!(
                     a.operation,
                     Operation::Control | Operation::Repair | Operation::StartOver
                 ) && commit.attempt == *a
                     && commit.valid()
-                    && checks(head)
+                    && checks(head, guest)
             }
             Change::Repair { commit, .. } => {
                 a.operation == Operation::Repair && commit.attempt == *a && commit.valid()
             }
-            Change::StartOver { request, head } => {
+            Change::StartOver {
+                request,
+                head,
+                guest,
+            } => {
                 a.operation == Operation::StartOver
                     && request
                         .open(key)
                         .is_some_and(|s| s.create.attempt == *a && s.create.valid())
-                    && checks(head)
+                    && checks(head, guest)
             }
             Change::Owner { .. }
             | Change::TransferComplete { .. }

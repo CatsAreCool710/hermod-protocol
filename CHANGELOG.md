@@ -4,6 +4,8 @@ What changed in each release of the Hermod protocol, the wire protocol and end-t
 
 ## [0.1.0] Unreleased
 
+- Verify an expired guest pass after a long outage against the exact signed admission. Keep the one-day limit on a bare acceptance.
+
 - Let an offline device verify a private restart through a separate evidence grant before requesting the room key.
 
 - Recheck restart evidence on the stored public tree with the same OpenMLS checks as a recovering member.

@@ -1147,9 +1147,8 @@ most 30 days. Whoever joins with it is a member for that long, counted
 from the moment of joining. The server that hosts the channel keeps the
 end with the membership, and tells the room who is a guest until when
 (`passes`). At the end it puts the guest's connections out
-(`guest_ended`), forgets the membership, and asks one member's device to
-take the guest out of the encrypted group (a `guest_ended` due, with the
-guest's signature). The account then opens the channel only with a new
+(`guest_ended`), saves the evidence with the hold, and proposes a
+Remove for each occupied guest admission. The account then opens the channel only with a new
 ticket. An Admin or Owner of the channel can make a guest a member whose
 time does not end, with a signature the server checks (`keep_guest`).
 
@@ -1160,7 +1159,10 @@ ticket (`accept` in `open`): this account joins this room as a guest for
 this many seconds from now, with the ticket of this hash. The server
 takes a guest only with that signature, and checks it against the key
 the account publishes. It keeps the signature with the membership, and
-hands it to the channel's members, with `passes` and again with the due.
+hands it to the channel's members with `passes`. The guest device signs
+a link between the accepted group head, the occupied admission, the
+signed terms and a padded copy sealed under the room key. A private
+move or restart uses a fresh seal for the original signed terms.
 
 The device the server asks takes the ended guest out of the encrypted
 group, so the guest's devices get no key for what is said afterward,
@@ -1170,9 +1172,13 @@ guest's own signature, not on the server's word. It counts only if:
 - The signature checks out against the guest's identity key as the
   device knows it, from the directory or from the contact's pinned
   keys.
-- By the device's own clock, the time signed for is over, and has not
-  been over for more than a day. After a day an old signature does
-  nothing: the account may have joined again with another ticket.
+- The pass has ended by the checking device's own clock, with five
+  minutes of skew. A bare acceptance counts for at most one day.
+  Later checks require the guest device's signature, the exact
+  authenticated admission head, the original authorized issuer and
+  proof of the same continuing terms. A rejoin, renewal, gap or
+  conflict prevents using the old proof. Replay uses the verified
+  action history, even when the device has been offline for days.
 - The channel's signed rules do not say that an Admin made the guest a
   member since (`kept` in the rules). An Admin's device adds the account
   there, with the time, when it keeps a guest. An entry stays for as

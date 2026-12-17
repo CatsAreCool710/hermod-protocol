@@ -198,7 +198,23 @@ impl Device {
             replacement: None,
             restart: None,
         };
-        let mut draft = build.finish(&self.device_key, stage.group_context(), objects)?;
+        let note = hermod_proto::JoinNote::from_bytes(join.note);
+        let guest = if note.accept.as_ref().is_some_and(|a| a.is_guest()) {
+            ensure!(
+                enrollment.guest.as_ref().is_none_or(|g| g == &note),
+                "conflicting guest terms"
+            );
+            Some(&note)
+        } else {
+            enrollment.guest.as_ref()
+        };
+        let mut draft = build.finish(
+            &self.device_key,
+            stage.group_context(),
+            objects,
+            room,
+            guest,
+        )?;
         draft.parked = parked;
         draft.replaced = replaced.cloned();
         if replaced.is_none() {

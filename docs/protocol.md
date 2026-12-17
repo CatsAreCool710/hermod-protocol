@@ -1094,15 +1094,22 @@ changes. Each guest has `address`, `until` (the end by the server's
 clock) and `accept`.
 
 When a pass ends the server puts the guest's connections out with
-`guest_ended` (`room`), forgets the membership, and sends the room a
-`guest_ended` due with the `account` and `accept`, what it signed. A
+`guest_ended` (`room`) and records the cause before releasing the
+place. The `guest` field on an advance or restart carries the guest
+device's signed link to the admitted leaf and head, a commitment to
+all three signatures, and the padded, room-sealed original join note.
+The Remove backing carries this link with the original authority. A
 member's device takes a guest out of the encrypted group only if all
 of this holds:
 
 - `accept` has the guest's signature, and it checks out against the
   guest's identity key as the device knows it.
-- By the device's own clock the pass is over, and has not been over for
-  more than a day.
+- The pass has ended by the device's clock with 300 seconds of skew.
+  A bare acceptance expires after 86,400 seconds. Later removal needs
+  the exact signed admission, verified ticket and issuer at issue,
+  matching account lifetime and uninterrupted guest terms through
+  every move or restart. Missing, conflicting or superseding evidence
+  blocks the old removal. Replay checks the facts at the action.
 - The channel's signed rules do not list the account under `kept` with
   a time at or after the signature's.
 - The account is not on the channel's staff, and is not the device's

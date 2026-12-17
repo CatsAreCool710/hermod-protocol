@@ -128,8 +128,7 @@ pub enum Cause {
     Left { departure: Signed<Departure> },
     #[debug("GuestEnded(<redacted>)")]
     GuestEnded {
-        #[serde(with = "serde_with::As::<crate::B64>")]
-        sealed_note: Vec<u8>,
+        admission: Signed<crate::guest::Link>,
         authority: Authority,
     },
     #[debug("Delisted(<redacted>)")]

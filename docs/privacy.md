@@ -9,6 +9,13 @@ encrypts talk](encryption.md) covers the encryption itself.
 
 ## Room device proofs
 
+The channel host can associate each guest device with its signed
+pass. A relay seeing a removal can link its pass commitment to the
+admission. The device seals the ticket, including its label, under
+the private room key. No copy goes into a public channel. The host
+retains working evidence until settlement or verified replacement.
+The encrypted copy in a removal follows the commit replay limit.
+
 The host and a server relaying a device proof can link a room to an
 account incarnation, device certificate, membership signing key and
 device list version. This applies to contact rooms too. Keep challenges
