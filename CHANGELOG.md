@@ -12,6 +12,9 @@ Start each server with an empty database and log in again from each app, so that
 
 ### Versions and connections
 
+- Reconcile interrupted pre-adoption changes against a verified
+  successor before recovering a membership signer.
+
 - Repair a failed joining snapshot at the exact accepted head without
   sending another clear export or advancing the epoch.
 

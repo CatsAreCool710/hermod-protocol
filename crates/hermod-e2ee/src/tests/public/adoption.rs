@@ -231,3 +231,129 @@ async fn a_commit_takes_out_at_most_64_places() {
     assert_eq!(hub.roster.len(), 2);
     assert_closed(&mut kim);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stranded_pre_cutover_signer_needs_an_authenticated_successor() {
+    use crate::{block, set};
+    let mut accounts = Accounts::default();
+    // VACUUM INTO inherits SQLITE_OPEN_MEMORY from an in-memory
+    // connection. Exercise the actual durable key store at both ends.
+    let temp = tempfile::tempdir().unwrap();
+    let mut kim = accounts
+        .open(Some(&temp.path().join("original.db")), "kim@example.org")
+        .await;
+    let maker = account(&kim);
+    let binding = kim.fresh_group(&lobby(), 1).unwrap();
+    let id = GroupId::from_slice(&binding.group);
+    let first = kim.enroll(&maker, &binding).unwrap();
+    let provider = Provider::new(&mut kim.conn, &kim.crypto);
+    first.signer.store(provider.storage()).unwrap();
+    MlsGroup::new_with_group_id(
+        &provider,
+        &first.signer,
+        &group_config().build(),
+        id.clone(),
+        first.credential.clone(),
+    )
+    .unwrap();
+    let path = temp.path().join("interrupted.db");
+    sqlx::query("VACUUM INTO ?")
+        .bind(path.to_str().unwrap())
+        .execute(&mut kim.conn)
+        .await
+        .unwrap();
+    set_current_group(&mut kim.conn, &room(), &id).unwrap();
+    let now = kim.now();
+    let frozen = Adoption {
+        room: room(),
+        generation: 1,
+        epoch: 0,
+        cutover: now,
+        opened: Some(now),
+    };
+    let c = kim.candidate(&frozen, |_| Some(maker.clone())).unwrap();
+    let mut hub = Hub::empty(
+        Position {
+            group: binding,
+            epoch: 0,
+            revision: 1,
+            control_revision: 1,
+        },
+        c.occupied,
+    )
+    .await;
+    let draft = kim
+        .adopt(
+            &lobby(),
+            &frozen,
+            &Base {
+                installed: None,
+                ..hub.base()
+            },
+            &c.actor,
+            &hub.key,
+        )
+        .unwrap();
+    hub.accept(&mut kim, &draft, None);
+
+    // The same local device after reopening its interrupted old key store.
+    assert!(path.is_file());
+    let mut stranded = accounts.open(Some(&path), "kim@example.org").await;
+    assert_eq!(stranded.id, kim.id);
+    assert_eq!(stranded.device_key(), kim.device_key());
+    assert!(
+        MlsGroup::load(&Storage::new(&mut stranded.conn), &id)
+            .unwrap()
+            .is_some()
+    );
+    let pending = format!("pending:{}", room());
+    block(set(
+        &mut stranded.conn,
+        &pending,
+        &base16ct::lower::encode_string(id.as_slice()),
+    ))
+    .unwrap();
+    assert!(stranded.is_waiting(&room()));
+    assert!(
+        stranded
+            .candidate(&frozen, |_| Some(maker.clone()))
+            .is_err()
+    );
+    stranded.forget(&room());
+    assert!(stranded.is_waiting(&room()));
+    assert!(
+        stranded
+            .reconcile_cutover(
+                &lobby(),
+                &hub.base(),
+                Snapshot {
+                    info: &[],
+                    tree: &hub.tree
+                }
+            )
+            .is_err()
+    );
+    assert!(stranded.is_waiting(&room()));
+    let place = stranded
+        .reconcile_cutover(
+            &lobby(),
+            &hub.base(),
+            Snapshot {
+                info: &hub.info,
+                tree: &hub.tree,
+            },
+        )
+        .unwrap()
+        .unwrap();
+    assert_eq!(place, c.actor);
+    assert!(!stranded.is_waiting(&room()));
+    assert_eq!(stranded.epoch(&room()), None);
+    assert_closed(&mut stranded);
+    let e = stranded.retained(&place).unwrap();
+    let retry = hub.join(&mut stranded, &e).unwrap();
+    hub.accept(&mut stranded, &retry, None);
+    assert_eq!(hub.roster.len(), 1);
+    assert_eq!(hub.roster[0].membership_key, place.membership_key);
+    stranded.close().await.unwrap();
+    kim.close().await.unwrap();
+}

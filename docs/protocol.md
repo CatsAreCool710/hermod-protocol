@@ -1653,6 +1653,14 @@ binds the epoch, revisions, public context and tree hash. Replace only
 that snapshot, issue a fresh id and verify both parts again on fetch.
 Neither a lost response nor an accepted repair merges an MLS commit.
 
+### Interrupted adoption
+
+An earlier unanswered operation stays quarantined. After the device
+verifies the adopted roster and any known marks, a matching occupied
+leaf can retain its signer for a checked self-join. Never promote the
+old draft or treat a timeout as rejection. A mismatched group stays
+closed.
+
 ## Versioning
 
 `PROTOCOL_VERSION` goes up whenever the wire format changes

@@ -22,11 +22,7 @@ impl Device {
     ) -> Result<Candidate> {
         let room = &frozen.room;
         self.hold_output(room);
-        ensure!(
-            !waiting(&mut self.conn, room)
-                && block(get(&mut self.conn, &format!("pending:{room}")))?.is_none(),
-            "unresolved former change"
-        );
+        ensure!(!waiting(&mut self.conn, room), "unresolved former change");
         let id = current_group_id(&mut self.conn, room).context("missing earlier group")?;
         let mls = MlsGroup::load(&Storage::new(&mut self.conn), &id)?
             .context("missing active membership")?;
@@ -75,6 +71,107 @@ impl Device {
         })
     }
 
+    /// After independently establishing the adopted roster and checking
+    /// any prior epoch marks, recover a stranded pre-cutover signer. Never
+    /// promote an unanswered change or replay a former wire format.
+    /// The caller still needs a verified catch-up or explicit self-join.
+    pub fn reconcile_cutover(
+        &mut self,
+        room: &RoomKey,
+        base: &Base<'_>,
+        snapshot: Snapshot<'_>,
+    ) -> Result<Option<Admission>> {
+        let name = room.id();
+        self.hold_output(&name);
+        ensure!(self.draft(&name)?.is_none(), "settle current attempt first");
+        let public = snapshot.open(room, base)?;
+        let id = public.group_id();
+        let marker = format!("pending:{name}");
+        let mut tx = block(self.conn.begin())?;
+        let tentative = block(get(&mut tx, &marker))?;
+        if let Some(p) = &tentative {
+            ensure!(
+                crate::unhex(p).as_deref() == Some(id.as_slice()),
+                "different pending group"
+            );
+        } else {
+            ensure!(
+                current_group_id(&mut tx, &name).as_ref() == Some(id),
+                "different earlier group"
+            );
+        }
+        let mut old = MlsGroup::load(&Storage::new(&mut tx), id)?.context("no earlier state")?;
+        ensure!(
+            old.public_group()
+                .group_context()
+                .extensions()
+                .iter()
+                .next()
+                .is_none()
+                && old.is_active()
+                && old.epoch().as_u64() < base.at.epoch
+                && (tentative.is_some() || old.pending_commit().is_some()),
+            "not a frozen attempt"
+        );
+        match crate::seen(&mut tx, id)? {
+            crate::Seen::Left => bail!("retired group"),
+            crate::Seen::Epoch(high) => ensure!(high < base.at.epoch, "stale recovery"),
+            crate::Seen::Never => {}
+        }
+        let leaf = old.own_leaf_node().context("no earlier leaf")?;
+        let key = leaf.signature_key().as_slice();
+        let place = base.occupied.iter().find(|p| p.membership_key == key);
+        if let Some(a) = place {
+            ensure!(
+                a.device == self.id
+                    && a.account.address == self.address
+                    && a.device_key == self.device_key.verifying_key().to_bytes()
+                    && a.leaf == old.own_leaf_index().u32()
+                    && public
+                        .leaf(LeafNodeIndex::new(a.leaf))
+                        .is_some_and(|n| n.credential() == leaf.credential()),
+                "conflicting admission"
+            );
+            crate::membership::retain_existing(
+                &mut tx,
+                a,
+                CredentialWithKey {
+                    credential: leaf.credential().clone(),
+                    signature_key: leaf.signature_key().clone(),
+                },
+            )?;
+        }
+        if old.pending_commit().is_some() {
+            old.clear_pending_commit(&Storage::new(&mut tx))?;
+        }
+        if tentative.is_some() {
+            // The tentative group is never a confirmed member epoch.
+            // Retain only a signer which actually occurs in the roster.
+            if place.is_none() {
+                let leaf = old.own_leaf_node().context("missing tentative leaf")?;
+                ensure!(
+                    !crate::membership::retained_key(&mut tx, leaf),
+                    "known admission"
+                );
+                openmls_basic_credential::SignatureKeyPair::delete(
+                    &Storage::new(&mut tx),
+                    leaf.signature_key().as_slice(),
+                    crate::CIPHERSUITE.signature_algorithm(),
+                )?;
+            }
+            old.delete(&Storage::new(&mut tx))?;
+            block(
+                sqlx::query("DELETE FROM hermod_device WHERE key=?")
+                    .bind(marker)
+                    .execute(&mut *tx),
+            )?;
+        }
+        block(tx.commit())?;
+        self.groups.remove(&name);
+        crate::scrub(&mut self.conn);
+        Ok(place.cloned())
+    }
+
     pub fn adopt(
         &mut self,
         room: &RoomKey,
@@ -90,8 +187,7 @@ impl Device {
                 && frozen.room == base.at.group.room
                 && frozen.generation == base.at.group.generation
                 && frozen.epoch == base.at.epoch
-                && frozen.opened.is_some()
-                && block(get(&mut self.conn, &format!("pending:{}", frozen.room)))?.is_none(),
+                && frozen.opened.is_some(),
             "unexpected adoption base"
         );
         self.change_settings(room, base, actor, key)

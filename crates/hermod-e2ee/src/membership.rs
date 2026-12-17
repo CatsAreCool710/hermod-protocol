@@ -166,19 +166,7 @@ impl Device {
                 && a.account.address == self.address,
             "wrong membership signer"
         );
-        let signer = SignatureKeyPair::read(
-            &Storage::new(&mut self.conn),
-            &a.membership_key,
-            CIPHERSUITE.signature_algorithm(),
-        )
-        .context("membership signer unavailable")?;
-        let e = Enrollment {
-            signer,
-            credential,
-            account: a.account.clone(),
-            group: a.group.clone(),
-        };
-        e.retain(&mut self.conn, a)
+        retain_existing(&mut self.conn, a, credential)
     }
 
     /// Both the scratch and real external commit use this exact value.
@@ -262,6 +250,26 @@ impl Device {
         crate::scrub(&mut self.conn);
         Ok(())
     }
+}
+
+pub(crate) fn retain_existing(
+    conn: &mut SqliteConnection,
+    a: &Admission,
+    credential: CredentialWithKey,
+) -> Result<()> {
+    let signer = SignatureKeyPair::read(
+        &Storage::new(conn),
+        &a.membership_key,
+        CIPHERSUITE.signature_algorithm(),
+    )
+    .context("membership signer unavailable")?;
+    let e = Enrollment {
+        signer,
+        credential,
+        account: a.account.clone(),
+        group: a.group.clone(),
+    };
+    e.retain(conn, a)
 }
 
 pub(crate) fn replace(conn: &mut SqliteConnection, old: &Admission, new: &Admission) -> Result<()> {
