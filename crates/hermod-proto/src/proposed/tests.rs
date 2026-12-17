@@ -68,6 +68,35 @@ fn attempt(at: &Position) -> Attempt {
 }
 
 #[test]
+fn a_departure_requires_the_exact_group_and_signing_device_even_after_reuse() {
+    let (_, backing) = example();
+    let original = &backing.targets[0].place;
+    let source = &backing.evidence[0].source;
+    assert!(source.covers_departure(original));
+    for changed in 0..6 {
+        let mut other = original.clone();
+        match changed {
+            0 => other.group.room.push('x'),
+            1 => other.group.group.push(1),
+            2 => other.leaf += 1,
+            3 => other.device_key = key(4).verifying_key().to_bytes(),
+            4 => other.admitted = Some(4),
+            _ => other.membership_key = key(5).verifying_key().to_bytes(),
+        }
+        assert!(!source.covers_departure(&other));
+    }
+    let forged = Signed::sign(
+        &Departure {
+            place: original.clone(),
+            at: 100,
+        },
+        &key(4),
+    )
+    .unwrap();
+    assert!(!(Cause::Left { departure: forged }).covers_departure(original));
+}
+
+#[test]
 fn only_the_same_reference_for_the_same_admission_can_repeat() {
     let (at, mut b) = example();
     let place = b.targets[0].place.clone();

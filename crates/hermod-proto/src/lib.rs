@@ -781,7 +781,7 @@ pub const MOST_GUEST_SECONDS: u32 = 30 * 86_400;
 pub const GUEST_ACCEPT_SKEW: u64 = 300;
 /// Seconds after a guest pass ended during which a member's device
 /// still takes the guest out of the group when the channel's server
-/// says the pass ended ([`due::Due::GuestEnded`]). After that a bare
+/// says the pass ended. After that a bare
 /// acceptance expires. See [`guest::History`] for an exact admission.
 pub const GUEST_ENDED_SECONDS: u64 = 86_400;
 
@@ -1024,7 +1024,7 @@ impl TicketTerms {
 /// ([`RoomRequest::Open`]), keeps it, and hands it to the channel's
 /// members: with the group changes the account's devices send
 /// ([`RoomEvent::Committed`], [`RoomCommit`]), for a guest
-/// ([`GuestInfo::accept`], [`due::Due::GuestEnded`]) and for a
+/// ([`GuestInfo::accept`], [`guest::Link`]) and for a
 /// Listener ([`RoomEvent::Passes`]). A member's device acts on the
 /// account's own signature only, never on the server's word:
 ///
@@ -3575,7 +3575,7 @@ pub enum RoomRequest {
     /// With `guest` the ticket is a guest pass: whoever joins with it
     /// is a member for that many seconds from joining (at most
     /// [`MOST_GUEST_SECONDS`]), and then the server puts the account
-    /// out ([`RoomEvent::GuestEnded`], [`due::Due::GuestEnded`]). The
+    /// out ([`RoomEvent::GuestEnded`], [`guest::Link`]). The
     /// server takes a guest only with the guest's own signature for
     /// the pass ([`JoinAccept`], in [`RoomRequest::Open`]).
     ///
@@ -3749,16 +3749,11 @@ pub enum RoomRequest {
     /// settle ownership or authorize deletion. An Owner must separately
     /// settle the holding by consent or explicitly delete the channel.
     ///
-    /// `leave` is what the device signed to leave the encrypted group
-    /// ([`due::SignedLeave`]). The server hands it to the room
-    /// ([`due::Due::Left`]), and a member's device takes the place out
-    /// at once. A device sends it again, after a restart, until it is
-    /// sent.
+    /// Each device separately sends a signed [`wire::Request::Leave`]
+    /// for its exact group admission until the host acknowledges it.
     LeaveChannel {
         #[debug("<redacted>")]
         room: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        leave: Option<due::SignedLeave>,
     },
     /// Show this connection to the others in its rooms, or hide it: for
     /// an account that is invisible. While hidden, opening or leaving a
@@ -5463,7 +5458,7 @@ pub struct ServerSettings {
     pub refresh_hours: u32,
     /// Days a device may be idle in a room's group before it is taken
     /// out, from [`due::LEAST_IDLE_DAYS`] to [`due::MOST_IDLE_DAYS`]
-    /// ([`due::Due::Idle`]).
+    /// ([`proposed::Idle`]).
     pub idle_days: u32,
 }
 
@@ -7312,21 +7307,6 @@ mod tests {
         };
         let written = r#"{"address":"sam@example.net","ticket":"__8","seconds":3600,"at":1700000000,"signature":"__8","proof":"_v4"}"#;
         assert_eq!(
-            serde_json::to_string(&RoomEvent::Due {
-                room: "r".into(),
-                id: 3,
-                carry: true,
-                due: due::Due::GuestEnded {
-                    account: "sam@example.net".into(),
-                    accept: Box::new(accept.clone()),
-                },
-            })
-            .unwrap(),
-            format!(
-                r#"{{"type":"due","room":"r","id":3,"carry":true,"due":{{"guest_ended":{{"account":"sam@example.net","accept":{written}}}}}}}"#
-            )
-        );
-        assert_eq!(
             serde_json::to_string(&GuestInfo {
                 address: "sam@example.net".into(),
                 until: 1_700_003_600,
@@ -7461,19 +7441,6 @@ mod tests {
                 r#"{{"type":"room","request":{{"type":"clear_listener","room":"r","action":{}}}}}"#,
                 written("clear_listener")
             )
-        );
-        assert_eq!(
-            room(RoomRequest::LeaveChannel {
-                room: "r".into(),
-                leave: Some(due::SignedLeave {
-                    room: "r".into(),
-                    group: vec![0xff],
-                    leaf: 1,
-                    at: 5,
-                    signature: vec![0xff],
-                }),
-            }),
-            r#"{"type":"room","request":{"type":"leave_channel","room":"r","leave":{"room":"r","group":"_w","leaf":1,"at":5,"signature":"_w"}}}"#
         );
         // A due a device is not asked to carry leaves `carry` out.
         let event = ServerMessage::Room {
@@ -8532,10 +8499,7 @@ mod tests {
         );
         assert_eq!(
             ClientMessage::Room {
-                request: RoomRequest::LeaveChannel {
-                    room: "r".into(),
-                    leave: None,
-                },
+                request: RoomRequest::LeaveChannel { room: "r".into() },
             }
             .to_json(),
             r#"{"type":"room","request":{"type":"leave_channel","room":"r"}}"#

@@ -462,8 +462,9 @@ said since the last, every `refresh_hours` (24 hours to start with,
 from 4 to 168, set by its owners): a `refresh` due, which the device it
 asks carries out by renewing its own place. A device refuses one that
 comes within 4 hours of the last it carried out, so a server that asks
-over and over makes no more work than that. With it, the server asks
-for devices idle longer than `idle_days` to be taken out. Each device
+over and over makes no more work than that. For an idle device the
+host signs the interval and policy for the exact occupied admission
+and proposes a Remove. A day count alone grants no authority. Each device
 requires its own evidence of that interval before committing and
 judges another's removal the same way, so a device in use is never
 taken out, and one that was comes back by itself when it is used

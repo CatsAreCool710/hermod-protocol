@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::federation::ServerKey;
 use crate::keys::{self, DeviceList, SignedDeviceList};
-use crate::{JoinAccept, JoinNote, account_key, same_domain, split_address};
+use crate::{JoinNote, account_key, same_domain, split_address};
 
 /// Least seconds between two refreshes of a room's keys that one device
 /// carries out ([`Due::Refresh`]): a server that asks over and over
@@ -14,7 +14,7 @@ use crate::{JoinAccept, JoinNote, account_key, same_domain, split_address};
 pub const REFRESH_FLOOR_SECONDS: u64 = 4 * 3600;
 
 /// Fewest days a device may be idle in a group before it is taken out
-/// ([`Due::Idle`]): a device renews its keys at least weekly while it is
+/// ([`crate::proposed::Idle`]). A device renews its keys at least weekly while it is
 /// used, so one that is used is never idle by this measure.
 pub const LEAST_IDLE_DAYS: u32 = 30;
 
@@ -140,50 +140,6 @@ impl SignedChannelAction {
     }
 }
 
-/// What a device signs before it leaves a conversation, with its own
-/// device key, so that any member can take its place out of the group.
-/// A server cannot make one up, and one for a group the device joined
-/// again since names a place that is not its own any more.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SignedLeave {
-    pub room: String,
-    #[serde(with = "serde_with::As::<crate::B64>")]
-    pub group: Vec<u8>,
-    /// The device's place in the group.
-    pub leaf: u32,
-    /// Unix time it was signed.
-    pub at: u64,
-    #[serde(with = "serde_with::As::<crate::B64>")]
-    pub signature: Vec<u8>,
-}
-
-impl SignedLeave {
-    /// What the device key signs, under the label `leave`.
-    pub fn signed_message(room: &str, group: &[u8], leaf: u32, at: u64) -> Vec<u8> {
-        keys::signed(
-            "leave",
-            &[
-                room.as_bytes(),
-                group,
-                &leaf.to_be_bytes(),
-                &at.to_be_bytes(),
-            ],
-        )
-    }
-
-    /// Whether the device whose signing key is `device_key` signed this
-    /// leave of `room`'s group `group`.
-    pub fn holds(&self, room: &str, group: &[u8], device_key: &[u8]) -> bool {
-        self.room == room
-            && self.group == group
-            && keys::verify(
-                device_key,
-                &Self::signed_message(&self.room, &self.group, self.leaf, self.at),
-                &self.signature,
-            )
-    }
-}
-
 /// Why a server closed an account.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -256,15 +212,6 @@ impl ServerAccountClosure {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Due {
-    /// A guest pass ended: the guest's own signature for it. Its devices
-    /// that joined with it come out, if its time is over by the device's
-    /// own clock, by no more than [`crate::GUEST_ENDED_SECONDS`], the
-    /// rules do not keep the guest, and the guest is not on the
-    /// channel's staff.
-    GuestEnded {
-        account: String,
-        accept: Box<JoinAccept>,
-    },
     /// The channel's rules at `version` ban someone in the group.
     Banned { version: u64 },
     /// New rules or a new staff list: every device fetches them before
@@ -278,15 +225,8 @@ pub enum Due {
         address: String,
         list: SignedDeviceList,
     },
-    /// A device left.
-    Left { leave: SignedLeave },
     /// An account's own server closed it.
     Closed { closure: ServerAccountClosure },
-    /// Devices whose keys a member's device has itself seen unchanged
-    /// for `days` by its own clock come out (no fewer than
-    /// [`LEAST_IDLE_DAYS`]). The server names nobody: it could name
-    /// anyone, so its word would add nothing to what each member sees.
-    Idle { days: u32 },
     /// Time for fresh keys: one device updates its own keys in the room,
     /// no more often than [`REFRESH_FLOOR_SECONDS`].
     Refresh,
@@ -377,6 +317,7 @@ pub fn used_backing(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::JoinAccept;
     use ed25519_dalek::{Signer, SigningKey};
 
     fn action(kind: ActionKind) -> ChannelAction {
@@ -443,55 +384,16 @@ mod tests {
             },
         );
         assert_eq!(bare.open("r"), None, "an address with no domain");
-        // The label is the channel action's own: the same fields signed
-        // as a leave do not open.
-        let leave = SignedLeave {
-            room: "r".into(),
-            group: vec![1; 48],
-            leaf: 3,
-            at: 1000,
-            signature: Vec::new(),
-        };
-        let mut as_action = good.clone();
-        as_action.signature = key
-            .sign(&SignedLeave::signed_message(
-                &leave.room,
-                &leave.group,
-                leave.leaf,
-                leave.at,
+        // Even the same key signing a different purpose grants no role.
+        let mut wrong = good.clone();
+        wrong.signature = key
+            .sign(&crate::keys::signed(
+                "leave admission",
+                &[&good.action.signed_message()],
             ))
             .to_bytes()
             .to_vec();
-        assert_eq!(as_action.open("r"), None);
-    }
-
-    /// A leave holds only for its own room and group, by the device key
-    /// that signed it.
-    #[test]
-    fn a_leave_holds_only_as_signed() {
-        let device = SigningKey::from_bytes(&[3; 32]);
-        let public = device.verifying_key().to_bytes();
-        let group = vec![1; 48];
-        let leave = SignedLeave {
-            room: "r".into(),
-            group: group.clone(),
-            leaf: 3,
-            at: 1000,
-            signature: device
-                .sign(&SignedLeave::signed_message("r", &group, 3, 1000))
-                .to_bytes()
-                .to_vec(),
-        };
-        assert!(leave.holds("r", &group, &public));
-        assert!(!leave.holds("s", &group, &public));
-        assert!(!leave.holds("r", &[2; 48], &public));
-        let other = SigningKey::from_bytes(&[4; 32]).verifying_key().to_bytes();
-        assert!(!leave.holds("r", &group, &other));
-        let moved = SignedLeave {
-            leaf: 4,
-            ..leave.clone()
-        };
-        assert!(!moved.holds("r", &group, &public));
+        assert!(wrong.open("r").is_none());
     }
 
     /// A closure holds only for an account on the domain whose key
@@ -674,7 +576,13 @@ mod tests {
             history
         );
         assert_eq!(json(&Due::Rules), r#""rules""#);
-        assert_eq!(json(&Due::Idle { days: 90 }), r#"{"idle":{"days":90}}"#);
+        for retired in [
+            r#"{"idle":{"days":90}}"#,
+            r#"{"guest_ended":{"account":"sam@example.org","accept":{"address":"sam@example.org","ticket":"__8","seconds":3600,"at":1700000000,"signature":"__8","proof":"_v4"}}}"#,
+            r#"{"left":{"leave":{"room":"r","group":"_w","leaf":3,"at":1000,"signature":"_w"}}}"#,
+        ] {
+            assert!(serde_json::from_str::<Due>(retired).is_err());
+        }
         assert_eq!(
             json(&Due::Banned { version: 41 }),
             r#"{"banned":{"version":41}}"#
@@ -690,33 +598,6 @@ mod tests {
         );
         assert!(text.contains(r#""kind":"kick""#), "{text}");
         assert_eq!(serde_json::from_str::<Due>(&text).unwrap(), kicked);
-        let accept = JoinAccept {
-            address: "sam@example.org".into(),
-            ticket: vec![255; 2],
-            seconds: 3600,
-            listener: false,
-            at: 1_700_000_000,
-            signature: vec![255; 2],
-            proof: vec![254; 2],
-        };
-        assert_eq!(
-            json(&Due::GuestEnded {
-                account: "sam@example.org".into(),
-                accept: Box::new(accept),
-            }),
-            r#"{"guest_ended":{"account":"sam@example.org","accept":{"address":"sam@example.org","ticket":"__8","seconds":3600,"at":1700000000,"signature":"__8","proof":"_v4"}}}"#
-        );
-        let leave = SignedLeave {
-            room: "r".into(),
-            group: vec![255],
-            leaf: 3,
-            at: 1000,
-            signature: vec![255],
-        };
-        assert_eq!(
-            json(&Due::Left { leave }),
-            r#"{"left":{"leave":{"room":"r","group":"_w","leaf":3,"at":1000,"signature":"_w"}}}"#
-        );
         let closure = ServerAccountClosure {
             account: "sam@example.org".into(),
             kind: ClosureKind::Banned,

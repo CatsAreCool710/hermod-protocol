@@ -1206,12 +1206,14 @@ hash and answers with `pair_ticket_created` (`hash`, `expires_at`), or
 with an `error` when federation is off. What the ticket does is in
 [Federation](federation.md#pairing-two-servers).
 
-A member's place is given up in three ways. `leave_channel` (`room`,
-and `leave`, what the device signed to leave the group) says the
-account leaves the channel for good: the server forgets the
+A member's place is given up in three ways. `leave_channel` (`room`)
+says the account leaves the channel for good. The server forgets the
 membership and stops following the room for the connection, as `leave`
-does, and there is no answer. The server hands `leave` to the room as
-a `left` due. An invite-only channel then takes the
+does, and there is no answer. Each device independently sends a
+signed departure naming its own occupied admission, even when it
+returns later. Retry until the host acknowledges that exact request.
+The hub proposes the Remove. A room id or leaf number alone cannot
+authorize it. An invite-only channel then takes the
 account back only with a new join ticket. An app sends it when its
 user leaves the channel, and plain `leave` when it only closes the
 room or disconnects the channel.
