@@ -126,6 +126,11 @@ pub enum Cause {
     },
     #[debug("Left(<redacted>)")]
     Left { departure: Signed<Departure> },
+    #[debug("Publication(<redacted>)")]
+    Publication {
+        end: crate::publication::PassEnd,
+        authority: Authority,
+    },
     #[debug("GuestEnded(<redacted>)")]
     GuestEnded {
         #[serde(with = "serde_with::As::<crate::B64>")]
@@ -153,6 +158,7 @@ impl Cause {
         match self {
             Self::Ban { authority, .. }
             | Self::Kick { authority, .. }
+            | Self::Publication { authority, .. }
             | Self::GuestEnded { authority, .. } => Some(authority),
             _ => None,
         }

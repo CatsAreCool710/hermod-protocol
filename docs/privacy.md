@@ -42,6 +42,14 @@ without disclosing whether an actionable channel was found.
 
 ## Removal records
 
+The host and confirming Owner compare the exact passes ending for
+publication. The private group checks each signed decision. Public
+participants receive neither the private replay nor the old ticket,
+acceptance or label. A guest receives an account notice even if
+offline, with no other guest's details. Drop staged submissions at
+completion, replacement or expiry. Drop the notice on acknowledgment
+or after 30 days.
+
 The host observes a renewal when a device commits a new path. A
 signed inactivity observation discloses that admission's last renewal
 time and the host's idle interval to the group. A member checks its

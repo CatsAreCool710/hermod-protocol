@@ -5,7 +5,10 @@ use std::collections::HashMap;
 use super::*;
 
 fn lobby() -> RoomKey {
-    RoomKey::for_channel("Lobby", "example.org", hermod_proto::Reach::Local)
+    // The shared join fixture presents an invitation. Keep the key
+    // reproducible across restarts, including tests that give it to
+    // an untrusted relay.
+    RoomKey::from_bytes([73; 32])
 }
 
 /// Account secrets by address, so devices of one account share theirs.

@@ -192,12 +192,21 @@ impl Hub {
         self.join_with(d, e, b"signed private invitation")
     }
     fn join_with(&self, d: &mut Device, e: &Enrollment, note: &[u8]) -> anyhow::Result<Draft> {
+        self.join_in(&lobby(), d, e, note)
+    }
+    fn join_in(
+        &self,
+        room: &crate::RoomKey,
+        d: &mut Device,
+        e: &Enrollment,
+        note: &[u8],
+    ) -> anyhow::Result<Draft> {
         let base = self.base();
         let (hub, key, state) = announcement(&base);
         let state = Signed::sign(&state, &hub).unwrap();
         let origin = origin(&key);
         d.join_group(
-            &lobby(),
+            room,
             &base,
             e,
             Join {
@@ -211,6 +220,47 @@ impl Hub {
             },
         )
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_public_join_replays_without_the_old_private_ticket_or_room_key() -> anyhow::Result<()> {
+    use hermod_proto::Reach;
+    for reach in [Reach::Local, Reach::Federated] {
+        let public = || crate::RoomKey::for_channel("Lobby", "example.org", reach);
+        let mut accounts = Accounts::default();
+        let mut kim = accounts.device("kim@example.org").await;
+        let mut hub = Hub::create_in(&mut kim, &public()).await;
+        let mut bo = accounts.device("bo@example.org").await;
+        let e = bo.enroll(&account(&bo), &hub.at.group)?;
+        assert!(
+            hub.join_in(&public(), &mut bo, &e, b"signed private invitation")
+                .is_err()
+        );
+        let join = hub.join_in(&public(), &mut bo, &e, b"")?;
+        assert_eq!(
+            kim.receive_change(
+                &public(),
+                &hub.base(),
+                &delivery(&join, &[]),
+                |_, _| unreachable!()
+            )?,
+            Applied::Merged
+        );
+        assert!(kim.take_joins().pop().unwrap().note.is_empty());
+        hub.accept(&mut bo, &join, None);
+        let proof = hub.last_join.as_ref().unwrap();
+        assert!(
+            public()
+                .admission_note(&hub.base(), join.actor(), proof)?
+                .is_empty()
+        );
+        assert!(
+            lobby()
+                .admission_note(&hub.base(), join.actor(), proof)
+                .is_err()
+        );
+    }
+    Ok(())
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -9,6 +9,34 @@ them. Where this page and the code disagree, the code is right. The
 
 The protocol is version 1 (`PROTOCOL_VERSION`).
 
+## Ending guest passes before publication
+
+On the private device binding the local Owner requests `Publication`
+with the public name, reach and a zero-based offset. Assemble pages
+of 32 accounts in address order. Verify the stable creation, holding,
+effective rules, private position, destination and all current guest
+records. Recompute the count and digest over the complete set.
+Show and announce “Making Den public ends 2 guest passes. Those guests
+can join again, since it will be public.” Require confirmation.
+
+Submit `EndPasses` pages as device-bound control mutations. Each pass
+has an Owner signature over the same review and confirmation id, the
+account incarnation, pass digest and sealed evidence digest. The host
+rechecks the whole set under its writer before ending any pass. A
+renewal, changed role or different position requires a new review.
+An incomplete upload changes no rights. Notify each affected account
+privately with `PassEndedForPublication`. A receipt acknowledges the
+decision for the private group. The public move still needs its own
+Owner signature and verified exclusion of every affected admission.
+
+For a publication Remove, pin the Owner assignment and authority at
+the decision, verify both signatures on the original admission, the
+issuer's authority, ticket proof, duration, effective guest status and
+any intervening grants. Match the account, group and admissions at
+the decision and the commit. Hold on gaps. The public room admits
+former guests afresh under its current rules and locks. No guest
+duration or ticket-specific listening restriction follows them.
+
 ## Addresses
 
 Everyone has an address, `name@domain`, such as `kim@example.org`. The

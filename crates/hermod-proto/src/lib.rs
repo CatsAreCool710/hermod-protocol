@@ -74,6 +74,7 @@ pub mod moderation;
 pub mod names;
 pub mod objects;
 pub mod proposed;
+pub mod publication;
 pub mod record;
 pub mod report;
 pub mod restart;

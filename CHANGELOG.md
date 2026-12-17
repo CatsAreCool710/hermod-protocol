@@ -4,6 +4,8 @@ What changed in each release of the Hermod protocol, the wire protocol and end-t
 
 ## [0.1.0] Unreleased
 
+- Publishing a private channel ends its guest passes after the Owner confirms. Guests can then join under the public rules. Public joins reject private tickets.
+
 This is the first release of the Hermod protocol.
 
 Data from development builds is not supported.

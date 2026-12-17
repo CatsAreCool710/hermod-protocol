@@ -7,6 +7,13 @@ order without holding content keys.
 
 The app side is in `crates/hermod-e2ee`. The server side is in
 `crates/hermod-server/src/rooms.rs` in the hermod-server repository.
+
+Publication ends guest access in the private group. The Owner's
+device seals each original guest record with the private wrapping key
+under the publication plan and confirmation id, padded like a join
+note. Members verify this evidence before removing a guest, including
+on private replay. Public join notes must open to zero bytes. Enforce
+this in both directions because anyone can derive the public room key.
 The messages are in `crates/hermod-proto` (protocol version 1, QUIC
 ALPN `hermod/1`). The [privacy design](privacy.md) covers the rest:
 accounts, devices, rooms and what the server can see.
