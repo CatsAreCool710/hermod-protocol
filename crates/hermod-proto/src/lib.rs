@@ -64,6 +64,7 @@
 
 pub mod address;
 pub mod binding;
+pub mod control;
 pub mod due;
 pub mod federation;
 pub mod handoff;
@@ -71,6 +72,7 @@ pub mod keylog;
 pub mod keys;
 pub mod moderation;
 pub mod names;
+pub mod record;
 pub mod report;
 pub mod security;
 pub mod text;

@@ -1,0 +1,542 @@
+//! Account and channel authority. The service and members verify the
+//! same signed evidence. Neither a staff request nor a home-server
+//! decision can stand in for the incoming owner's consent.
+
+use crate::{
+    binding::{Account, Channel, Id},
+    federation::{ServerKey, key_id},
+    moderation::{Admin, Level, MAX_ADMINS, SignedPolicy, SignedRoster},
+    record::{Digest, Signed, Statement, private::Sealed},
+    same_address, split_address, validate_domain,
+};
+use serde::{Deserialize, Serialize};
+
+fn domain(s: &str) -> bool {
+    validate_domain(s).is_ok_and(|v| v == s)
+}
+fn account(a: &Account) -> bool {
+    split_address(&a.address)
+        .1
+        .is_some_and(|home| a.at_home(home))
+}
+
+/// Exact head on which an owner acts, including any inherited authority.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Authority {
+    pub channel: Channel,
+    pub revision: u64,
+    pub roster: Digest,
+    pub policy: Option<Digest>,
+    pub transition: Option<Digest>,
+}
+
+pub fn rules_hash(r: &SignedPolicy) -> Digest {
+    Digest::of("channel signed rules", &[&r.policy, &r.by, &r.signature])
+}
+
+impl Authority {
+    pub fn binds(&self, roster: &SignedRoster, rules: Option<&SignedPolicy>) -> bool {
+        domain(&self.channel.host)
+            && self.roster == Digest(roster.hash())
+            && self.policy == rules.map(rules_hash)
+    }
+}
+
+/// Each uninterrupted holding has a fresh assignment. Leaving and
+/// returning to ownership cannot reactivate an old grant.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Assignment {
+    pub owner: Account,
+    pub registration: Id,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Reply {
+    Accept,
+    Decline,
+    Withdraw,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Change {
+    SuccessorOffer {
+        candidate: Account,
+    },
+    SuccessorReply {
+        offer: Digest,
+        answer: Reply,
+    },
+    SuccessorClear {
+        offer: Digest,
+    },
+    HandoverOffer {
+        candidate: Account,
+        next_roster: Digest,
+    },
+    HandoverReply {
+        offer: Digest,
+        answer: Reply,
+        carried_rules: Option<Digest>,
+    },
+    PromoteOwner {
+        candidate: Account,
+        next_roster: Digest,
+    },
+    AcceptPromotion {
+        offer: Digest,
+        answer: Reply,
+    },
+    LeaveWithOwners {
+        remaining: Vec<Account>,
+    },
+    DeleteChannel {
+        confirmed: bool,
+    },
+    /// First new link after a conditional transfer.
+    ContinueRoster {
+        next_roster: Digest,
+        carried_rules: Option<Digest>,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OwnerChange {
+    pub authority: Authority,
+    pub assignment: Assignment,
+    pub actor: Account,
+    pub operation: Id,
+    pub change: Change,
+}
+
+impl Sealed for OwnerChange {}
+impl Statement for OwnerChange {
+    const PURPOSE: &'static str = "channel owner decision";
+}
+
+impl Signed<OwnerChange> {
+    /// Always supply the actor and current head independently of the
+    /// submitted bytes. Check effective role and place in the same write.
+    pub fn decision(
+        &self,
+        actor: &Account,
+        expected: &Authority,
+        assignment: &Assignment,
+    ) -> Option<OwnerChange> {
+        let statement = self.open(&actor.identity)?;
+        if !account(actor)
+            || !account(&assignment.owner)
+            || !domain(&expected.channel.host)
+            || statement.assignment != *assignment
+            || statement.actor != *actor
+            || statement.authority != *expected
+        {
+            return None;
+        }
+        let owner = actor == &assignment.owner;
+        let other = |a: &Account| {
+            account(a)
+                && a.address != assignment.owner.address
+                && a.identity != assignment.owner.identity
+        };
+        let valid = match &statement.change {
+            Change::SuccessorOffer { candidate }
+            | Change::HandoverOffer { candidate, .. }
+            | Change::PromoteOwner { candidate, .. } => owner && other(candidate),
+            Change::SuccessorReply { .. }
+            | Change::HandoverReply { .. }
+            | Change::AcceptPromotion { .. } => other(actor),
+            Change::LeaveWithOwners { remaining } => {
+                owner
+                    && !remaining.is_empty()
+                    && remaining.len() < MAX_ADMINS
+                    && remaining.iter().all(other)
+                    && remaining.iter().enumerate().all(|(i, a)| {
+                        remaining[..i]
+                            .iter()
+                            .all(|b| b.address != a.address && b.identity != a.identity)
+                    })
+            }
+            Change::DeleteChannel { confirmed } => owner && *confirmed,
+            Change::SuccessorClear { .. } => owner,
+            Change::ContinueRoster { .. } => owner && expected.transition.is_some(),
+        };
+        valid.then_some(statement)
+    }
+}
+
+/// The historical heads are authenticated at their own revisions.
+/// Consent binds the exact signed offer. A later edit or an intervening
+/// withdrawal must be checked against the host's current accepted digest.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Consent {
+    pub offer: Signed<OwnerChange>,
+    pub reply: Signed<OwnerChange>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Accepted {
+    Successor,
+    Handover {
+        next_roster: Digest,
+        carried_rules: Option<Digest>,
+    },
+    Promotion {
+        next_roster: Digest,
+    },
+}
+
+impl Consent {
+    pub fn digest(&self) -> Digest {
+        Digest::of(
+            "owner consent",
+            &[&self.offer.digest().0, &self.reply.digest().0],
+        )
+    }
+
+    pub fn check(
+        &self,
+        assignment: &Assignment,
+        candidate: &Account,
+        offer_head: &Authority,
+        reply_head: &Authority,
+    ) -> Option<Accepted> {
+        if offer_head.channel != reply_head.channel || offer_head.revision > reply_head.revision {
+            return None;
+        }
+        let offer = self
+            .offer
+            .decision(&assignment.owner, offer_head, assignment)?;
+        let reply = self.reply.decision(candidate, reply_head, assignment)?;
+        if offer.operation == reply.operation {
+            return None;
+        }
+        let exact = self.offer.digest();
+        match (offer.change, reply.change) {
+            (
+                Change::SuccessorOffer { candidate: c },
+                Change::SuccessorReply {
+                    offer,
+                    answer: Reply::Accept,
+                },
+            ) if c == *candidate && offer == exact => Some(Accepted::Successor),
+            (
+                Change::HandoverOffer {
+                    candidate: c,
+                    next_roster,
+                },
+                Change::HandoverReply {
+                    offer,
+                    answer: Reply::Accept,
+                    carried_rules,
+                },
+            ) if c == *candidate && offer == exact => Some(Accepted::Handover {
+                next_roster,
+                carried_rules,
+            }),
+            (
+                Change::PromoteOwner {
+                    candidate: c,
+                    next_roster,
+                },
+                Change::AcceptPromotion {
+                    offer,
+                    answer: Reply::Accept,
+                },
+            ) if c == *candidate && offer == exact => Some(Accepted::Promotion { next_roster }),
+            _ => None,
+        }
+    }
+}
+
+/// Effective roster after the only authorized role delta. The previous
+/// signed chain and policy stay byte-exact in storage.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Disposition {
+    Continue(Vec<Admin>),
+    Delete,
+    Wait,
+}
+
+/// The caller supplies verified present-day facts, including evidence of
+/// cancellation or disqualification for a void designation. Loss of contact
+/// is unknown. Only the last owner can trigger the successor rule.
+pub enum Successor<'a> {
+    None,
+    Unknown,
+    Designated {
+        candidate: &'a Account,
+        consent: &'a Consent,
+        active: Digest,
+        offered: &'a Authority,
+        accepted: &'a Authority,
+    },
+}
+
+fn is_owner(a: &Admin, owner: &Account) -> bool {
+    a.level == Level::Owner && a.key == owner.identity && same_address(&a.address, &owner.address)
+}
+
+/// Resolve an authenticated **final** closure, using an already verified
+/// effective roster. Unknown standing among surviving owners defers disposal.
+/// A suspended continuing owner or successor retains their place.
+pub fn on_closure(
+    decision: &FinalClosure,
+    admins: &[Admin],
+    survivors_known: bool,
+    successor: Successor<'_>,
+) -> Disposition {
+    let assignment = &decision.assignment;
+    if !survivors_known || !admins.iter().any(|a| is_owner(a, &assignment.owner)) {
+        return Disposition::Wait;
+    }
+    let mut remaining: Vec<_> = admins
+        .iter()
+        .filter(|a| !is_owner(a, &assignment.owner))
+        .cloned()
+        .collect();
+    if remaining.iter().any(|a| a.level == Level::Owner) {
+        return Disposition::Continue(remaining);
+    }
+    match successor {
+        Successor::Unknown => Disposition::Wait,
+        Successor::None if decision.grant.is_none() => Disposition::Delete,
+        Successor::None => Disposition::Wait,
+        Successor::Designated {
+            candidate,
+            consent,
+            active,
+            offered,
+            accepted,
+        } => {
+            if decision.grant != Some(active)
+                || active != consent.digest()
+                || offered.channel != decision.channel
+                || accepted.revision > decision.revision
+                || consent.check(assignment, candidate, offered, accepted)
+                    != Some(Accepted::Successor)
+            {
+                return Disposition::Wait;
+            }
+            if let Some(a) = remaining.iter_mut().find(|a| {
+                a.key == candidate.identity || same_address(&a.address, &candidate.address)
+            }) {
+                if a.key != candidate.identity || !same_address(&a.address, &candidate.address) {
+                    return Disposition::Wait;
+                }
+                a.level = Level::Owner;
+            } else {
+                remaining.push(Admin {
+                    address: candidate.address.clone(),
+                    key: candidate.identity.to_vec(),
+                    level: Level::Owner,
+                });
+            }
+            Disposition::Continue(remaining)
+        }
+    }
+}
+
+/// Reversible restrictions cannot authorize a change of ownership.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Standing {
+    Suspended { until: Option<i64> },
+    Disabled,
+    Resumed { hold: Id },
+    Closed,
+}
+
+/// Lifetime and generation are checked against the verified key history
+/// supplied by the account's domain, including after a rotation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Issuance {
+    pub domain: String,
+    pub generation: u64,
+    pub key: String,
+    pub at: i64,
+}
+
+/// An authenticated server key's period of use, independent of the
+/// timestamps and key id asserted by a submitted record.
+pub struct Origin<'a> {
+    pub domain: &'a str,
+    pub generation: u64,
+    pub since: i64,
+    pub key: &'a ServerKey,
+}
+impl Origin<'_> {
+    pub fn issued(&self, i: &Issuance, now: i64) -> bool {
+        domain(self.domain)
+            && self.domain == i.domain
+            && i.generation == self.generation
+            && i.key == self.key.id
+            && i.key == key_id(&self.key.key)
+            && self.since <= i.at
+            && i.at < self.key.expires
+            && i.at <= now
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AccountStanding {
+    pub issuer: Issuance,
+    pub account: Account,
+    pub sequence: u64,
+    pub event: Id,
+    pub standing: Standing,
+}
+
+impl Sealed for AccountStanding {}
+impl Statement for AccountStanding {
+    const PURPOSE: &'static str = "account standing";
+}
+
+/// A sequence gap is a request for missing facts. It can never release
+/// a hold, reset a closed account or make a candidate eligible.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Progress {
+    Next(AccountStanding),
+    Duplicate,
+    Missing(u64),
+    Reject,
+}
+impl Signed<AccountStanding> {
+    pub fn advance(
+        &self,
+        origin: &Origin<'_>,
+        account: &Account,
+        previous: Option<&AccountStanding>,
+        now: i64,
+    ) -> Progress {
+        let Some(event) = self.open(&origin.key.key) else {
+            return Progress::Reject;
+        };
+        if !origin.issued(&event.issuer, now)
+            || event.account != *account
+            || !account.at_home(origin.domain)
+            || matches!(event.standing,Standing::Suspended{until:Some(end)} if end<=event.issuer.at)
+        {
+            return Progress::Reject;
+        }
+        let next = if let Some(old) = previous {
+            if old.account != *account {
+                return Progress::Reject;
+            }
+            if old == &event {
+                return Progress::Duplicate;
+            }
+            if old.standing == Standing::Closed
+                || old.event == event.event
+                || old.sequence >= event.sequence
+                || old.issuer.at > event.issuer.at
+            {
+                return Progress::Reject;
+            }
+            old.sequence + 1
+        } else {
+            1
+        };
+        if event.sequence > next {
+            return Progress::Missing(next);
+        }
+        if event.sequence != next {
+            return Progress::Reject;
+        }
+        if let Standing::Resumed { hold } = &event.standing
+            && !previous.is_some_and(|old| {
+                old.event == *hold
+                    && matches!(
+                        old.standing,
+                        Standing::Disabled | Standing::Suspended { .. }
+                    )
+            })
+        {
+            return Progress::Reject;
+        }
+        Progress::Next(event)
+    }
+}
+
+/// Only an opaque registration crosses to the home. No private channel
+/// identity, membership list, rules or successor address travel with it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OwnershipDecision {
+    pub issuer: Issuance,
+    pub destination: String,
+    pub registration: Id,
+    pub revision: u64,
+    pub event: Digest,
+    pub grant: Option<Digest>,
+    pub operation: Id,
+}
+
+impl Sealed for OwnershipDecision {}
+impl Statement for OwnershipDecision {
+    const PURPOSE: &'static str = "apply account standing";
+}
+
+pub struct FinalClosure {
+    assignment: Assignment,
+    channel: Channel,
+    revision: u64,
+    grant: Option<Digest>,
+}
+
+/// The current host registration and accepted designation. Resolve this
+/// under the channel lock, separately from the received instruction.
+pub struct Holding<'a> {
+    pub assignment: &'a Assignment,
+    pub head: &'a Authority,
+    pub grant: Option<Digest>,
+}
+
+impl Signed<OwnershipDecision> {
+    pub fn final_closure(
+        &self,
+        origin: &Origin<'_>,
+        event: &Signed<AccountStanding>,
+        event_origin: &Origin<'_>,
+        previous: Option<&AccountStanding>,
+        current: &Holding<'_>,
+        now: i64,
+    ) -> Option<FinalClosure> {
+        let instruction = self.open(&origin.key.key)?;
+        if !origin.issued(&instruction.issuer, now)
+            || origin.domain != event_origin.domain
+            || instruction.destination != current.head.channel.host
+            || !domain(&instruction.destination)
+            || instruction.event != event.digest()
+            || instruction.registration != current.assignment.registration
+            || instruction.revision != current.head.revision
+            || instruction.grant != current.grant
+        {
+            return None;
+        }
+        let Progress::Next(closure) =
+            event.advance(event_origin, &current.assignment.owner, previous, now)
+        else {
+            return None;
+        };
+        if closure.standing != Standing::Closed || instruction.issuer.at < closure.issuer.at {
+            return None;
+        }
+        Some(FinalClosure {
+            assignment: current.assignment.clone(),
+            channel: current.head.channel.clone(),
+            revision: current.head.revision,
+            grant: current.grant,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests;

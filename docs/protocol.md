@@ -1361,6 +1361,27 @@ processing. Both copies of the receiving member derive the same epoch
 authenticator. Only public MLS messages and the public result tree
 are in the fixture.
 
+## Account and channel authority
+
+Use the exact signed JSON in `record::Signed`. The signature covers
+the record's purpose and length-delimited bytes. A change binds its
+operation, acting account, uninterrupted assignment, channel creation,
+host, control revision and roster, rules and predecessor proof digests.
+A new holding gets a new assignment even for a returning Owner.
+An offer to become a successor confers no rights. Accept the exact
+grant and keep its receipt. Cancellation, withdrawal or loss of place
+invalidates it. A transfer now needs its own separate acceptance.
+
+Check a home event's domain, account incarnation, sequence, signing
+generation and effective time against the historical key. Ask for
+missing sequence numbers before releasing a hold. Disable and
+suspension keep ownership in place. Resumption matches the original
+hold. Only final closure permits a disposition. Verify the home's
+instruction for this host, event, registration, revision and current
+grant. Remove the closed Owner. Keep the other Owners, or apply the
+last Owner's valid, accepted successor. With no successor, delete a
+sole Owner's channel. Unknown eligibility waits for evidence.
+
 ## Versioning
 
 `PROTOCOL_VERSION` goes up whenever the wire format changes

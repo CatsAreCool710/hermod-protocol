@@ -197,6 +197,18 @@ impl AccountSecret {
         SignedDeviceList { list, signature }
     }
 
+    /// Only the actor's account can sign a change or accept an offer.
+    pub fn sign_owner_change(
+        &self,
+        change: &hermod_proto::control::OwnerChange,
+    ) -> Option<hermod_proto::record::Signed<hermod_proto::control::OwnerChange>> {
+        let key = self.identity();
+        if change.actor.identity != key.verifying_key().to_bytes() {
+            return None;
+        }
+        hermod_proto::record::Signed::sign(change, &key)
+    }
+
     /// As one of a channel's staff, signs an action of `kind` on the
     /// account at `account`, in `room` whose group `group` is at `epoch`
     /// on this device, at `at`: for the server and the channel's members

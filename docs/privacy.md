@@ -17,6 +17,15 @@ after one answer or one minute, whichever comes first. Never log
 these proofs or use their identifiers in staff tools. The proof
 authorizes no access to message, voice or history keys.
 
+## Ownership records
+
+A host needs the signed grant, candidate, consent and account status
+to check a change of ownership. A home can associate its own account
+with a host, opaque assignment and grant digest. A home instruction
+carries no private channel title, rules or membership list. Retain the
+authority needed to verify the current roster. Keep signatures and
+records out of diagnostic output.
+
 ## What staff can see
 
 Staff tools list hosted public channels only. An invite-only channel

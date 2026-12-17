@@ -313,6 +313,14 @@ member cannot quietly put in a device under someone else's name, and
 the server cannot put in one of its own: it has no identity key the
 members would accept.
 
+### Ownership signatures
+
+A channel Owner signs an offer with the account identity key. The
+candidate signs a reply bound to that offer. The home signs account
+standing separately. These purposes use distinct Hermod signature
+labels. A staff role supplies no account key. Succession yields no
+prior history, group key or special admission.
+
 ### Who may take whom out
 
 MLS lets any member propose and commit a removal. Hermod limits what
