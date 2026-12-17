@@ -539,6 +539,7 @@ impl Signed<OwnershipDecision> {
 }
 
 pub mod settlement;
+pub mod transfer;
 
 #[cfg(test)]
 mod tests;

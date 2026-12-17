@@ -907,7 +907,7 @@ impl SignedRoster {
     }
 
     /// The roster, if `by` signed it and it is well formed.
-    fn read(&self) -> Option<Roster> {
+    pub(crate) fn read(&self) -> Option<Roster> {
         if !verify(
             &self.by,
             &Self::signed_message(&self.roster),

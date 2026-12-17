@@ -1462,6 +1462,20 @@ reactivation of a revoked generation. Only an active key can be selected
 for a new group. Preserve public intermediate rotations for replay under
 the key actually installed at the relevant epoch.
 
+## Continuing ownership
+
+`TransferComplete` carries the accepted offer and reply, the outgoing
+Owner’s signed next roster and the incoming Owner’s signed copy of
+the existing policy under the next index. Check the hash, predecessor,
+origin and every role. Only the accepted change may occur. Keep policy
+version, bans and all other terms. Verify registration and current
+eligibility before installing the pair together.
+
+After a final closure, retain the original signed roster and rules with
+the verified transition. The effective Owner signs `ContinueRoster`
+against that proof and the old roster hash. The new roster must match
+the exact effective roles before ordinary editing resumes.
+
 ## Versioning
 
 `PROTOCOL_VERSION` goes up whenever the wire format changes

@@ -455,3 +455,174 @@ fn deletion_is_fenced_by_the_complete_settled_index_and_fresh_step_up() {
     page.query.snapshot = Digest([0; 32]);
     assert!(page.next(&query).is_err());
 }
+
+#[test]
+fn even_a_willing_pair_cannot_edit_rules_or_staff_during_a_handover() {
+    use super::transfer::{Carried, ContinueRoster, Current, TransferComplete};
+    use crate::moderation::{Policy, Roster};
+    use ed25519_dalek::Signer;
+
+    let kim = owner();
+    let sam = person("sam", 2);
+    let admin = |a: &Account| Admin {
+        address: a.address.clone(),
+        key: a.identity.to_vec(),
+        level: Level::Owner,
+    };
+    let roster = |by: u8, r: Roster| {
+        let roster = serde_json::to_vec(&r).unwrap();
+        SignedRoster {
+            signature: key(by)
+                .sign(&SignedRoster::signed_message(&roster))
+                .to_bytes()
+                .to_vec(),
+            roster,
+            by: key(by).verifying_key().to_bytes().to_vec(),
+        }
+    };
+    let rules = |by: u8, r: Policy| {
+        let policy = serde_json::to_vec(&r).unwrap();
+        SignedPolicy {
+            signature: key(by)
+                .sign(&SignedPolicy::signed_message(&policy))
+                .to_bytes()
+                .to_vec(),
+            policy,
+            by: key(by).verifying_key().to_bytes().to_vec(),
+        }
+    };
+    let room = crate::to_b64(&[7; 32]);
+    let effective = vec![admin(&kim.owner)];
+    let old = roster(
+        1,
+        Roster {
+            origin: room.clone(),
+            index: 1,
+            prev: crate::moderation::first_link(&room).to_vec(),
+            admins: effective.clone(),
+        },
+    );
+    let original = Policy {
+        room: room.clone(),
+        roster: 1,
+        version: 12,
+        banned: vec!["ana@example.org".into()],
+        ..Policy::default()
+    };
+    let old_rules = rules(1, original.clone());
+    let mut head = head();
+    head.roster = Digest(old.hash());
+    head.policy = Some(rules_hash(&old_rules));
+    let current = Current {
+        authority: &head,
+        room: &room,
+        roster: &old,
+        policy: Some(&old_rules),
+        effective: &effective,
+        assignment: &kim,
+    };
+    let sign = |who: u8, actor: &Account, a: &Assignment, h: &Authority, change: Change| {
+        Signed::sign(
+            &OwnerChange {
+                authority: h.clone(),
+                assignment: a.clone(),
+                actor: actor.clone(),
+                operation: Id::fresh(),
+                change,
+            },
+            &key(who),
+        )
+        .unwrap()
+    };
+    let new = Roster {
+        origin: room.clone(),
+        index: 2,
+        prev: old.hash().to_vec(),
+        admins: vec![admin(&sam)],
+    };
+    let carried = Policy {
+        roster: 2,
+        ..original
+    };
+    for change in 0..5 {
+        let mut next = new.clone();
+        let mut r = carried.clone();
+        match change {
+            1 => r.banned.clear(),
+            2 => next.admins.push(admin(&kim.owner)),
+            3 => next.admins.push(admin(&person("ana", 3))),
+            4 => next.prev[0] ^= 1,
+            _ => {}
+        }
+        let next = Carried {
+            roster: roster(1, next),
+            rules: Some(rules(2, r)),
+        };
+        let offer = sign(
+            1,
+            &kim.owner,
+            &kim,
+            &head,
+            Change::HandoverOffer {
+                candidate: sam.clone(),
+                next_roster: Digest(next.roster.hash()),
+            },
+        );
+        let reply = sign(
+            2,
+            &sam,
+            &kim,
+            &head,
+            Change::HandoverReply {
+                offer: offer.digest(),
+                answer: Reply::Accept,
+                carried_rules: next.rules.as_ref().map(rules_hash),
+            },
+        );
+        let done = TransferComplete {
+            consent: Consent { offer, reply },
+            next,
+        };
+        assert_eq!(
+            done.valid(&current, &head, &sam),
+            change == 0,
+            "change {change}"
+        );
+    }
+
+    let incoming = Assignment {
+        owner: sam.clone(),
+        registration: Id::fresh(),
+    };
+    let mut after = head.clone();
+    after.revision += 1;
+    after.transition = Some(Digest([1; 32]));
+    let next = Carried {
+        roster: roster(2, new.clone()),
+        rules: Some(rules(2, carried)),
+    };
+    let authority = sign(
+        2,
+        &sam,
+        &incoming,
+        &after,
+        Change::ContinueRoster {
+            next_roster: Digest(next.roster.hash()),
+            carried_rules: next.rules.as_ref().map(rules_hash),
+        },
+    );
+    let link = ContinueRoster { authority, next };
+    let now = Current {
+        authority: &after,
+        effective: &new.admins,
+        assignment: &incoming,
+        ..current
+    };
+    assert!(link.valid(&now));
+    let mut changed = after.clone();
+    changed.transition = Some(Digest([2; 32]));
+    assert!(!link.valid(&Current {
+        authority: &changed,
+        ..now
+    }));
+}

@@ -12,6 +12,8 @@ Start each server with an empty database and log in again from each app, so that
 
 ### Versions and connections
 
+- Keep bans and other roles intact through ownership changes.
+
 - Verify the hosting server's current MLS proposer against its key log.
 
 - Bind each distinct Remove to one admission and its full signed cause.
