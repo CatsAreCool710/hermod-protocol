@@ -256,7 +256,7 @@ impl Binding {
         })
     }
 
-    fn current(&self, list: &SignedDeviceList) -> bool {
+    pub fn current(&self, list: &SignedDeviceList) -> bool {
         let account = &self.challenge.account;
         let cert = &self.membership.cert;
         cert.address == account.address

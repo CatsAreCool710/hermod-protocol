@@ -1580,6 +1580,21 @@ member-signed head before every subsequent merge. A failed operation
 requires rollback and a fresh load. Explicitly remove pending references
 before deleting the group.
 
+## Membership continuity and join seals
+
+Use the exact credential and membership signer saved for the occupied
+admission. Keep them independent of replaceable MLS state. Compare
+the signed device list and account incarnation on a new session. If
+the signer is unavailable, an authorized device can sign a departure
+for its exact old admission. Remove retained material on confirmed
+departure, revocation or retirement. A delayed answer for a different
+admission cannot authorize its deletion.
+
+A signed join note occupies at most 2,048 plaintext bytes. Seal it in
+one padded 4,096-byte block with a 40-byte nonce and tag overhead. Bind
+it to the exact join attempt. Keep the public commit and its separate
+room-sealed copy together for live and replay verification.
+
 ## Versioning
 
 `PROTOCOL_VERSION` goes up whenever the wire format changes

@@ -452,6 +452,101 @@ async fn a_device_that_joins_again_drops_its_old_place() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn the_exact_admission_and_signer_survive_loss_of_group_state() {
+    use hermod_proto::{
+        binding::{Account, Admission, Group as Binding, Id, Pending},
+        keys::DeviceEntry,
+    };
+    let mut accounts = Accounts::default();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("member.db");
+    let mut kim = accounts.open(Some(&path), "kim@example.org").await;
+    kim.create(&lobby()).unwrap();
+    kim.accepted(&room(), 0).unwrap();
+    let account = Account {
+        address: kim.address.clone(),
+        identity: accounts
+            .secret(kim.address())
+            .identity_key()
+            .try_into()
+            .unwrap(),
+        incarnation: Id::fresh(),
+    };
+    let list = accounts.secret(&account.address).sign_device_list(
+        &account.address,
+        1,
+        vec![DeviceEntry {
+            device: kim.id.clone(),
+            key: kim.device_key(),
+        }],
+    );
+    let g = kim.group(&room()).unwrap();
+    let group = Binding {
+        room: room(),
+        generation: 1,
+        group: g.mls.group_id().as_slice().to_vec(),
+    };
+    let leaf = g.mls.own_leaf_node().unwrap();
+    let credential = leaf.credential().clone();
+    let membership_key = leaf.signature_key().as_slice().try_into().unwrap();
+    let place = Admission {
+        account: account.clone(),
+        group,
+        leaf: 0,
+        admitted: Some(0),
+        device: kim.id.clone(),
+        device_key: kim.device_key().try_into().unwrap(),
+        membership_key,
+    };
+    kim.retain_admission(&place).unwrap();
+    kim.forget(&room());
+    kim.close().await.unwrap();
+    let mut kim = accounts.open(Some(&path), "kim@example.org").await;
+    let retained = kim.retained(&place).unwrap();
+    assert_eq!(retained.credential.credential, credential);
+    assert_eq!(retained.signer.public(), place.membership_key);
+    let now = kim.now();
+    let pending = Pending::issue(
+        "hermod.test".into(),
+        "example.org".into(),
+        account,
+        room(),
+        Id::fresh(),
+        now,
+    )
+    .unwrap();
+    assert!(
+        retained
+            .proof(&kim, "example.net", pending.challenge(), &list)
+            .is_err()
+    );
+    let proof = retained
+        .proof(&kim, "hermod.test", pending.challenge(), &list)
+        .unwrap();
+    assert!(pending.accept(proof, &list, now).is_some());
+    let mut other = place.clone();
+    other.admitted = Some(4);
+    assert!(kim.retained(&other).is_err());
+    assert!(kim.retire_admission(&other).is_err());
+    assert!(kim.retained(&place).is_ok());
+    kim.retire_admission(&place).unwrap();
+    assert!(kim.retained(&place).is_err());
+    assert!(
+        SignatureKeyPair::read(
+            &Storage::new(&mut kim.conn),
+            &membership_key,
+            CIPHERSUITE.signature_algorithm()
+        )
+        .is_none()
+    );
+    let departure = kim.depart(&place).unwrap();
+    assert_eq!(departure.open(&place.device_key).unwrap().place, place);
+    other.device_key[0] ^= 1;
+    assert!(kim.depart(&other).is_none());
+    kim.close().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn someone_posing_as_another_account_is_taken_out() {
     let (mut accounts, mut server) = (Accounts::default(), Server::default());
     let mut kim = started(&mut accounts, &mut server, "kim@example.org").await;

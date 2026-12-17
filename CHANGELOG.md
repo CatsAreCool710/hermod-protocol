@@ -12,6 +12,9 @@ Start each server with an empty database and log in again from each app, so that
 
 ### Versions and connections
 
+- Keep the original device credential and membership signer through
+  loss of local group state and bind sealed join notes to their attempt.
+
 - Import and advance a public group under the host's room transaction.
   Check the signed head and explicitly retire each queued reference.
 

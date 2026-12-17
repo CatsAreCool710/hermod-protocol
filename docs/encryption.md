@@ -374,6 +374,14 @@ to the acting device, attempt and previous accepted head. The observer
 can check the public change but lacks the private path and application
 secrets. Members still perform their own MLS checks.
 
+### Join notes and resynchronization
+
+The device seals its original signed note before building a self-join.
+Open the sealed commit separately and compare every byte with the public
+commit. Keep the original membership signer in the protected device store
+while it can still represent an admission. Check normal leaf lifetimes
+when joining from a snapshot.
+
 ### Who may take whom out
 
 MLS lets any member propose and commit a removal. Hermod limits what

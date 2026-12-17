@@ -16,6 +16,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 
 pub const MAX_COMMIT_DATA: usize = 64 * 1024;
+/// One padded 4 KiB block plus the room seal (nonce and tag).
+pub const SEALED_JOIN_NOTE: usize = 4096 + 40;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -326,7 +328,7 @@ impl Authenticated {
                 | (Content::Renew, Operation::Renew)
                 | (Content::Rotate, Operation::Rotate) => true,
                 (Content::Join { sealed_note }, Operation::Join) => {
-                    (1..=crate::MAX_JOIN_NOTE).contains(&sealed_note.len())
+                    sealed_note.len() == SEALED_JOIN_NOTE
                 }
                 (Content::Remove { backing }, Operation::Remove) => backing.complete(at),
                 _ => false,

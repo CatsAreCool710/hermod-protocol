@@ -47,6 +47,7 @@
 pub mod account;
 pub mod audience;
 pub mod handoff;
+pub mod membership;
 pub mod profile;
 pub mod room;
 
@@ -272,8 +273,7 @@ const MAX_RECEIVE_KEYS: usize = 256;
 const MAX_KEYS_PER_SENDER: usize = 64;
 
 /// How long a member's place in a group is valid without being renewed.
-/// Long, because devices join without anyone online to renew them, and
-/// joins skip the check anyway.
+/// Devices may join without another member online to renew its keys.
 const LEAF_LIFETIME_SECONDS: u64 = 10 * 365 * 24 * 3600;
 
 /// What [`Device::join`], [`Device::tidy`] hand the server, sealed with
@@ -751,15 +751,16 @@ fn delete_group(conn: &mut SqliteConnection, mls: &mut MlsGroup) {
                 .execute(&mut *conn),
         );
     }
-    let storage = Storage::new(conn);
-    if let Some(leaf) = mls.own_leaf_node() {
+    if let Some(leaf) = mls.own_leaf_node()
+        && !membership::retained_key(conn, leaf)
+    {
         let _ = SignatureKeyPair::delete(
-            &storage,
+            &Storage::new(conn),
             leaf.signature_key().as_slice(),
             CIPHERSUITE.signature_algorithm(),
         );
     }
-    let _ = mls.delete(&storage);
+    let _ = mls.delete(&Storage::new(conn));
 }
 
 /// After secrets were deleted or replaced: `secure_delete` has zeroed
@@ -1467,7 +1468,6 @@ fn external_join<P: OpenMlsProvider>(
         .with_config(join_config())
         .with_aad(note.to_vec())
         .with_ratchet_tree(tree)
-        .skip_lifetime_validation()
         .build_group(provider, info, credential)
         .map_err(|e| anyhow!("the GroupInfo does not do: {e:?}"))?
         .load_psks(provider.storage())

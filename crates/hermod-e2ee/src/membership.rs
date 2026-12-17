@@ -1,0 +1,282 @@
+//! Credential continuity independent of disposable MLS state. The signer
+//! stays in the OpenMLS keystore. Only its id and exact BasicCredential
+//! bytes are retained separately for the admission.
+
+use crate::{CIPHERSUITE, Device, Membership, Storage, block, get, set};
+use anyhow::{Context, Result, ensure};
+use hermod_proto::{
+    binding::{Account, Admission, Attempt, Binding, Challenge, Group, Proof},
+    keylog::device_list_hash,
+    keys::SignedDeviceList,
+    proposed::Departure,
+    record::Signed,
+    wire::Mutation,
+};
+use openmls::prelude::*;
+use openmls_basic_credential::SignatureKeyPair;
+use serde::{Deserialize, Serialize};
+use sqlx::SqliteConnection;
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Saved {
+    place: Admission,
+    #[serde(with = "serde_with::As::<hermod_proto::B64>")]
+    credential: Vec<u8>,
+}
+fn name(a: &Admission) -> String {
+    format!("admission:{}", hermod_proto::to_b64(&a.membership_key))
+}
+
+fn check(m: &Membership, a: &Admission) -> bool {
+    m.valid_for(&a.group.room, &a.membership_key)
+        && m.identity_key == a.account.identity
+        && m.cert.address == a.account.address
+        && m.cert.device == a.device
+        && m.cert.key == a.device_key
+}
+
+impl Saved {
+    fn read(conn: &mut SqliteConnection, a: &Admission) -> Result<Self> {
+        let value = block(get(conn, &name(a)))?.context("missing retained admission")?;
+        let saved: Self = serde_json::from_str(&value)?;
+        ensure!(
+            saved.place == *a && check(&serde_json::from_slice(&saved.credential)?, a),
+            "stale admission"
+        );
+        Ok(saved)
+    }
+}
+
+/// Ephemeral access to one signer. Never expose a raw signing operation.
+pub struct Enrollment {
+    pub(crate) signer: SignatureKeyPair,
+    pub(crate) credential: CredentialWithKey,
+    account: Account,
+    group: Group,
+}
+
+impl Enrollment {
+    pub fn admission(&self, leaf: u32, admitted: Option<u64>) -> Result<Admission> {
+        let m: Membership =
+            serde_json::from_slice(self.credential.credential.serialized_content())?;
+        let a = Admission {
+            group: self.group.clone(),
+            leaf,
+            admitted,
+            account: self.account.clone(),
+            device: m.cert.device.clone(),
+            device_key: m.cert.key.as_slice().try_into()?,
+            membership_key: self.signer.public().try_into()?,
+        };
+        ensure!(check(&m, &a), "invalid membership");
+        Ok(a)
+    }
+
+    /// Store within the transaction accepting this admission. In particular,
+    /// an unanswered replacement does not overwrite the confirmed place.
+    pub(crate) fn retain(&self, conn: &mut SqliteConnection, place: &Admission) -> Result<()> {
+        ensure!(
+            self.admission(place.leaf, place.admitted)? == *place,
+            "wrong admission"
+        );
+        self.signer.store(&Storage::new(conn))?;
+        let saved = Saved {
+            place: place.clone(),
+            credential: self.credential.credential.serialized_content().to_owned(),
+        };
+        block(set(conn, &name(place), &serde_json::to_string(&saved)?))
+    }
+
+    pub fn proof(
+        &self,
+        device: &Device,
+        hub: &str,
+        challenge: &Challenge,
+        current: &SignedDeviceList,
+    ) -> Result<Proof> {
+        let b = Binding {
+            challenge: challenge.clone(),
+            membership: serde_json::from_slice(self.credential.credential.serialized_content())?,
+            membership_key: self.signer.public().try_into()?,
+            list_version: current
+                .open(&self.account.identity)
+                .context("invalid device list")?
+                .version,
+            list_hash: device_list_hash(current),
+        };
+        ensure!(
+            challenge.hub == hub
+                && challenge.room == self.group.room
+                && challenge.account == self.account
+                && self.account.at_home(&challenge.home)
+                && device.now() < challenge.expires
+                && b.current(current)
+                && b.membership.cert.device == device.id(),
+            "invalid room challenge"
+        );
+        b.prove(&device.device_key).context("device key mismatch")
+    }
+}
+
+impl Device {
+    /// For fresh creation or after proving the old device is absent.
+    pub fn enroll(&self, account: &Account, group: &Group) -> Result<Enrollment> {
+        ensure!(
+            group.valid()
+                && account.address == self.address()
+                && self
+                    .secret
+                    .as_ref()
+                    .is_some_and(|s| s.identity_key() == account.identity),
+            "wrong membership account"
+        );
+        let (signer, credential) = self.membership(&group.room)?;
+        Ok(Enrollment {
+            signer,
+            credential,
+            account: account.clone(),
+            group: group.clone(),
+        })
+    }
+
+    /// Pin the exact credential held in an existing group before adoption
+    /// or disposing of stale group state.
+    pub fn retain_admission(&mut self, a: &Admission) -> Result<()> {
+        let room = &a.group.room;
+        let g = self.group(room).context("missing local group")?;
+        ensure!(
+            g.mls.is_active()
+                && !g.unconfirmed()
+                && g.mls.group_id().as_slice() == a.group.group
+                && g.mls.own_leaf_index().u32() == a.leaf,
+            "unexpected local admission"
+        );
+        let leaf = g.mls.own_leaf_node().context("missing local membership")?;
+        let credential = CredentialWithKey {
+            credential: leaf.credential().clone(),
+            signature_key: leaf.signature_key().clone(),
+        };
+        ensure!(
+            credential.signature_key.as_slice() == a.membership_key
+                && a.device == self.id
+                && a.device_key.as_slice() == self.device_key()
+                && a.account.address == self.address,
+            "wrong membership signer"
+        );
+        let signer = SignatureKeyPair::read(
+            &Storage::new(&mut self.conn),
+            &a.membership_key,
+            CIPHERSUITE.signature_algorithm(),
+        )
+        .context("membership signer unavailable")?;
+        let e = Enrollment {
+            signer,
+            credential,
+            account: a.account.clone(),
+            group: a.group.clone(),
+        };
+        e.retain(&mut self.conn, a)
+    }
+
+    /// Both the scratch and real external commit use this exact value.
+    /// Failure must not allocate another signer for the occupied device.
+    pub fn retained(&mut self, a: &Admission) -> Result<Enrollment> {
+        let saved = Saved::read(&mut self.conn, a)?;
+        ensure!(
+            a.account.address == self.address
+                && a.device == self.id
+                && a.device_key.as_slice() == self.device_key()
+                && self
+                    .secret
+                    .as_ref()
+                    .is_some_and(|s| s.identity_key() == a.account.identity),
+            "wrong device"
+        );
+        let signer = SignatureKeyPair::read(
+            &Storage::new(&mut self.conn),
+            &a.membership_key,
+            CIPHERSUITE.signature_algorithm(),
+        )
+        .filter(|k| k.public() == a.membership_key)
+        .context("membership signer unavailable")?;
+        let credential = CredentialWithKey {
+            credential: BasicCredential::new(saved.credential).into(),
+            signature_key: signer.public().into(),
+        };
+        Ok(Enrollment {
+            signer,
+            credential,
+            account: a.account.clone(),
+            group: a.group.clone(),
+        })
+    }
+
+    pub fn depart(&self, a: &Admission) -> Option<Signed<Departure>> {
+        if !a.group.valid()
+            || a.account.address != self.address
+            || a.device != self.id
+            || a.device_key.as_slice() != self.device_key()
+            || self.secret.as_ref()?.identity_key() != a.account.identity
+        {
+            return None;
+        }
+        Signed::sign(
+            &Departure {
+                place: a.clone(),
+                at: self.now(),
+            },
+            &self.device_key,
+        )
+    }
+
+    pub fn authorize_change(
+        &self,
+        proof: &Proof,
+        attempt: Attempt,
+        body: Vec<u8>,
+    ) -> Option<Mutation> {
+        let b = &proof.binding;
+        if b.challenge.account.address != self.address
+            || b.membership.cert.device != self.id
+            || self.now() >= b.challenge.expires
+        {
+            return None;
+        }
+        let signature = b.authorize(&self.device_key, &attempt, &body)?;
+        Some(Mutation {
+            attempt,
+            body,
+            signature,
+        })
+    }
+
+    /// Erase only the confirmed old admission. Reusing a signer in a
+    /// replacement must not allow a late answer to erase the new one.
+    pub fn retire_admission(&mut self, a: &Admission) -> Result<()> {
+        Saved::read(&mut self.conn, a)?;
+        let mut tx = block(sqlx::Connection::begin(&mut self.conn))?;
+        SignatureKeyPair::delete(
+            &Storage::new(&mut tx),
+            &a.membership_key,
+            CIPHERSUITE.signature_algorithm(),
+        )?;
+        block(
+            sqlx::query("DELETE FROM hermod_device WHERE key=?")
+                .bind(name(a))
+                .execute(&mut *tx),
+        )?;
+        block(tx.commit())?;
+        crate::scrub(&mut self.conn);
+        Ok(())
+    }
+}
+
+pub(crate) fn retained_key(conn: &mut SqliteConnection, leaf: &LeafNode) -> bool {
+    let key = format!(
+        "admission:{}",
+        hermod_proto::to_b64(leaf.signature_key().as_slice())
+    );
+    // Never erase an otherwise recoverable signer on a transient read failure.
+    !matches!(block(get(conn, &key)), Ok(None))
+}

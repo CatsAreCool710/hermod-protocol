@@ -74,14 +74,15 @@ impl<'a> View<'a> {
             "incomplete admissions"
         );
         let mut places = HashMap::new();
-        let mut devices = HashSet::new();
+        // An existing group can have two authenticated pre-adoption
+        // leaves for one certified device. Preserve each admission.
+        // A new external commit still cannot create a duplicate.
         let mut keys = HashSet::new();
         for a in occupied {
             ensure!(
                 at.contains(a)
                     && places.insert(a.leaf, a).is_none()
-                    && devices.insert((&a.account.address, &a.device))
-                    && keys.insert(a.device_key)
+                    && keys.insert(a.membership_key)
                     && group
                         .leaf(LeafNodeIndex::new(a.leaf))
                         .is_some_and(|l| matches_leaf(a, l)),

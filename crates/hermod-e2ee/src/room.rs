@@ -16,7 +16,7 @@ pub struct RoomKey([u8; 32]);
 
 impl std::fmt::Debug for RoomKey {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "RoomKey({})", self.id())
+        f.write_str("RoomKey(<redacted>)")
     }
 }
 
@@ -82,6 +82,61 @@ impl RoomKey {
             ))
             .to_bytes()
             .to_vec()
+    }
+
+    /// Keep signed invitation labels and acceptances under a separate
+    /// purpose. The exact sealed note is authenticated in the MLS commit.
+    pub fn seal_join_note(
+        &self,
+        attempt: &hermod_proto::binding::Attempt,
+        note: &[u8],
+    ) -> anyhow::Result<Vec<u8>> {
+        anyhow::ensure!(
+            note.len() <= hermod_proto::MAX_JOIN_NOTE,
+            "join note too large"
+        );
+        let aad = self.join_scope(attempt)?;
+        let padded = pad_group_message(note, hermod_proto::proposed::SEALED_JOIN_NOTE);
+        Ok(seal(&self.part(WRAP_LABEL), &aad, &padded))
+    }
+
+    fn join_scope(&self, attempt: &hermod_proto::binding::Attempt) -> anyhow::Result<Vec<u8>> {
+        anyhow::ensure!(
+            attempt.operation == hermod_proto::binding::Operation::Join
+                && attempt.group.valid()
+                && attempt.group.room == self.id(),
+            "wrong join scope"
+        );
+        Ok(hermod_proto::keys::signed(
+            "room join note",
+            &[&serde_json::to_vec(attempt)?],
+        ))
+    }
+
+    pub fn open_join_note(
+        &self,
+        attempt: &hermod_proto::binding::Attempt,
+        sealed: &[u8],
+    ) -> anyhow::Result<Vec<u8>> {
+        anyhow::ensure!(
+            sealed.len() == hermod_proto::proposed::SEALED_JOIN_NOTE,
+            "invalid join note length"
+        );
+        let aad = self.join_scope(attempt)?;
+        let note = unpadded(open(&self.part(WRAP_LABEL), &aad, sealed)?)?;
+        anyhow::ensure!(
+            note.len() <= hermod_proto::MAX_JOIN_NOTE,
+            "join note too large"
+        );
+        Ok(note)
+    }
+
+    /// Check the entire external commit copy before merging, including
+    /// on replay. An openable copy from a different commit is insufficient.
+    pub fn matches_join(&self, commit: &[u8], sealed: &[u8]) -> bool {
+        !commit.is_empty()
+            && sealed.len() <= hermod_proto::MAX_GROUP_MESSAGE
+            && self.unwrap(sealed).is_ok_and(|bytes| bytes == commit)
     }
 
     /// Seals an MLS commit the server will keep or pass on, padded
@@ -179,6 +234,43 @@ fn unpadded(padded: Vec<u8>) -> anyhow::Result<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_join_needs_its_own_room_copy_and_a_note_bound_to_the_attempt() {
+        use hermod_proto::binding::{Attempt, Group, Id, Operation};
+        let key = RoomKey::random();
+        let room = key.id();
+        let group = Group {
+            group: [room.as_bytes(), b"\0", &[0; 16]].concat(),
+            generation: 1,
+            room,
+        };
+        let mut a = Attempt {
+            group,
+            base: 1,
+            revision: 2,
+            control_revision: 3,
+            attempt: Id::fresh(),
+            operation: Operation::Join,
+        };
+        let note = vec![1; hermod_proto::MAX_JOIN_NOTE];
+        let sealed = key.seal_join_note(&a, &note).unwrap();
+        assert_eq!(key.open_join_note(&a, &sealed).unwrap(), note);
+        assert_eq!(key.seal_join_note(&a, &[]).unwrap().len(), sealed.len());
+        assert!(
+            key.seal_join_note(&a, &[0; hermod_proto::MAX_JOIN_NOTE + 1])
+                .is_err()
+        );
+        a.attempt = Id::fresh();
+        assert!(key.open_join_note(&a, &sealed).is_err());
+        assert!(key.unwrap(&sealed).is_err());
+        let copy = key.wrap(b"commit");
+        assert!(key.matches_join(b"commit", &copy));
+        assert!(!key.matches_join(b"commit!", &copy));
+        assert!(!key.matches_join(b"commit", &[]));
+        assert!(!RoomKey::random().matches_join(b"commit", &copy));
+        assert!(!format!("{key:?}").contains(&key.id()));
+    }
 
     #[test]
     fn group_messages_are_padded_and_open_only_padded() {
