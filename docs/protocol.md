@@ -1569,6 +1569,17 @@ The lint probe compiles under normal rules and fails under the production
 lint on external Add, external settings and new-member Add constructors,
 including aliased calls. Revisit the constructor list on dependency changes.
 
+## Host observation
+
+Use one borrowed connection in the serialized room write. Import the
+initial signed GroupInfo and separate tree with normal lifetime checks.
+Validate every occupied leaf, the exact sender extension and the first
+member path before committing the transaction. Store the advanced group
+only. Verify existing state, authenticated attempt, batch and resulting
+member-signed head before every subsequent merge. A failed operation
+requires rollback and a fresh load. Explicitly remove pending references
+before deleting the group.
+
 ## Versioning
 
 `PROTOCOL_VERSION` goes up whenever the wire format changes

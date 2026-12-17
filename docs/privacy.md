@@ -72,6 +72,14 @@ It keeps no public group, roster or replay archive for those rooms.
 Delete pending forwarding evidence on a verified durable receipt.
 Keep session challenges transient and signed control bodies out of logs.
 
+## Starting material at the host
+
+The hosting server and forwarding server can see the starting epoch’s
+public joining key during creation and adoption, including an interrupted
+start. No joins or content use that epoch. Drop the clear import material
+on completion or staging expiry and keep only the sealed successor
+GroupInfo for subsequent joins.
+
 ## What staff can see
 
 Staff tools list hosted public channels only. An invite-only channel

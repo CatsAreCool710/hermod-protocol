@@ -606,3 +606,247 @@ async fn only_the_persisted_installed_key_can_make_a_remove_for_this_leaf() {
     key.retire(&Storage::new(&mut conn)).unwrap();
     assert!(SigningService::load(&Storage::new(&mut conn), &public).is_err());
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn public_start_adoption_and_pending_references_share_one_transaction() {
+    use hermod_mls::{
+        observer::{Current, Observer, Submission, head},
+        storage::{Provider, Storage},
+    };
+    use hermod_proto::{binding::Channel, record::Signed};
+    use openmls_rust_crypto::RustCrypto;
+    use sqlx::{Connection, SqliteConnection};
+    let mut conn = SqliteConnection::connect("sqlite::memory:").await.unwrap();
+    Storage::new(&mut conn).run_migrations().unwrap();
+    sqlx::query("CREATE TABLE accepted (generation INTEGER PRIMARY KEY)")
+        .execute(&mut conn)
+        .await
+        .unwrap();
+    let crypto = RustCrypto::default();
+    for adopt in [false, true] {
+        let p = P::default();
+        let external = pair();
+        let key = logged(&external);
+        let room = hermod_proto::to_b64(&[8; 32]);
+        let group = Group {
+            group: [room.as_bytes(), b"\0", &[u8::from(adopt); 16]].concat(),
+            generation: 1,
+            room,
+        };
+        let member = identity(&group, 0);
+        let mut cfg = MlsGroupCreateConfig::builder()
+            .ciphersuite(SUITE)
+            .wire_format_policy(MIXED_PLAINTEXT_WIRE_FORMAT_POLICY);
+        if !adopt {
+            cfg = cfg
+                .with_group_context_extensions(Extensions::single(sender_extension(&key)).unwrap());
+        }
+        let mut g = MlsGroup::new_with_group_id(
+            &p,
+            &member.signer,
+            &cfg.build(),
+            GroupId::from_slice(&group.group),
+            member.credential.clone(),
+        )
+        .unwrap();
+        if adopt {
+            advance(&mut g, &p, &member.signer, None);
+            g.merge_pending_commit(&p).unwrap();
+        }
+        let channel = Channel {
+            host: key.domain.clone(),
+            creation: Id::fresh(),
+            origin_hash: [9; 32],
+        };
+        let at = Position {
+            group,
+            epoch: g.epoch().as_u64(),
+            revision: 1,
+            control_revision: 2,
+        };
+        let attempt = Attempt {
+            group: at.group.clone(),
+            base: at.epoch,
+            revision: at.revision,
+            control_revision: at.control_revision,
+            attempt: Id::fresh(),
+            operation: if adopt {
+                Operation::Adopt
+            } else {
+                Operation::Create
+            },
+        };
+        let data = Authenticated {
+            attempt: attempt.clone(),
+            content: if adopt {
+                Content::Adopt
+            } else {
+                Content::Create
+            },
+        };
+        let info = wire(
+            &g.export_group_info(p.crypto(), &member.signer, false)
+                .unwrap(),
+        );
+        let tree = g.export_ratchet_tree().tls_serialize_detached().unwrap();
+        g.set_aad(data.encode(&at).unwrap());
+        let mut builder = g.commit_builder().force_self_update(true);
+        if adopt {
+            builder = builder
+                .propose_group_context_extensions(
+                    Extensions::single(sender_extension(&key)).unwrap(),
+                )
+                .unwrap();
+        }
+        let commit = wire(
+            &builder
+                .load_psks(p.storage())
+                .unwrap()
+                .build(p.rand(), p.crypto(), &member.signer, |_| true)
+                .unwrap()
+                .stage_commit(&p)
+                .unwrap()
+                .into_commit(),
+        );
+        let expected = head(
+            &channel,
+            None,
+            &attempt,
+            &member.place,
+            g.pending_commit().unwrap().group_context(),
+            &commit,
+        )
+        .unwrap();
+        let signed = Signed::sign(&expected, &SigningKey::from_bytes(&[40; 32])).unwrap();
+        let occupied = [member.place.clone()];
+        let starting = Current {
+            at: &at,
+            occupied: &occupied,
+            installed: (!adopt).then_some(&key),
+        };
+        let submission = Submission {
+            channel: &channel,
+            attempt: &attempt,
+            actor: &member.place,
+            head: &signed,
+            prior: None,
+            next_key: adopt.then_some(&key),
+            batch: None,
+            wire: &commit,
+        };
+        let next = Position {
+            epoch: at.epoch + 1,
+            ..at.clone()
+        };
+        let accepted = Current {
+            at: &next,
+            installed: Some(&key),
+            occupied: &occupied,
+        };
+        let bad = Signed::sign(&expected, &SigningKey::from_bytes(&[41; 32])).unwrap();
+        let mut tx = conn.begin().await.unwrap();
+        assert!(
+            Observer::start(
+                &Provider::new(&mut tx, &crypto),
+                &starting,
+                &info,
+                &tree,
+                &Submission {
+                    head: &bad,
+                    ..submission
+                }
+            )
+            .is_err()
+        );
+        tx.rollback().await.unwrap();
+        assert!(
+            PublicGroup::load(&Storage::new(&mut conn), g.group_id())
+                .unwrap()
+                .is_none()
+        );
+        for rollback in [true, false] {
+            let mut tx = conn.begin().await.unwrap();
+            assert_eq!(
+                Observer::start(
+                    &Provider::new(&mut tx, &crypto),
+                    &starting,
+                    &info,
+                    &tree,
+                    &submission
+                )
+                .unwrap(),
+                data
+            );
+            sqlx::query("INSERT INTO accepted VALUES (?)")
+                .bind(i64::from(adopt))
+                .execute(&mut *tx)
+                .await
+                .unwrap();
+            if rollback {
+                tx.rollback().await.unwrap();
+                assert!(Observer::load(&Storage::new(&mut conn), &accepted).is_err());
+                let row: i64 =
+                    sqlx::query_scalar("SELECT count(*) FROM accepted WHERE generation=?")
+                        .bind(i64::from(adopt))
+                        .fetch_one(&mut conn)
+                        .await
+                        .unwrap();
+                assert_eq!(row, 0);
+            } else {
+                tx.commit().await.unwrap();
+            }
+        }
+        g.merge_pending_commit(&p).unwrap();
+        let proposal = wire(
+            &ExternalProposal::new_remove::<P>(
+                g.own_leaf_index(),
+                g.group_id().clone(),
+                g.epoch(),
+                &external,
+                SenderExtensionIndex::new(0),
+            )
+            .unwrap(),
+        );
+        let remove = {
+            let mut tx = conn.begin().await.unwrap();
+            let provider = Provider::new(&mut tx, &crypto);
+            let mut observer = Observer::load(provider.storage(), &accepted).unwrap();
+            assert_eq!(
+                observer.tree().unwrap(),
+                g.export_ratchet_tree().tls_serialize_detached().unwrap()
+            );
+            let one = observer
+                .queue(&provider, &proposal, &member.place, &accepted)
+                .unwrap();
+            assert_eq!(
+                observer
+                    .queue(&provider, &proposal, &member.place, &accepted)
+                    .unwrap(),
+                one
+            );
+            tx.commit().await.unwrap();
+            one
+        };
+        let mut tx = conn.begin().await.unwrap();
+        let s = Storage::new(&mut tx);
+        let mut observer = Observer::load(&s, &accepted).unwrap();
+        assert!(observer.cancel(&s, remove.reference).unwrap());
+        assert!(!observer.cancel(&s, remove.reference).unwrap());
+        tx.rollback().await.unwrap();
+        let mut tx = conn.begin().await.unwrap();
+        let s = Storage::new(&mut tx);
+        assert_eq!(
+            PublicGroup::load(&s, g.group_id())
+                .unwrap()
+                .unwrap()
+                .queued_proposals(&s)
+                .unwrap()
+                .len(),
+            1
+        );
+        Observer::retire(&s, &at.group).unwrap();
+        assert!(PublicGroup::load(&s, g.group_id()).unwrap().is_none());
+        assert!(g.public_group().queued_proposals(&s).unwrap().is_empty());
+        tx.commit().await.unwrap();
+    }
+}

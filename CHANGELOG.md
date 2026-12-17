@@ -12,6 +12,9 @@ Start each server with an empty database and log in again from each app, so that
 
 ### Versions and connections
 
+- Import and advance a public group under the host's room transaction.
+  Check the signed head and explicitly retire each queued reference.
+
 - Confine the host’s MLS signing key to a Remove-only crate with checked
   downstream and forbidden-constructor compile probes.
 

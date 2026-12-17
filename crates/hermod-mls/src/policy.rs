@@ -96,7 +96,7 @@ impl<'a> View<'a> {
         })
     }
 
-    pub fn target(&self, place: &Admission) -> Result<Target<'_>> {
+    pub fn target(&self, place: &Admission) -> Result<Target<'a>> {
         let key = self
             .installed
             .ok_or_else(|| anyhow!("no installed proposer"))?;

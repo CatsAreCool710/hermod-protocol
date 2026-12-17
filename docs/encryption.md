@@ -367,6 +367,13 @@ and signed commit for review. Only the observer and a local carrier can
 prevent acceptance before publication. A receiver records the discrepancy
 and follows the structurally valid transition.
 
+### Member-authenticated heads
+
+Bind each public commit, resulting group context and OpenMLS tree hash
+to the acting device, attempt and previous accepted head. The observer
+can check the public change but lacks the private path and application
+secrets. Members still perform their own MLS checks.
+
 ### Who may take whom out
 
 MLS lets any member propose and commit a removal. Hermod limits what
