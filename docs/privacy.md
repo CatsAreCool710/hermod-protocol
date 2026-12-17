@@ -58,6 +58,13 @@ receipt for the channel’s lifetime. Expire undelivered grants within
 seven days. Discard the old server history on replacement. Local history
 keeps its original generation and retention.
 
+## Staff control references
+
+Keep one independent reference for each suspension in an authorized view.
+A private case shows only the holds it can lift. Never send a private id
+or title with a staff action or audit record. A name-block receipt can
+only follow deletion of a hosted public channel.
+
 ## What staff can see
 
 Staff tools list hosted public channels only. An invite-only channel

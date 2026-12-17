@@ -579,6 +579,8 @@ pub struct CaseDetail {
     pub passed_to: Option<String>,
     /// Present only for a case authorized for a channel decision at this host.
     pub revision: Option<u64>,
+    /// Only the handles this verified case is allowed to lift.
+    pub suspensions: Vec<crate::Suspension>,
 }
 
 /// Internal service record. Never serialize it to a staff client.
@@ -650,6 +652,7 @@ impl Report {
             forwarded_by: self.forwarded_by.clone(),
             passed_to: self.passed_to.clone(),
             revision,
+            suspensions: vec![],
         }
     }
 

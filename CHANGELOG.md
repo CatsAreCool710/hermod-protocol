@@ -12,6 +12,9 @@ Start each server with an empty database and log in again from each app, so that
 
 ### Versions and connections
 
+- Scope staff lifts to a single hold, reserve listing and join controls for
+  public channels, and require a public deletion receipt to block a name.
+
 - Bind recovery to a member-signed head, exact coverage and a fresh group.
 
 - Keep bans and other roles intact through ownership changes.

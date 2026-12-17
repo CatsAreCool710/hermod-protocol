@@ -1497,6 +1497,20 @@ public ones. Resolve a lost answer by attempt. Retain a minimal signed
 `Restarted` receipt and the generation floor. Discard temporary evidence
 under the replay limits.
 
+## Staff decisions
+
+`PublicChannelAction` can suppress or restore discovery, lock or unlock
+joins, suspend, lift one named hold or confirm deletion. An authorized
+private `ReportChannelAction` permits only a suspension, a lift in that
+case’s scope or confirmed deletion. A person or contact case permits no
+channel decisions. Check revision, operation id, current authorization,
+view and destination inside the write. Reject oversized or unsafe reasons.
+
+Moderators may make those channel decisions. Admins may also block a
+verified former public name with its `PublicDeletion` receipt or release
+one existing block. `FinalClosure` requires an Admin, the exact account
+incarnation and explicit confirmation. Disable remains reversible.
+
 ## Versioning
 
 `PROTOCOL_VERSION` goes up whenever the wire format changes

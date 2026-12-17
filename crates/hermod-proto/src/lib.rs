@@ -2583,6 +2583,12 @@ pub enum ServerMessage {
     ServerChannels {
         channels: Vec<ServerChannel>,
     },
+    /// Issued only for a successful public deletion at the hosting server.
+    PublicDeletion {
+        operation: String,
+        name: String,
+        deletion: binding::Id,
+    },
     /// A message from the server's admins to every user. Not end-to-end
     /// encrypted: the server is its sender. Sent live, and at login for
     /// those who missed it, until it expires. `id` goes up.
@@ -2680,7 +2686,7 @@ pub enum ServerMessage {
         #[serde(default, skip_serializing_if = "report::is_zero")]
         more_reports: u32,
         /// Public channel names nobody may make.
-        blocked_names: Vec<String>,
+        blocked_names: Vec<NameBlock>,
     },
     /// Answer to `SignupFinish`: the account `address` is made, and waits
     /// for an admin to approve it. The connection closes after this.
@@ -3136,6 +3142,7 @@ impl std::fmt::Debug for ServerMessage {
                 .field("public", public)
                 .field("private", private)
                 .finish(),
+            ServerMessage::PublicDeletion { .. } => f.write_str("PublicDeletion"),
             ServerMessage::CaseDetail { .. } => f.write_str("CaseDetail"),
             ServerMessage::ServerChannels { channels } => f
                 .debug_struct("ServerChannels")
@@ -4860,6 +4867,13 @@ pub enum AdminRequest {
     Enable {
         name: String,
     },
+    /// Separate, irreversible action after review. A stale account
+    /// incarnation cannot close a later account under the same name.
+    FinalClosure {
+        subject: binding::Account,
+        operation: binding::Id,
+        confirmed: bool,
+    },
     /// Send an announcement to every user ([`ServerMessage::Announcement`]).
     Announce {
         text: String,
@@ -4900,13 +4914,14 @@ pub enum AdminRequest {
         operation: String,
         change: ChannelAction,
     },
-    /// Stop anyone making a public channel with this name. A channel that
-    /// has it already stays until it is closed.
+    /// Resolve a former public name from the verified deletion.
     BlockName {
-        name: String,
+        deletion: binding::Id,
+        operation: binding::Id,
     },
     UnblockName {
-        name: String,
+        block: binding::Id,
+        operation: binding::Id,
     },
     /// A report was dealt with: say what came of it. Its reporter is
     /// told once that the admins looked at it, and never what they
@@ -5026,19 +5041,72 @@ pub enum AdminRequest {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct PublicChannelRef(#[serde(with = "serde_with::As::<B64>")] pub [u8; 16]);
 
-/// The channel decisions allowed in both a public listing and a verified case.
+/// A block identifies a verified former public name. The operation
+/// releasing it names the block, never an active room.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NameBlock {
+    pub block: binding::Id,
+    pub name: String,
+}
+
+/// One opaque reference to a suspension in this view. A reference
+/// issued for a case cannot be used for a different case or public view.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Suspension {
+    pub hold: binding::Id,
+    pub inherited: bool,
+    pub until: Option<i64>,
+}
+
+/// The host derives this from the current verified target, never the peer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StaffView<'a> {
+    Public(&'a [Suspension]),
+    PrivateCase(&'a [Suspension]),
+    EvidenceOnly,
+}
+
+/// The channel decisions available to staff. Scope still needs checking
+/// against the actor, destination, current binding and revision on write.
 #[derive(derive_more::Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ChannelAction {
+    Delist {
+        suppressed: bool,
+    },
+    LockJoins {
+        locked: bool,
+    },
     Suspend {
         #[debug("<redacted>")]
         #[serde(default, skip_serializing_if = "String::is_empty")]
         reason: String,
     },
-    Lift,
+    Lift {
+        hold: binding::Id,
+    },
     Delete {
         confirmed: bool,
     },
+}
+
+impl ChannelAction {
+    pub fn permitted_in(&self, view: StaffView<'_>) -> bool {
+        let holds = match view {
+            StaffView::EvidenceOnly => return false,
+            StaffView::Public(holds) | StaffView::PrivateCase(holds) => holds,
+        };
+        match self {
+            Self::Delist { .. } | Self::LockJoins { .. } => matches!(view, StaffView::Public(_)),
+            Self::Suspend { reason } => {
+                reason.chars().count() <= MAX_REASON_CHARS && text::plain(reason) == *reason
+            }
+            Self::Lift { hold } => holds.iter().any(|h| h.hold == *hold),
+            Self::Delete { confirmed } => *confirmed,
+        }
+    }
 }
 
 /// A place on the server's staff, from least to most. Each role may do
@@ -5046,8 +5114,7 @@ pub enum ChannelAction {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ServerRole {
-    /// Reports, closing channels, keeping someone out of one or out of
-    /// every public channel, and warning an account.
+    /// Reports, authorized channel actions and account warnings.
     Moderator,
     /// That, and accounts (sign-ups, bots, suspending, disabling), blocking channel
     /// names, announcements and the message of the day.
@@ -5095,9 +5162,9 @@ pub struct ServerChannel {
     pub members_most: Option<u32>,
     /// Connections in it now, not counting anyone invisible.
     pub online: u32,
-    /// The server's staff suspended it: nobody opens it.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub suspended: bool,
+    pub suspensions: Vec<Suspension>,
+    pub joins_locked: bool,
+    pub delisted: bool,
 }
 
 /// Days an account that opened a channel counts as one of its members,
@@ -5266,6 +5333,7 @@ impl AdminRequest {
             | AdminRequest::Reject { .. }
             | AdminRequest::ApproveBot { .. }
             | AdminRequest::RejectBot { .. }
+            | AdminRequest::FinalClosure { .. }
             | AdminRequest::Disable { .. }
             | AdminRequest::Enable { .. }
             | AdminRequest::Suspend { .. }
@@ -7874,7 +7942,9 @@ mod tests {
                 id: "case".into(),
                 revision: 1,
                 operation: "op".into(),
-                change: ChannelAction::Lift
+                change: ChannelAction::Lift {
+                    hold: binding::Id([9; 16])
+                }
             }
             .needs(),
             ServerRole::Moderator
@@ -7891,11 +7961,13 @@ mod tests {
             let request = serde_json::json!({"action":action, "room":"r", "name":"Sam"});
             assert!(serde_json::from_value::<AdminRequest>(request).is_err());
         }
-        let mut row = serde_json::json!({"reference":reference,"revision":1,"name":"Lobby","created_at":1,"owners":[],"members":2,"online":1});
+        let mut row = serde_json::json!({"reference":reference,"revision":1,"name":"Lobby","created_at":1,"owners":[],"members":2,"online":1,"suspensions":[],"joins_locked":false,"delisted":false});
         let channel: ServerChannel = serde_json::from_value(row.clone()).unwrap();
         row["room"] = "r".into();
         assert!(serde_json::from_value::<ServerChannel>(row).is_err());
-        assert!(!channel.suspended);
+        assert!(channel.suspensions.is_empty());
+        assert!(!channel.joins_locked);
+        assert!(!channel.delisted);
         assert_eq!(channel.members_most, None);
         assert!(
             !serde_json::to_string(&channel)
@@ -7954,6 +8026,48 @@ mod tests {
     }
 
     /// What staff and people write stays out of logs.
+    #[test]
+    fn a_case_can_lift_just_its_own_hold_and_never_control_discovery_or_joins() {
+        let hold = binding::Id::fresh();
+        let holds = [Suspension {
+            hold,
+            inherited: true,
+            until: None,
+        }];
+        let private = StaffView::PrivateCase(&holds);
+        for action in [
+            ChannelAction::Delist { suppressed: true },
+            ChannelAction::LockJoins { locked: false },
+        ] {
+            assert!(action.permitted_in(StaffView::Public(&holds)));
+            assert!(!action.permitted_in(private));
+        }
+        assert!(ChannelAction::Lift { hold }.permitted_in(private));
+        assert!(
+            !ChannelAction::Lift {
+                hold: binding::Id::fresh()
+            }
+            .permitted_in(private)
+        );
+        assert!(!ChannelAction::Delete { confirmed: false }.permitted_in(private));
+        assert!(!ChannelAction::Delete { confirmed: true }.permitted_in(StaffView::EvidenceOnly));
+        assert!(
+            !ChannelAction::Suspend {
+                reason: "a".repeat(MAX_REASON_CHARS + 1)
+            }
+            .permitted_in(private)
+        );
+        let request = AdminRequest::BlockName {
+            deletion: binding::Id::fresh(),
+            operation: binding::Id::fresh(),
+        };
+        assert_eq!(request.needs(), ServerRole::Admin);
+        assert!(
+            serde_json::from_str::<AdminRequest>(r#"{"action":"block_name","name":"den"}"#)
+                .is_err()
+        );
+    }
+
     #[test]
     fn written_reasons_and_labels_are_not_in_debug_output() {
         let shown = [
