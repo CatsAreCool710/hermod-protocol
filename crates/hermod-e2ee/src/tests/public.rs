@@ -1,8 +1,9 @@
 //! Device operations against a real public observer and Remove signer.
 use super::{Accounts, Device, Storage, announcement, assert_closed, lobby, origin, room};
 use crate::{
-    Provider,
+    Applied, Provider,
     membership::Enrollment,
+    replay::{Delivery, Judgment},
     round::{Base, Draft, Join, Snapshot},
 };
 use hermod_mls::observer::{Current, Observer, Submission};
@@ -10,7 +11,7 @@ use hermod_proto::{
     binding::{Account, Admission, Channel, Id, Operation},
     keylog::{KeyStatus, Proposer},
     objects::Object,
-    proposed::{Backing, Outcome, Position, Reason, Status},
+    proposed::{Backing, Cause, Evidence, Outcome, Position, Proposed, Reason, Status, Target},
     record::Signed,
     restart::Head,
 };
@@ -271,4 +272,233 @@ async fn a_sole_occupant_can_resync_with_its_verified_existing_signer() {
     assert_eq!(hub.roster, [draft.actor().clone()]);
     assert_eq!(hub.at.epoch, 2);
     assert_closed(&mut kim);
+}
+
+fn delivery<'a>(d: &'a Draft, proposals: &'a [Proposed]) -> Delivery<'a> {
+    Delivery {
+        attempt: d.attempt(),
+        actor: d.actor(),
+        head: d.head(),
+        wire: d.object(Object::Commit).unwrap(),
+        sealed_join: d.object(Object::SealedJoin),
+        proposals,
+        replacement: None,
+    }
+}
+
+impl Hub {
+    fn leave(&mut self, place: &Admission) -> Proposed {
+        let now = Current {
+            at: &self.at,
+            installed: Some(&self.key),
+            occupied: &self.roster,
+        };
+        let mut observer = Observer::load(&Storage::new(&mut self.db), &now).unwrap();
+        let proposal = self
+            .signer
+            .remove(observer.target(&now, place).unwrap())
+            .unwrap();
+        let r = observer
+            .queue(
+                &Provider::new(&mut self.db, &self.crypto),
+                &proposal,
+                place,
+                &now,
+            )
+            .unwrap();
+        let target = Target {
+            place: place.clone(),
+            cause: Id::fresh(),
+            reference: r.reference,
+            overlaps: vec![],
+        };
+        Proposed { proposal, target }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn replay_needs_the_original_proposal_and_a_removed_device_keeps_its_own_audit() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("receiver.db");
+    let mut accounts = Accounts::default();
+    let mut kim = accounts.device("kim@example.org").await;
+    let mut hub = Hub::create(&mut kim).await;
+    let mut bo = accounts.open(Some(&path), "bo@example.org").await;
+    let e = bo.enroll(&account(&bo), &hub.at.group).unwrap();
+    let first = hub.join(&mut bo, &e).unwrap();
+    let bad = Delivery {
+        sealed_join: Some(&lobby().wrap(b"another commit")),
+        ..delivery(&first, &[])
+    };
+    assert!(
+        kim.receive_change(&lobby(), &hub.base(), &bad, |_, _| unreachable!())
+            .is_err()
+    );
+    assert_eq!(kim.epoch(&room()), Some(1));
+    assert_closed(&mut kim);
+    assert_eq!(
+        kim.receive_change(
+            &lobby(),
+            &hub.base(),
+            &delivery(&first, &[]),
+            |_, _| unreachable!()
+        )
+        .unwrap(),
+        Applied::Merged
+    );
+    let arrival = kim.take_joins().pop().unwrap();
+    assert_eq!(arrival.note, b"signed private invitation");
+    assert_eq!(arrival.before.len(), 1);
+    assert!(!arrival.had_place());
+    assert_closed(&mut kim);
+    hub.accept(&mut bo, &first, None);
+    let mut rae = accounts.device("rae@example.org").await;
+    let e = rae.enroll(&account(&rae), &hub.at.group).unwrap();
+    let second = hub.join(&mut rae, &e).unwrap();
+    for member in [&mut bo, &mut kim] {
+        member
+            .receive_change(
+                &lobby(),
+                &hub.base(),
+                &delivery(&second, &[]),
+                |_, _| unreachable!(),
+            )
+            .unwrap();
+    }
+    hub.accept(&mut rae, &second, None);
+    let place = first.actor();
+    let departure = bo.depart(place).unwrap();
+    let item = hub.leave(place);
+    let actor = &hub.roster[0];
+    let (issuer, key, mut state) = announcement(&hub.base());
+    let origin = origin(&key);
+    state.held = true;
+    state.excluded = vec![place.leaf];
+    state.proposals.push(item.clone());
+    state.missing.push(item.target.cause);
+    let base = hub.base();
+    kim.synchronize(
+        &base,
+        &origin,
+        &Signed::sign(&state, &issuer).unwrap(),
+        |_, _| false,
+    )
+    .unwrap();
+    assert!(
+        kim.carry_batch(&lobby(), &base, actor, true, |_, _| true)
+            .is_err()
+    );
+    assert_closed(&mut kim);
+    let mut dropped = state.clone();
+    dropped.position.revision += 1;
+    dropped.held = false;
+    dropped.missing.clear();
+    dropped.excluded.clear();
+    dropped.proposals.clear();
+    let later = Base {
+        at: &dropped.position,
+        ..hub.base()
+    };
+    assert!(
+        kim.synchronize(
+            &later,
+            &origin,
+            &Signed::sign(&dropped, &issuer).unwrap(),
+            |_, _| false
+        )
+        .is_err()
+    );
+    state.missing.clear();
+    state.available.push(Evidence {
+        id: item.target.cause,
+        source: Cause::Left { departure },
+    });
+    hub.at.revision += 1;
+    state.position = hub.at.clone();
+    let base = hub.base();
+    let complete = Signed::sign(&state, &issuer).unwrap();
+    kim.synchronize(&base, &origin, &complete, |_, _| false)
+        .unwrap();
+    bo.synchronize(&base, &origin, &complete, |_, _| false)
+        .unwrap();
+    assert!(
+        bo.carry_batch(&lobby(), &base, place, true, |_, _| true)
+            .is_err()
+    );
+    assert!(
+        kim.carry_batch(&lobby(), &base, actor, true, |_, _| false)
+            .is_err()
+    );
+    assert!(
+        kim.carry_batch(&lobby(), &base, actor, false, |_, _| true)
+            .is_err()
+    );
+    let removal = kim
+        .carry_batch(&lobby(), &base, actor, true, |p, e| {
+            e.source.covers_departure(p)
+        })
+        .unwrap();
+    assert!(
+        bo.receive_change(
+            &lobby(),
+            &base,
+            &delivery(&removal, &[]),
+            |_, _| unreachable!()
+        )
+        .is_err()
+    );
+    assert_eq!(bo.epoch(&room()), Some(3));
+    bo.close().await.unwrap();
+    let mut bo = accounts.open(Some(&path), "bo@example.org").await;
+    let delivered = delivery(&removal, &state.proposals);
+    assert_eq!(
+        bo.receive_change(&lobby(), &base, &delivered, |p, e| {
+            assert!(e.source.covers_departure(p));
+            Judgment::Missing
+        })
+        .unwrap(),
+        Applied::Removed
+    );
+    assert!(bo.retained(place).is_err());
+    bo.close().await.unwrap();
+    let mut bo = accounts.open(Some(&path), "bo@example.org").await;
+    let unresolved = bo.unresolved(&room()).unwrap();
+    assert!(!unresolved.gap);
+    assert_eq!(unresolved.audits.len(), 1);
+    let event = &unresolved.audits[0];
+    assert!(!event.discrepancies);
+    assert_eq!(event.actor, *actor);
+    assert_eq!(event.proposer, hub.key);
+    assert_eq!(event.targets.len(), 1);
+    assert_eq!(event.targets[0].place, *place);
+    assert_eq!(event.targets[0].judgment, Judgment::Missing);
+    assert_eq!(event.commit, delivered.wire);
+    assert_eq!(event.proposals, state.proposals);
+    bo.resolved(&room(), event.head.digest()).unwrap();
+    assert!(bo.unresolved(&room()).unwrap().audits.is_empty());
+    assert_eq!(
+        rae.receive_change(&lobby(), &base, &delivered, |p, e| {
+            assert!(e.source.covers_departure(p));
+            Judgment::Supported
+        })
+        .unwrap(),
+        Applied::Merged
+    );
+    assert!(rae.unresolved(&room()).unwrap().audits.is_empty());
+    hub.accept(&mut kim, &removal, state.ready_batch().as_ref());
+    for member in [&mut kim, &mut rae] {
+        use openmls::prelude::tls_codec::Serialize as _;
+        assert_eq!(
+            member
+                .group(&room())
+                .unwrap()
+                .mls
+                .export_ratchet_tree()
+                .tls_serialize_detached()
+                .unwrap(),
+            hub.tree
+        );
+        assert_closed(member);
+    }
+    bo.close().await.unwrap();
 }

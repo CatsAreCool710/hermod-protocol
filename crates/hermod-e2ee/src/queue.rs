@@ -25,7 +25,7 @@ struct Saved {
     key: [u8; 32],
 }
 
-fn read(conn: &mut SqliteConnection, room: &str) -> Result<Option<State>> {
+pub(crate) fn read(conn: &mut SqliteConnection, room: &str) -> Result<Option<State>> {
     let Some(s) = block(get(conn, &format!("removal:{room}")))? else {
         return Ok(None);
     };

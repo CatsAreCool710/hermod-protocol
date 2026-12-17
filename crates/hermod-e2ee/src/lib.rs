@@ -51,6 +51,7 @@ pub mod handoff;
 pub mod membership;
 pub mod profile;
 mod queue;
+pub mod replay;
 pub mod room;
 pub mod round;
 

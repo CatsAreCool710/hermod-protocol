@@ -407,6 +407,13 @@ answer. Rejection restores that group. Acceptance retires the old
 copy and updates the admission while retaining its signer. A
 timeout leaves the decision open.
 
+### Auditing an eviction
+
+An evicted member can verify the public transition even when it
+cannot derive the new epoch secrets. Record its own pre-removal
+admission and any unanswered evidence checks before retiring its
+signer. Reopening the device store preserves these disputes.
+
 ### Who may take whom out
 
 MLS lets any member propose and commit a removal. Hermod limits what

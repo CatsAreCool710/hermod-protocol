@@ -616,7 +616,7 @@ impl Device {
 
 /// A replacement at the same index with the same signer is still a
 /// new admission. A normal path update never calls this function.
-fn arrival(
+pub(crate) fn arrival(
     conn: &mut SqliteConnection,
     group: &MlsGroup,
     actor: &Admission,

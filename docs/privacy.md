@@ -87,6 +87,13 @@ membership signing key. This links its old and new admissions in
 the public tree. The invitation note and the successor GroupInfo
 remain room-sealed.
 
+## Local removal disputes
+
+The device keeps unresolved evidence in its protected store, including
+the signed handshake, the acting member and the proposing server.
+These records stay local until judged or the room is erased. Overflow
+sets an explicit audit gap.
+
 ## What staff can see
 
 Staff tools list hosted public channels only. An invite-only channel

@@ -1638,6 +1638,17 @@ place for this device must be replaced with the original credential
 and membership signer. Confirming the join starts a new admission,
 including when the same leaf number is assigned.
 
+## Receiving a public change
+
+Install the original proposals for the base epoch before processing
+its commit, on both live delivery and replay. A missing reference
+stops staging. Verify the member-signed head, shape and targets against
+the public state, then perform the secret checks on the member copy.
+A bad join seal or forbidden shape leaves the prior state intact.
+For an allowed removal, compare the exact signed evidence and audit
+each pre-change admission, including the receiver's own. A dispute
+is recorded before the merge.
+
 ## Versioning
 
 `PROTOCOL_VERSION` goes up whenever the wire format changes
