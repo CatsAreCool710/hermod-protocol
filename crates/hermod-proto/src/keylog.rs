@@ -3,7 +3,7 @@
 //! list that it hides from the account's own devices, or show two people
 //! different logs, without being caught.
 //!
-//! - A server logs its own accounts only: each account's published keys
+//! - A server logs its proposer key and each local account's published keys
 //!   ([`Entry::Identity`]) and each signed device list it takes
 //!   ([`Entry::Devices`]). The first entry ([`Entry::Start`]) names the
 //!   log's domain and its VRF key.
@@ -49,6 +49,11 @@ pub const VRF_PROOF_LEN: usize = 80;
 /// Most heads one epoch mark carries.
 pub const MAX_MARK_HEADS: usize = 8;
 
+mod proposer;
+pub use proposer::{
+    Discovery, KeyStatus, Latest, Lookup, Proposer, ProposerProof, VerifiedProposer,
+};
+
 /// One entry of a server's key log, as JSON. The log keeps and hands out
 /// the bytes exactly as made, and the tree hashes those.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -64,6 +69,8 @@ pub enum Entry {
         /// When the log began, seconds since 1970.
         at: i64,
     },
+    /// For the whole server. No account tag and no room information.
+    Proposer { proposer: Proposer },
     /// An account published keys: its first, or new ones.
     Identity {
         #[serde(with = "serde_with::As::<crate::B64>")]
@@ -102,6 +109,7 @@ impl Entry {
             Entry::Start {
                 domain, vrf_key, ..
             } => !domain.is_empty() && vrf_key.len() == 32,
+            Entry::Proposer { proposer } => proposer.valid(),
             Entry::Identity { tag, identity, .. } => tag.len() == 32 && identity.len() == 32,
             Entry::Devices { tag, list, .. } => tag.len() == 32 && list.len() == 32,
         };
@@ -111,7 +119,7 @@ impl Entry {
     /// The account tag the entry is under, if it is about an account.
     pub fn tag(&self) -> Option<&[u8]> {
         match self {
-            Entry::Start { .. } => None,
+            Entry::Start { .. } | Entry::Proposer { .. } => None,
             Entry::Identity { tag, .. } | Entry::Devices { tag, .. } => Some(tag),
         }
     }

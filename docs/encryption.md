@@ -337,6 +337,12 @@ and check the exact admission including device and membership keys.
 Only an independently verified cause is sufficient. In particular,
 an idle observation needs corroborating continuous history.
 
+### Choosing an external sender
+
+Use the verified domain key and the BasicCredential `hermod hub ` followed
+by the normalized domain. The directory signs a fresh statement of currency.
+An inclusion path proves the historical entry only.
+
 ### Who may take whom out
 
 MLS lets any member propose and commit a removal. Hermod limits what

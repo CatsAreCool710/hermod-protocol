@@ -44,6 +44,12 @@ notes under the room seal. Drop completed and superseded working copies
 when accepting the change. Recheck unresolved holds at seven days and
 regularly thereafter. A timeout never clears one.
 
+## The hosting server’s key log
+
+The server publishes one active Remove proposer per domain. The public
+log shows key changes and their times. These entries carry no account
+tag, channel, device, group or usage count.
+
 ## What staff can see
 
 Staff tools list hosted public channels only. An invite-only channel

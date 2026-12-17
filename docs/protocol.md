@@ -1446,6 +1446,22 @@ Match status to the entire attempt and submitted digest. An accepted
 change identifies its winner. A snapshot repair keeps the epoch. Losing
 an answer warrants a lookup before destroying pending state.
 
+## Discovering the Remove proposer
+
+Log `Entry::Proposer` under the normalized domain, outside account tags.
+A `Lookup` uses a fresh random challenge, the domain and the last
+verified log size. Discard it after 60 seconds. The server signs `Latest`
+using its separate service identity, covering the exact lookup, generation,
+public key, status and signed head. Supply the original entry, inclusion
+path and consistency proof, or the first entry on first use. Use the same
+proof locally and through a relay. Verify the origin independently.
+
+Save the verified head and generation. Wait on missing evidence and stop
+on a conflicting head, key replacement within a generation, a rollback or
+reactivation of a revoked generation. Only an active key can be selected
+for a new group. Preserve public intermediate rotations for replay under
+the key actually installed at the relevant epoch.
+
 ## Versioning
 
 `PROTOCOL_VERSION` goes up whenever the wire format changes
