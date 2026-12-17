@@ -4,6 +4,8 @@ What changed in each release of the Hermod protocol, the wire protocol and end-t
 
 ## [0.1.0] Unreleased
 
+- Remove the list of completed requests from commits. The host can verify renewal and history delivery directly.
+
 - Separate signed identity changes from confirmed loss of the old key. Bind retirement to one lifetime and both device lists. Require exact signed continuity for each retained holding.
 
 - Bind contact invitations and acceptance to both account lifetimes and the exact room. Require a signed host confirmation and verify closure even after the last device leaves.

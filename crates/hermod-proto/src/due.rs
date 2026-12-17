@@ -42,8 +42,7 @@ pub const MAX_GROUP_ID: usize = 64;
 /// Most places one commit removes. Additional targets remain held.
 pub const MOST_REMOVALS: usize = 64;
 
-/// Seconds a server waits for the commit that carries a due out before
-/// it asks another device ([`Due`]).
+/// Seconds a server waits for maintenance before asking another device.
 pub const CARRY_SECONDS: u64 = 30;
 
 /// What a [`ChannelAction`] does.

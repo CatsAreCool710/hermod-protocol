@@ -564,7 +564,10 @@ departures, guest expiry, account closure, idle devices and refused
 joins apply on replay too. See [Who may take whom out](encryption.md#who-may-take-whom-out).
 Room-key refresh, rules fetch and history delivery remain separate
 tasks. A refresh renews the actor's own keys, at most once in four
-hours. An authorized history transfer uses a separate handoff key.
+hours. A verified renewal completes pending refresh work in that room.
+An authorized history transfer uses a separate handoff key. Only the
+complete bundle settles its request. A list of ids on a commit cannot
+clear a request or release a hold.
 
 ### Reports
 

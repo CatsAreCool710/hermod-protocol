@@ -3792,9 +3792,6 @@ pub enum RoomRequest {
         closable: bool,
     },
     /// A commit made in `epoch`, with the GroupInfo of the epoch after it.
-    /// `dues` are the ids of the dues it carries out
-    /// ([`RoomEvent::Due`]): once the server takes the commit, it
-    /// counts them done.
     Commit {
         #[debug("<redacted>")]
         room: String,
@@ -3803,8 +3800,6 @@ pub enum RoomRequest {
         commit: Vec<u8>,
         #[serde(with = "serde_with::As::<crate::B64>")]
         group_info: Vec<u8>,
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        dues: Vec<u64>,
     },
     /// This device will not carry out the due `id` it was asked to
     /// ([`RoomEvent::Due`]), and why. The server asks another device.
@@ -4419,15 +4414,9 @@ pub enum RoomEvent {
         #[debug("<redacted>")]
         room: String,
     },
-    /// A change to the room's encrypted group is due
-    /// ([`due`](crate::due)), numbered `id` in the room. Sent to every
-    /// connection in the room; with `carry`, this device is the one
-    /// asked to carry it out, in a commit that names `id`
-    /// ([`RoomRequest::Commit`]), or to say why not
-    /// ([`RoomRequest::DueRefused`]). Without `carry`, a device fetches
-    /// what it says ([`due::Due::Rules`]) or keeps it, to judge the
-    /// commit that carries it out. A device checks what backs a due
-    /// itself: the server's word alone puts nobody out of the group.
+    /// Room maintenance, numbered locally. The chosen device acts or
+    /// refuses. A commit cannot acknowledge work by supplying an id.
+    /// Only the host's signed proposal batch authorizes removals.
     Due {
         #[debug("<redacted>")]
         room: String,
@@ -7330,17 +7319,6 @@ mod tests {
                 epoch: 4,
                 commit: vec![0xff],
                 group_info: vec![0xff],
-                dues: vec![2, 3],
-            }),
-            r#"{"type":"room","request":{"type":"commit","room":"r","epoch":4,"commit":"_w","group_info":"_w","dues":[2,3]}}"#
-        );
-        assert_eq!(
-            room(RoomRequest::Commit {
-                room: "r".into(),
-                epoch: 4,
-                commit: vec![0xff],
-                group_info: vec![0xff],
-                dues: Vec::new(),
             }),
             r#"{"type":"room","request":{"type":"commit","room":"r","epoch":4,"commit":"_w","group_info":"_w"}}"#
         );
