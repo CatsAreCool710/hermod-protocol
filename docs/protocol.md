@@ -9,6 +9,22 @@ them. Where this page and the code disagree, the code is right. The
 
 The protocol is version 1 (`PROTOCOL_VERSION`).
 
+## Before leaving a channel
+
+Ask for `LeaveInfo` at the verified position. Compare the viewer,
+leaf count and distinct accounts with the local tree. Check the
+control revision and the membership version across all pages.
+Only a current Owner receives possible handover names, up to 64
+per page. Recheck admission and acceptance before any transfer.
+
+An ordinary leave never deletes a channel. Sign explicit deletion
+for everyone or confirm deletion only as the last account. For the
+latter, include the exact observation, good for 60 seconds. The
+host repeats the check in the closure write. Pending admissions,
+conflicting records, a stale observation and a second account all
+prevent this narrower action. Another device of the same account
+cannot take ownership.
+
 ## Replacing an identity
 
 Only first setup uses `SetIdentity`. Review the lifetime, revision,

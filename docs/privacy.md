@@ -20,6 +20,10 @@ replacement or loss of the holding. Review pages add no new audience.
 
 ## Room device proofs
 
+Before leaving, a bound member can request counts and the status
+of membership checks. Only an Owner in the group gets local
+handover candidates. Staff have no access through their role.
+
 The channel host can associate each guest device with its signed
 pass. A relay seeing a removal can link its pass commitment to the
 admission. The device seals the ticket, including its label, under

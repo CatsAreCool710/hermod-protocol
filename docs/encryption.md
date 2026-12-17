@@ -5,6 +5,10 @@ device and opened only on the other members' devices. The server passes
 it on without being able to open it, and keeps the groups of devices in
 order without holding content keys.
 
+A last-member decision uses the caller's verified MLS admissions
+and the host's current membership records. A signed last-member
+confirmation cannot authorize unconditional channel deletion.
+
 Replacing an identity never transfers trust or room secrets. Check
 changed pins explicitly, obtain new mutual consent for contacts and
 admit each new device separately. The old identity's removal evidence

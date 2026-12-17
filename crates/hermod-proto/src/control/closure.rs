@@ -212,11 +212,18 @@ impl crate::moderation::ChannelState {
         head: &Authority,
         assignment: &Assignment,
         signed: &Signed<OwnerChange>,
+        checked: Option<&leave::Observation>,
     ) -> bool {
         self.matches_authority(head, room)
             && signed
                 .decision(&assignment.owner, head, assignment)
-                .is_some_and(|op| matches!(op.change, Change::DeleteChannel { confirmed: true }))
+                .is_some_and(|op| match op.change {
+                    Change::DeleteChannel {
+                        confirmed: true,
+                        scope,
+                    } => scope.allows(checked),
+                    _ => false,
+                })
             && self.admins(None).is_some_and(|roles| {
                 let mut owners = roles
                     .roster

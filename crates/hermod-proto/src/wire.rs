@@ -256,6 +256,10 @@ pub enum Request {
         snapshot: Id,
         leaf: u32,
     },
+    LeaveInfo {
+        position: Position,
+        cursor: Option<crate::control::leave::Cursor>,
+    },
     Leave {
         /// Lookup hint only. Match the signed departure against the
         /// exact occupied admission, even for a device opening no room.
@@ -350,6 +354,9 @@ pub enum Event {
     },
     Ownership {
         view: Box<OwnershipView>,
+    },
+    LeaveInfo {
+        page: Box<crate::control::leave::LeaveInfo>,
     },
     Proposer {
         proof: Box<ProposerProof>,

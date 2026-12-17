@@ -124,6 +124,7 @@ pub enum Change {
     },
     DeleteChannel {
         confirmed: bool,
+        scope: leave::Deletion,
     },
     /// First new link after a conditional transfer.
     ContinueRoster {
@@ -220,7 +221,14 @@ impl Signed<OwnerChange> {
                             .all(|b| b.address != a.address && b.identity != a.identity)
                     })
             }
-            Change::DeleteChannel { confirmed } => owner && *confirmed,
+            Change::DeleteChannel { confirmed, scope } => {
+                owner
+                    && *confirmed
+                    && match scope {
+                        leave::Deletion::Everyone => true,
+                        leave::Deletion::Last { observed } => observed.last(actor, expected),
+                    }
+            }
             Change::SuccessorClear { .. } => owner,
             Change::ContinueRoster { .. } => owner && expected.transition.is_some(),
         };
@@ -722,6 +730,7 @@ impl Signed<OwnershipDecision> {
 }
 
 pub mod closure;
+pub mod leave;
 pub mod settlement;
 pub mod transfer;
 

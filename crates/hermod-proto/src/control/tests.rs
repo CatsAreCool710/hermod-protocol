@@ -1475,8 +1475,16 @@ fn an_owner_can_leave_only_the_exact_survivors_and_never_delete_their_channel() 
         moderator.clone(),
         admin(&ana),
     ]);
-    let end = |h: &Authority, confirmed| sign(h, Change::DeleteChannel { confirmed });
-    assert!(!state.can_end_channel(&room, &h, &kim, &end(&h, true)));
+    let end = |h: &Authority, confirmed| {
+        sign(
+            h,
+            Change::DeleteChannel {
+                confirmed,
+                scope: leave::Deletion::Everyone,
+            },
+        )
+    };
+    assert!(!state.can_end_channel(&room, &h, &kim, &end(&h, true), None));
     let survivors = vec![sam.clone(), ana.clone()];
     let leave = |remaining| sign(&h, Change::LeaveWithOwners { remaining });
     for wrong in [
@@ -1515,11 +1523,93 @@ fn an_owner_can_leave_only_the_exact_survivors_and_never_delete_their_channel() 
             .is_none()
     );
     let (state, h) = start(vec![admin(&kim.owner)]);
-    assert!(state.can_end_channel(&room, &h, &kim, &end(&h, true)));
-    assert!(!state.can_end_channel(&room, &h, &kim, &end(&h, false)));
+    assert!(state.can_end_channel(&room, &h, &kim, &end(&h, true), None));
+    assert!(!state.can_end_channel(&room, &h, &kim, &end(&h, false), None));
     let mut stale = h.clone();
     stale.revision += 1;
-    assert!(!state.can_end_channel(&room, &stale, &kim, &end(&h, true)));
+    assert!(!state.can_end_channel(&room, &stale, &kim, &end(&h, true), None));
+}
+
+#[test]
+fn two_devices_do_not_make_a_second_account_or_a_successor() {
+    use super::leave::*;
+    use crate::{
+        binding::{Admission, Group},
+        proposed::Position,
+    };
+    let authority = head();
+    let room = crate::keys::room_id(&[1; 32]);
+    let group = Group {
+        group: [room.as_bytes(), b"\0", &[4; 16]].concat(),
+        room,
+        generation: 1,
+    };
+    let viewer = Admission {
+        group: group.clone(),
+        account: owner().owner,
+        leaf: 1,
+        admitted: Some(1),
+        device: "phone_01".into(),
+        device_key: [1; 32],
+        membership_key: [2; 32],
+    };
+    let mut tablet = Admission {
+        leaf: 2,
+        device: "tablet_2".into(),
+        device_key: [3; 32],
+        membership_key: [4; 32],
+        ..viewer.clone()
+    };
+    let at = Position {
+        group,
+        epoch: 7,
+        revision: 3,
+        control_revision: authority.revision,
+    };
+    let mut observed = Observation {
+        position: at.clone(),
+        viewer: viewer.clone(),
+        version: 1,
+        checked_at: 100,
+        leaves: 2,
+        accounts: 1,
+        agreement: Agreement::Current,
+    };
+    let tree = [viewer.clone(), tablet.clone()];
+    assert!(observed.matches(&at, &viewer, &tree, 100));
+    assert!(observed.last(&viewer.account, &authority));
+    let limited = Deletion::Last {
+        observed: Box::new(observed.clone()),
+    };
+    assert!(limited.allows(Some(&observed)));
+    assert!(!limited.allows(None));
+    assert!(!observed.matches(&at, &viewer, &tree, 99));
+    assert!(!observed.matches(&at, &viewer, &tree, 100 + FRESH_SECONDS));
+    assert!(!observed.matches(&at, &tablet, &tree, 100));
+    let mut info = LeaveInfo {
+        observed: observed.clone(),
+        offset: 0,
+        more: false,
+        candidates: vec![tablet.account.clone()],
+    };
+    assert!(!info.valid_page(&authority, true, &tree, None));
+    observed.version += 1;
+    assert!(!limited.allows(Some(&observed)));
+    for state in [Agreement::Disputed, Agreement::Pending] {
+        observed.agreement = state;
+        assert!(!observed.last(&viewer.account, &authority));
+    }
+    tablet.account = person("bo", 2);
+    let tree = [viewer.clone(), tablet.clone()];
+    assert!(!info.observed.matches(&at, &viewer, &tree, 100));
+    info.observed.accounts = 2;
+    info.candidates = vec![tablet.account];
+    assert!(info.observed.matches(&at, &viewer, &tree, 100));
+    assert!(!info.observed.last(&viewer.account, &authority));
+    assert!(info.valid_page(&authority, true, &tree, None));
+    assert!(!info.valid_page(&authority, false, &tree, None));
+    info.candidates[0].address = "bo@example.net".into();
+    assert!(!info.valid_page(&authority, true, &tree, None));
 }
 
 #[test]

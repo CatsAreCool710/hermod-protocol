@@ -4,6 +4,8 @@ What changed in each release of the Hermod protocol, the wire protocol and end-t
 
 ## [0.1.0] Unreleased
 
+- Bind last-member confirmations to a short-lived membership view. Limit handover names to the channel's Owners.
+
 - Page identity reviews and send each signed Owner continuation separately. Check the whole review before signing or changing keys.
 
 - Remove the list of completed requests from commits. The host can verify renewal and history delivery directly.
