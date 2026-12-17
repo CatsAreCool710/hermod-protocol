@@ -247,12 +247,19 @@ impl Binding {
         )
     }
 
+    /// Stale members can prove possession even before the host has a
+    /// public tree. The credential itself is public and can be copied.
+    pub fn possession(&self) -> Vec<u8> {
+        keys::signed("room membership possession", &[&self.message()])
+    }
+
     /// Sign only after matching the challenge to the expected hub, login
     /// and local membership. The host repeats these checks independently.
-    pub fn prove(&self, key: &SigningKey) -> Option<Proof> {
+    pub fn prove(&self, key: &SigningKey, possession: [u8; 64]) -> Option<Proof> {
         (key.verifying_key().as_bytes().as_slice() == self.membership.cert.key).then(|| Proof {
             binding: self.clone(),
             signature: key.sign(&self.message()).to_bytes(),
+            possession,
         })
     }
 
@@ -315,6 +322,8 @@ impl Binding {
 pub struct Proof {
     pub binding: Binding,
     #[serde(with = "serde_with::As::<crate::B64>")]
+    pub possession: [u8; 64],
+    #[serde(with = "serde_with::As::<crate::B64>")]
     pub signature: [u8; 64],
 }
 
@@ -328,6 +337,7 @@ impl Pending {
         (self.0 == b.challenge
             && now < self.0.expires
             && b.current(current)
+            && keys::verify(&b.membership_key, &b.possession(), &proof.possession)
             && keys::verify(&b.membership.cert.key, &b.message(), &proof.signature))
         .then_some(Session(b))
     }
@@ -456,10 +466,21 @@ mod tests {
         let current = list(5, 8);
         let pending = issue();
         let b = binding(pending.challenge());
-        let proof = b.prove(&key(8)).unwrap();
-        assert!(b.prove(&key(9)).is_none());
+        let proof = b
+            .prove(&key(8), key(9).sign(&b.possession()).to_bytes())
+            .unwrap();
+        assert!(
+            b.prove(&key(9), key(9).sign(&b.possession()).to_bytes())
+                .is_none()
+        );
         assert!(issue().accept(proof.clone(), &current, 110).is_none());
         assert!(pending.accept(proof, &current, 160).is_none());
+        let pending = issue();
+        let b = binding(pending.challenge());
+        let copied = b
+            .prove(&key(8), key(8).sign(&b.possession()).to_bytes())
+            .unwrap();
+        assert!(pending.accept(copied, &current, 110).is_none());
         for change in 0..9 {
             let pending = issue();
             let mut b = binding(pending.challenge());
@@ -474,7 +495,9 @@ mod tests {
                 7 => b.membership.signature[0] ^= 1,
                 _ => b.membership.cert.signature[0] ^= 1,
             }
-            let proof = b.prove(&key(8)).unwrap();
+            let proof = b
+                .prove(&key(8), key(9).sign(&b.possession()).to_bytes())
+                .unwrap();
             assert!(
                 pending.accept(proof, &current, 110).is_none(),
                 "change {change}"
@@ -486,7 +509,9 @@ mod tests {
     fn an_answer_only_authorizes_the_exact_current_attempt_and_bytes() {
         let pending = issue();
         let b = binding(pending.challenge());
-        let proof = b.prove(&key(8)).unwrap();
+        let proof = b
+            .prove(&key(8), key(9).sign(&b.possession()).to_bytes())
+            .unwrap();
         let wire = serde_json::to_vec(&proof).unwrap();
         let proof = serde_json::from_slice(&wire).unwrap();
         let current = list(5, 8);
@@ -528,7 +553,13 @@ mod tests {
         let retry = issue();
         let again = binding(retry.challenge());
         let session = retry
-            .accept(again.prove(&key(8)).unwrap(), &current, 111)
+            .accept(
+                again
+                    .prove(&key(8), key(9).sign(&again.possession()).to_bytes())
+                    .unwrap(),
+                &current,
+                111,
+            )
             .unwrap();
         assert!(!session.verifies(&current, 112, &a, body, &signature));
         assert!(session.verifies(

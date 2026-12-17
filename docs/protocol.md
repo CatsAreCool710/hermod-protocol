@@ -1684,6 +1684,14 @@ when the active batch shrinks. A cancellation still needs a signed
 superseding fact. Resolve the exact signed departure by digest.
 An old receipt cannot clear another departure from the same room.
 
+## Proving an existing place
+
+The signed room challenge includes a separate proof of possession
+under the membership key. Both signatures cover the same device,
+list and session binding, with different signing purposes. A copied
+public credential cannot establish an authenticated open. Membership
+proof alone grants no authority to act in the room.
+
 ## Versioning
 
 `PROTOCOL_VERSION` goes up whenever the wire format changes

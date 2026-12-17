@@ -431,6 +431,12 @@ room key. Verify the signer, transition and current place before
 opening. Check the resulting room id. A grant carries no history or
 MLS epoch secrets and does not release the admission wait.
 
+### Adoption challenges
+
+Use the retained OpenMLS membership signer for the domain-separated
+possession proof. A stale device may prove its existing key without
+being able to supply the frozen group at the required epoch.
+
 ### Who may take whom out
 
 MLS lets any member propose and commit a removal. Hermod limits what

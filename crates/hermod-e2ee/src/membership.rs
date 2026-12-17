@@ -115,7 +115,10 @@ impl Enrollment {
                 && b.membership.cert.device == device.id(),
             "invalid room challenge"
         );
-        b.prove(&device.device_key).context("device key mismatch")
+        let possession = openmls_traits::signatures::Signer::sign(&self.signer, &b.possession())
+            .map_err(|_| anyhow::anyhow!("membership signing failed"))?;
+        b.prove(&device.device_key, possession.as_slice().try_into()?)
+            .context("device key mismatch")
     }
 }
 
