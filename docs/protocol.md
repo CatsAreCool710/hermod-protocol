@@ -1315,6 +1315,35 @@ reporter, and neither holds anything from a report unless staff typed
 it. There is no request for appealing. Staff lift a suspension with
 `unsuspend` and a restriction with `unrestrict`.
 
+## A device acting in a room
+
+The version 1 records in `binding` distinguish the account incarnation,
+the stable channel, its room generation and the MLS group. A new owner
+or a channel move does not create a new channel. Reusing a name does.
+A group id starts with the 43-byte room id and a zero byte and ends
+with 16 random bytes. An admission identifies the signer, certificate
+keys, leaf and admission epoch. An unknown time at adoption supplies
+no evidence that a device was there at an earlier action.
+
+The host issues a single-use 60-second challenge bound to its session,
+the two domains, the authenticated account, its identity and the room.
+Take it from the session before checking the answer. Check the device
+id and key against the login and the latest verified signed list.
+Match its exact key log digest as well as its version. The
+home forwards the proof intact. The host verifies the device signature,
+certificate and membership binding even on a local connection. Drop the
+binding on expiry, disconnect, a key change or a new list.
+
+Each change signs the binding, operation, group, base epoch, both
+revisions, random attempt id and a digest of the exact submitted bytes
+including any part manifest. Scope and payload have separate length
+delimiters. The attempt uses the protocol struct's compact JSON field
+order. The submitted bytes are never reconstructed from decoded data.
+Check the signature and current list again at acceptance. Changing a
+hold or evidence invalidates the old revision even at the same epoch.
+To query or retry after reconnect, keep the original attempt and body
+and prove the new session. A signature alone grants no access.
+
 ## Versioning
 
 `PROTOCOL_VERSION` goes up whenever the wire format changes

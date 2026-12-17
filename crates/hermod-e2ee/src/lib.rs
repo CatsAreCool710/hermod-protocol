@@ -67,6 +67,7 @@ use anyhow::{Context, anyhow, bail};
 use ed25519_dalek::{Signer, SigningKey};
 pub use handoff::{OpenedBundle, SealedBundle};
 use hermod_proto::DeviceCert;
+use hermod_proto::binding::{Membership, belongs_to_room};
 use hermod_proto::due::{Backing, CommitBacking, Due, DueRefusal, SignedLeave};
 use hermod_proto::keylog::{MAX_MARK_HEADS, TreeHead};
 use openmls::prelude::tls_codec::{Deserialize as _, Serialize as _};
@@ -1562,12 +1563,6 @@ fn new_group_id(room: &str, crypto: &RustCrypto) -> anyhow::Result<GroupId> {
     ))
 }
 
-/// Whether `id` is one of the room's groups, made by [`new_group_id`].
-fn is_room_group(room: &str, id: &GroupId) -> bool {
-    let (id, room) = (id.as_slice(), room.as_bytes());
-    id.len() == room.len() + 17 && id.starts_with(room) && id[room.len()] == 0
-}
-
 /// The ratchet tree of the commit `mls` has pending, as of the epoch it
 /// makes.
 fn next_tree(mls: &MlsGroup, crypto: &RustCrypto) -> anyhow::Result<Vec<u8>> {
@@ -1608,24 +1603,6 @@ fn join_config() -> MlsGroupJoinConfig {
 
 fn text_ratchet() -> SenderRatchetConfiguration {
     SenderRatchetConfiguration::new(TEXT_OUT_OF_ORDER, TEXT_AHEAD)
-}
-
-/// What a group member's credential holds: the device's certificate, the
-/// identity key that signed it, and the device's signature on this one
-/// membership's signing key in this one room.
-#[derive(Serialize, Deserialize)]
-struct Membership {
-    #[serde(with = "serde_with::As::<hermod_proto::B64>")]
-    identity_key: Vec<u8>,
-    cert: DeviceCert,
-    #[serde(with = "serde_with::As::<hermod_proto::B64>")]
-    signature: Vec<u8>,
-}
-
-impl Membership {
-    fn signed_message(room: &str, leaf_key: &[u8]) -> Vec<u8> {
-        hermod_proto::keys::signed("group member", &[room.as_bytes(), leaf_key])
-    }
 }
 
 /// A device in a group, its credential checked: the certificate is signed
@@ -1679,16 +1656,10 @@ impl Member {
     ) -> Option<Member> {
         let membership: Membership =
             serde_json::from_slice(credential.serialized_content()).ok()?;
-        let cert = &membership.cert;
-        if !cert.verify(&membership.identity_key)
-            || !hermod_proto::keys::verify(
-                &cert.key,
-                &Membership::signed_message(room, leaf_key),
-                &membership.signature,
-            )
-        {
+        if !membership.valid_for(room, leaf_key) {
             return None;
         }
+        let cert = &membership.cert;
         Some(Member {
             address: account::address_form(&cert.address),
             device: cert.device.clone(),
@@ -2920,7 +2891,7 @@ impl Device {
         else {
             bail!("not a GroupInfo");
         };
-        if !is_room_group(&id, info.group_id()) {
+        if !belongs_to_room(&id, info.group_id().as_slice()) {
             bail!("the GroupInfo is for another group");
         }
         if info.epoch().as_u64() != epoch {

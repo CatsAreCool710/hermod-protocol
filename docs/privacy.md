@@ -7,6 +7,16 @@ has an account, which conversations they are in and when they talk.
 This page says what the server keeps and sees, and why. [How Hermod
 encrypts talk](encryption.md) covers the encryption itself.
 
+## Room device proofs
+
+The host and a server relaying a device proof can link a room to an
+account incarnation, device certificate, membership signing key and
+device list version. This applies to contact rooms too. Keep challenges
+and login bindings only for the active session. Discard a challenge
+after one answer or one minute, whichever comes first. Never log
+these proofs or use their identifiers in staff tools. The proof
+authorizes no access to message, voice or history keys.
+
 ## What staff can see
 
 Staff tools list hosted public channels only. An invite-only channel

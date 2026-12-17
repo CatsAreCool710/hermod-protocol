@@ -63,6 +63,7 @@
 //! padding.
 
 pub mod address;
+pub mod binding;
 pub mod due;
 pub mod federation;
 pub mod handoff;

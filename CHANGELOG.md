@@ -12,6 +12,8 @@ Start each server with an empty database and log in again from each app, so that
 
 ### Versions and connections
 
+- Added version 1 device proofs, scoped account and group identities and signed attempts for local and federated room changes. A retry can renew its session without changing what it submitted.
+
 - The protocol version on the wire is 1 (`PROTOCOL_VERSION`). Until version 1.0, messages and encryption can change between releases while it stays 1, and nothing is kept for a peer of another release. Build a server and the apps that use it against the same release. A mismatch the version does not catch fails when a message does not decode.
 - A field is optional only where a sender may leave it out. Every other field is required, and a message without it does not decode: among them `welcome`'s `history`, `keep`, `devices` and `now`, a staff member's `level`, the token of `ask_to_join`, of a `JoinRequest` and of `/ask`, and what a guest signed (`GuestInfo::accept`).
 - One logged-in connection per device carries the account and its conversations, over QUIC first with the WebSocket as the fallback. The server knows who is in which channel, so it can keep banned accounts out; what is said stays end-to-end encrypted.

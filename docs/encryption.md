@@ -240,6 +240,15 @@ reads the marks of others.
 
 ### Who belongs
 
+The same Hermod verifier checks the account signature on a device
+certificate and the device signature on the room and membership key
+for member credentials and [session proofs](protocol.md#a-device-acting-in-a-room).
+The certified device key signs the session and each submitted change
+under different labels. An MLS signing key stays with its membership.
+An unchanged account name alone proves neither device continuity nor
+authority to join.
+
+
 Once current, a device checks every member and takes out any that do not
 belong, including an old place of its own from before it last joined. A
 member belongs if:
