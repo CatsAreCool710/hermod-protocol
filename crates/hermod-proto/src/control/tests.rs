@@ -615,7 +615,7 @@ fn even_a_willing_pair_cannot_edit_rules_or_staff_during_a_handover() {
             &head,
             Change::HandoverOffer {
                 candidate: sam.clone(),
-                next_roster: Digest(next.roster.hash()),
+                next_roster: next.roster.clone(),
             },
         );
         let reply = sign(
@@ -638,6 +638,54 @@ fn even_a_willing_pair_cannot_edit_rules_or_staff_during_a_handover() {
             next,
         };
         assert!(!done.valid(&current, &head, &sam, None));
+        if change == 0 {
+            let signed = done.consent.offer.open(&kim.owner.identity).unwrap();
+            let Change::HandoverOffer { next_roster, .. } = signed.change else {
+                panic!("expected a handover");
+            };
+            assert_eq!(next_roster, done.next.roster);
+            let public = Authority {
+                private: false,
+                ..head.clone()
+            };
+            let offer = sign(
+                1,
+                &kim.owner,
+                &kim,
+                &public,
+                Change::HandoverOffer {
+                    candidate: sam.clone(),
+                    next_roster,
+                },
+            );
+            let reply = sign(
+                2,
+                &sam,
+                &kim,
+                &public,
+                Change::HandoverReply {
+                    offer: offer.digest(),
+                    answer: Reply::Accept,
+                    carried_rules: done.next.rules.as_ref().map(rules_hash),
+                },
+            );
+            let consent = Consent { offer, reply };
+            assert!(consent.check(&kim, &sam, &public, &public, None).is_none());
+            assert!(
+                consent
+                    .check(
+                        &kim,
+                        &sam,
+                        &public,
+                        &public,
+                        Some(CurrentMember {
+                            account: &sam,
+                            channel: &public.channel,
+                        })
+                    )
+                    .is_some()
+            );
+        }
         assert_eq!(
             done.valid(
                 &current,
@@ -721,7 +769,11 @@ fn owners_are_local_even_when_moderators_are_remote() {
         for change in [
             Change::HandoverOffer {
                 candidate: foreign.clone(),
-                next_roster: Digest([0; 32]),
+                next_roster: SignedRoster {
+                    roster: Vec::new(),
+                    by: Vec::new(),
+                    signature: Vec::new(),
+                },
             },
             Change::SuccessorOffer {
                 candidate: foreign.clone(),

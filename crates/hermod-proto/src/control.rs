@@ -103,7 +103,7 @@ pub enum Change {
     },
     HandoverOffer {
         candidate: Account,
-        next_roster: Digest,
+        next_roster: SignedRoster,
     },
     HandoverReply {
         offer: Digest,
@@ -144,6 +144,9 @@ pub struct OwnerChange {
 impl Sealed for OwnerChange {}
 impl Statement for OwnerChange {
     const PURPOSE: &'static str = "channel owner decision";
+    // An offer carries the complete signed roster, including up to
+    // MAX_ADMINS full addresses and keys in its base64 envelope.
+    const LIMIT: usize = 96 * 1024;
 }
 
 impl Signed<OwnerChange> {
@@ -172,8 +175,20 @@ impl Signed<OwnerChange> {
                 && a.identity != assignment.owner.identity
         };
         let valid = match &statement.change {
-            Change::SuccessorOffer { candidate } | Change::HandoverOffer { candidate, .. } => {
-                owner && other(candidate)
+            Change::SuccessorOffer { candidate } => owner && other(candidate),
+            Change::HandoverOffer {
+                candidate,
+                next_roster,
+            } => {
+                owner
+                    && other(candidate)
+                    && next_roster.by == actor.identity
+                    && next_roster.read().is_some_and(|next| {
+                        next.prev == expected.roster.0
+                            && valid_owners(&next.admins, &expected.channel.host, expected.private)
+                            && next.admins.iter().any(|a| is_owner(a, candidate))
+                            && !next.admins.iter().any(|a| is_owner(a, actor))
+                    })
             }
             Change::PromoteOwner { candidate, .. } => {
                 !expected.private && owner && other(candidate)
@@ -271,10 +286,17 @@ impl Consent {
                     answer: Reply::Accept,
                     carried_rules,
                 },
-            ) if c == *candidate && offer == exact => Some(Accepted::Handover {
-                next_roster,
-                carried_rules,
-            }),
+            ) if c == *candidate
+                && offer == exact
+                && member.is_some_and(|m| {
+                    m.account == candidate && m.channel == &reply_head.channel
+                }) =>
+            {
+                Some(Accepted::Handover {
+                    next_roster: Digest(next_roster.hash()),
+                    carried_rules,
+                })
+            }
             (
                 Change::PromoteOwner {
                     candidate: c,

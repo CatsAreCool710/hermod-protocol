@@ -859,13 +859,20 @@ impl Roster {
         }
     }
 
-    /// At least one owner and not too many staff, each key and address
-    /// once.
+    /// An ordinary staff edit cannot promote anyone to Owner. Only a
+    /// separately accepted ownership change can do that.
+    pub fn keeps_owners_from(&self, before: &Roster) -> bool {
+        self.admins
+            .iter()
+            .filter(|a| a.level == Level::Owner)
+            .all(|a| before.admins.contains(a))
+    }
+
+    /// Not too many staff, each key and address once.
     fn well_formed(&self) -> bool {
         let mut keys = std::collections::HashSet::new();
         let mut addresses = std::collections::HashSet::new();
         self.prev.len() == 32
-            && self.admins.iter().any(|a| a.level == Level::Owner)
             && self.admins.len() <= MAX_ADMINS
             && self.admins.iter().all(|a| {
                 let (name, domain) = crate::split_address(&a.address);
@@ -908,6 +915,11 @@ impl SignedRoster {
 
     /// The roster, if `by` signed it and it is well formed.
     pub(crate) fn read(&self) -> Option<Roster> {
+        self.authenticated()
+            .filter(|r| r.admins.iter().any(|a| a.level == Level::Owner))
+    }
+
+    fn authenticated(&self) -> Option<Roster> {
         if !verify(
             &self.by,
             &Self::signed_message(&self.roster),
@@ -1081,6 +1093,32 @@ impl ChannelState {
         }
         let by = &self.rosters.first()?.by;
         first.admin(by).map(|a| a.address.clone())
+    }
+
+    /// Check the current signed head against the independently known
+    /// host and visibility. Earlier rosters may predate a channel move.
+    pub fn admins_at(&self, pin: Option<&RosterPin>, host: &str, private: bool) -> Option<Admins> {
+        self.admins(pin)
+            .filter(|a| crate::control::valid_owners(&a.roster.admins, host, private))
+    }
+
+    /// A final link signed by a previous Owner can explicitly remove the
+    /// last Owner. It can never grant authority. Missing or corrupt data,
+    /// a broken chain and an untrusted signer do not prove this condition.
+    pub fn ownerless_end(&self) -> Option<Roster> {
+        let (last, prior) = self.rosters.split_last()?;
+        let next = last.authenticated()?;
+        if next.admins.iter().any(|a| a.level == Level::Owner) {
+            return None;
+        }
+        let previous = Self {
+            rosters: prior.to_vec(),
+            policy: None,
+        }
+        .admins(None)?;
+        (previous.roster.admin(&last.by)?.level == Level::Owner
+            && next == previous.next()?.roster(next.admins.clone()))
+        .then_some(next)
     }
 
     /// The channel's admins, as seen by someone who accepted the roster
@@ -1612,6 +1650,63 @@ mod tests {
     fn next(state: &ChannelState, by: &SigningKey, admins: Vec<Admin>) -> SignedRoster {
         let at = state.admins(None).unwrap().next().unwrap();
         sign_roster(by, &at.roster(admins))
+    }
+
+    #[test]
+    fn signed_authority_uses_host_and_visibility_and_rejects_an_ownerless_end() {
+        let (kim, sam) = (key(1), key(2));
+        let original = channel(&kim);
+        let head = original.admins_at(None, "a.example", true).unwrap();
+        let mut foreign = staff("sam", &sam, Level::Moderator);
+        foreign.address = "sam@b.example".into();
+        for (member, public, private) in [
+            (foreign.clone(), true, true),
+            (
+                Admin {
+                    level: Level::Owner,
+                    ..foreign
+                },
+                false,
+                false,
+            ),
+            (admin("sam", &sam), true, false),
+        ] {
+            let mut state = original.clone();
+            let signed = next(&state, &kim, vec![admin("kim", &kim), member]);
+            assert!(state.extend(signed));
+            assert_eq!(
+                state
+                    .admins_at(Some(&head.pin), "a.example", false)
+                    .is_some(),
+                public
+            );
+            assert_eq!(
+                state
+                    .admins_at(Some(&head.pin), "a.example", true)
+                    .is_some(),
+                private
+            );
+            assert_eq!(
+                state
+                    .admins(None)
+                    .unwrap()
+                    .roster
+                    .keeps_owners_from(&head.roster),
+                private
+            );
+            assert!(state.ownerless_end().is_none());
+        }
+        let mut state = original.clone();
+        let empty = next(&state, &kim, vec![]);
+        assert!(!state.extend(empty.clone()));
+        state.rosters.push(empty);
+        assert!(state.admins(None).is_none());
+        assert!(state.ownerless_end().is_some());
+        state.rosters.last_mut().unwrap().signature[0] ^= 1;
+        assert!(state.ownerless_end().is_none());
+        state.rosters.pop();
+        state.rosters.push(next(&original, &sam, vec![]));
+        assert!(state.ownerless_end().is_none());
     }
 
     #[test]

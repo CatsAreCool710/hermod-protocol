@@ -1755,3 +1755,12 @@ the app opens them.
   the conversation: for a channel, the server it was made on, and for two
   contacts, the server of whoever added the other first. MIMI's own
   message formats are not used: none of its documents is an RFC yet.
+
+## Checking a change of Owner
+
+The outgoing Owner signs the next roster and includes it in the signed
+offer. Check that signature and the predecessor before accepting.
+The incoming Owner signs the carried policy and the reply naming the
+offer. Neither signature authorizes any additional role or policy edit.
+The server cannot sign for either account. A transfer provides no MLS
+or content keys.

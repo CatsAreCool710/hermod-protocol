@@ -1418,6 +1418,18 @@ the key actually installed at the relevant epoch.
 
 ## Continuing ownership
 
+Check the current signed roster against the channel host and visibility.
+A private channel has exactly one Owner. A public channel has at least
+one. Every Owner must be local. Moderators may be remote. Ordinary
+staff edits cannot introduce an Owner. At first startup close a channel
+whose authenticated roster violates these rules through normal deletion.
+A broken signature or a missing chain is insufficient evidence to delete.
+
+A handover offer includes the outgoing Owner's signed replacement roster.
+Only a current member on the same host can accept. The recipient checks
+the proposed change and signs the reply over the exact offer. Sending an
+offer alone never changes authority or removes the sender.
+
 `TransferComplete` carries the accepted offer and reply, the outgoing
 Owner’s signed next roster and the incoming Owner’s signed copy of
 the existing policy under the next index. Check the hash, predecessor,

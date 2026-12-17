@@ -12,6 +12,9 @@ Start each server with an empty database and log in again from each app, so that
 
 ### Versions and connections
 
+- Include the signed next roster in a handover offer. Require acceptance
+  by a current local member and check the number and home of Owners.
+
 - Document the public observer and Remove-only signer separately
   from the member key store.
 

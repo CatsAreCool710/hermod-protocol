@@ -26,6 +26,11 @@ member's device. Retain the
 authority needed to verify the current roster. Keep signatures and
 records out of diagnostic output.
 
+A recipient sees the proposed signed staff roster with a handover.
+A terminal notice is private to the account. It carries the channel
+binding and final generation, without a name or disciplinary details.
+Erase it on acknowledgment or after 30 days.
+
 ### Forwarding a private case
 
 Only the verified host may receive an opaque case binding. Its service
