@@ -1364,6 +1364,22 @@ home forwards the proof intact. The host verifies the device signature,
 certificate and membership binding even on a local connection. Drop the
 binding on expiry, disconnect, a key change or a new list.
 
+Keep the same one-minute deadline for the proof and the challenge.
+An idle open room needs no periodic request. After a confirmed
+device's proof expires, a change to the room's public state can
+prompt another challenge on that connection. Send no state or
+nomination on the strength of an expired proof. Answer only for
+the expected open room, host, home and login. Request state again
+after binding and catch up from the last verified epoch.
+
+Before sending, renew a short or expired proof on demand. During
+a long turn request a fresh challenge halfway through each minute.
+An outstanding challenge does not extend or revoke the old proof.
+Continue an uninterrupted turn only after a successful check of
+the same device, signed list, membership, authorization and live
+floor before the old deadline. Otherwise stop, discard unfinished
+audio and require a new press. No answer starts a microphone.
+
 Each change signs the binding, operation, group, base epoch, both
 revisions, random attempt id and a digest of the exact submitted bytes
 including any part manifest. Scope and payload have separate length

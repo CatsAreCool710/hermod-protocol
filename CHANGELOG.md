@@ -4,6 +4,8 @@ What changed in each release of the Hermod protocol, the wire protocol and end-t
 
 ## [0.1.0] Unreleased
 
+- Specify on-demand room proof renewal and the deadline for continuing a voice turn.
+
 - Select the authenticated room session on each group request. A device can keep independent proofs for several rooms on one connection.
 
 - Bind last-member confirmations to a short-lived membership view. Limit handover names to the channel's Owners.
