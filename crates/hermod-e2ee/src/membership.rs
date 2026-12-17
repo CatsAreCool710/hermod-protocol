@@ -300,3 +300,60 @@ pub(crate) fn erase(conn: &mut SqliteConnection, a: &Admission) -> Result<()> {
     )?;
     Ok(())
 }
+
+fn departure_name(id: hermod_proto::record::Digest) -> String {
+    format!("departure:{}", hermod_proto::to_b64(&id.0))
+}
+
+impl Device {
+    /// Keep the original device signature until receipt, including
+    /// if the room has already gone from the local channel list.
+    pub fn queue_departure(&mut self, a: &Admission) -> Result<Signed<Departure>> {
+        self.hold_output(&a.group.room);
+        let pending = self.departures()?;
+        if let Some(saved) = pending
+            .iter()
+            .find(|d| d.open(&a.device_key).is_some_and(|v| v.place == *a))
+        {
+            return Ok(saved.clone());
+        }
+        ensure!(
+            pending.len() < crate::MOST_LEAVES_KEPT,
+            "unacknowledged departures full"
+        );
+        let record = self.depart(a).context("wrong departing device")?;
+        block(set(
+            &mut self.conn,
+            &departure_name(record.digest()),
+            &serde_json::to_string(&record)?,
+        ))?;
+        Ok(record)
+    }
+    pub fn departures(&mut self) -> Result<Vec<Signed<Departure>>> {
+        let rows: Vec<String> = block(
+            sqlx::query_scalar(
+                "SELECT value FROM hermod_device WHERE key LIKE 'departure:%' ORDER BY key",
+            )
+            .fetch_all(&mut self.conn),
+        )?;
+        rows.iter()
+            .map(|s| {
+                let signed: Signed<Departure> = serde_json::from_str(s)?;
+                ensure!(
+                    signed.open(&self.device_key()).is_some(),
+                    "damaged departure"
+                );
+                Ok(signed)
+            })
+            .collect()
+    }
+    pub fn departure_delivered(&mut self, receipt: hermod_proto::record::Digest) -> Result<bool> {
+        Ok(block(
+            sqlx::query("DELETE FROM hermod_device WHERE key=?")
+                .bind(departure_name(receipt))
+                .execute(&mut self.conn),
+        )?
+        .rows_affected()
+            == 1)
+    }
+}

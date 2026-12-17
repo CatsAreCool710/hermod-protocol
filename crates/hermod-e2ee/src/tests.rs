@@ -2778,7 +2778,7 @@ fn announcement(
             batch: Id::fresh(),
             held: false,
             remaining: 0,
-            excluded: vec![],
+            deferred: vec![],
             proposals: vec![],
             available: vec![],
             missing: vec![],

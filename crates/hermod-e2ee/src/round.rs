@@ -524,7 +524,7 @@ impl Device {
                 && base.occupied.contains(actor)
                 && !base.occupied.iter().any(|a| a.account == actor.account
                     && a.device == actor.device
-                    && state.excluded.binary_search(&a.leaf).is_ok()),
+                    && state.excluded().any(|t| t.place == *a)),
             "ineligible committer"
         );
         let backing = state.ready_batch().context("incomplete removal evidence")?;

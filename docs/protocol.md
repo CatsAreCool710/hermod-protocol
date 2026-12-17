@@ -1677,6 +1677,13 @@ receive window as a device processing another member's change.
 This lets an already authorized frame in flight arrive late.
 A new group or replacement starts with a separate live window.
 
+## Deferred targets and receipts
+
+A later target keeps its admission, reference and all cause ids
+when the active batch shrinks. A cancellation still needs a signed
+superseding fact. Resolve the exact signed departure by digest.
+An old receipt cannot clear another departure from the same room.
+
 ## Versioning
 
 `PROTOCOL_VERSION` goes up whenever the wire format changes

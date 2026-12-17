@@ -376,7 +376,7 @@ async fn replay_needs_the_original_proposal_and_a_removed_device_keeps_its_own_a
     let (issuer, key, mut state) = announcement(&hub.base());
     let origin = origin(&key);
     state.held = true;
-    state.excluded = vec![place.leaf];
+
     state.proposals.push(item.clone());
     state.missing.push(item.target.cause);
     let base = hub.base();
@@ -396,7 +396,7 @@ async fn replay_needs_the_original_proposal_and_a_removed_device_keeps_its_own_a
     dropped.position.revision += 1;
     dropped.held = false;
     dropped.missing.clear();
-    dropped.excluded.clear();
+
     dropped.proposals.clear();
     let later = Base {
         at: &dropped.position,
@@ -509,3 +509,213 @@ async fn replay_needs_the_original_proposal_and_a_removed_device_keeps_its_own_a
 mod restart;
 
 mod traffic;
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_nominee_and_talker_commit_the_same_set_and_late_answers_cannot_settle_a_retry() {
+    let mut accounts = Accounts::default();
+    let mut kim = accounts.device("kim@example.org").await;
+    let mut hub = Hub::create(&mut kim).await;
+    let mut bo = accounts.device("bo@example.org").await;
+    let mut sam = accounts.device("sam@example.org").await;
+    let e = bo.enroll(&account(&bo), &hub.at.group).unwrap();
+    let bo_join = hub.join(&mut bo, &e).unwrap();
+    kim.receive_change(
+        &lobby(),
+        &hub.base(),
+        &delivery(&bo_join, &[]),
+        |_, _| unreachable!(),
+    )
+    .unwrap();
+    hub.accept(&mut bo, &bo_join, None);
+    let e = sam.enroll(&account(&sam), &hub.at.group).unwrap();
+    let sam_join = hub.join(&mut sam, &e).unwrap();
+    for member in [&mut bo, &mut kim] {
+        member
+            .receive_change(
+                &lobby(),
+                &hub.base(),
+                &delivery(&sam_join, &[]),
+                |_, _| unreachable!(),
+            )
+            .unwrap();
+    }
+    hub.accept(&mut sam, &sam_join, None);
+    let target = sam_join.actor();
+    let item = hub.leave(target);
+    let (issuer, key, mut state) = announcement(&hub.base());
+    let origin = origin(&key);
+    let departure = sam.queue_departure(target).unwrap();
+    assert_eq!(sam.queue_departure(target).unwrap(), departure);
+    assert_eq!(sam.departures().unwrap(), vec![departure.clone()]);
+    assert!(
+        !sam.departure_delivered(hermod_proto::record::Digest([0; 32]))
+            .unwrap()
+    );
+    assert!(sam.departure_delivered(departure.digest()).unwrap());
+    assert!(sam.departures().unwrap().is_empty());
+    state.held = true;
+    let later = hub.leave(bo_join.actor());
+    state.deferred.push(later.target.clone());
+    state.remaining = 1;
+    state.available.push(Evidence {
+        id: item.target.cause,
+        source: Cause::Left { departure },
+    });
+    state.proposals.push(item);
+    bo.synchronize(
+        &hub.base(),
+        &origin,
+        &Signed::sign(&state, &issuer).unwrap(),
+        |_, _| false,
+    )
+    .unwrap();
+    assert!(
+        bo.carry_batch(&lobby(), &hub.base(), bo_join.actor(), true, |_, _| true)
+            .is_err()
+    );
+    hub.at.revision += 1;
+    state.position = hub.at.clone();
+    state.deferred.clear();
+    state.remaining = 0;
+    assert!(
+        bo.synchronize(
+            &hub.base(),
+            &origin,
+            &Signed::sign(&state, &issuer).unwrap(),
+            |_, _| false
+        )
+        .is_err()
+    );
+    let list = accounts.secret(bo.address()).sign_device_list(
+        bo.address(),
+        3,
+        vec![hermod_proto::keys::DeviceEntry {
+            device: bo.id.clone(),
+            key: bo.device_key(),
+        }],
+    );
+    state.canceled.push(hermod_proto::proposed::Cancellation {
+        reference: later.target.reference,
+        cause: later.target.cause,
+        superseding: hermod_proto::proposed::Superseding::Devices { list },
+    });
+    let current = Current {
+        at: &hub.at,
+        occupied: &hub.roster,
+        installed: Some(&hub.key),
+    };
+    let mut observer = Observer::load(&Storage::new(&mut hub.db), &current).unwrap();
+    assert!(
+        observer
+            .cancel(&Storage::new(&mut hub.db), later.target.reference)
+            .unwrap()
+    );
+    let base = hub.base();
+    let signed = Signed::sign(&state, &issuer).unwrap();
+    for member in [&mut bo, &mut kim] {
+        member.synchronize(&base,&origin,&signed,|t,c|{
+            matches!(&c.superseding,hermod_proto::proposed::Superseding::Devices{list}
+                if list.open(&t.place.account.identity).is_some_and(|devices|devices.version==3 && devices.has(&t.place.device,&t.place.device_key)))
+        }).unwrap();
+        assert_closed(member);
+    }
+    let check = |p: &Admission, e: &Evidence| e.source.covers_departure(p);
+    let won = kim
+        .carry_batch(&lobby(), &base, &hub.roster[0], true, check)
+        .unwrap();
+    let lost = bo
+        .carry_batch(&lobby(), &base, bo_join.actor(), true, check)
+        .unwrap();
+    assert_ne!(won.attempt().attempt, lost.attempt().attempt);
+    let batch = state.ready_batch().unwrap();
+    for d in [&won, &lost] {
+        let public = kim.group(&room()).unwrap().mls.public_group();
+        let wire = d.object(Object::Commit).unwrap();
+        let message =
+            hermod_mls::intake::handshake(public, wire, openmls::prelude::ContentType::Commit)
+                .unwrap();
+        let processed = public.process_message(&hub.crypto, message).unwrap();
+        let auth = hermod_proto::proposed::Authenticated::decode(processed.aad(), base.at).unwrap();
+        assert_eq!(
+            auth.content,
+            hermod_proto::proposed::Content::Remove {
+                backing: batch.clone()
+            }
+        );
+    }
+    let rejected = Status {
+        attempt: lost.attempt().clone(),
+        current: Position {
+            epoch: base.at.epoch + 1,
+            ..base.at.clone()
+        },
+        submission: lost.submission(),
+        outcome: Outcome::Rejected {
+            reason: Reason::Stale,
+        },
+        winner: Some(won.attempt().attempt),
+    };
+    assert!(
+        bo.receive_change(
+            &lobby(),
+            &base,
+            &delivery(&won, &state.proposals),
+            |_, _| Judgment::Supported
+        )
+        .is_err()
+    );
+    assert!(bo.settle(&rejected).unwrap());
+    assert_eq!(
+        bo.receive_change(
+            &lobby(),
+            &base,
+            &delivery(&won, &state.proposals),
+            |p, e| {
+                assert!(check(p, e));
+                Judgment::Supported
+            }
+        )
+        .unwrap(),
+        Applied::Merged
+    );
+    assert_eq!(
+        sam.receive_change(
+            &lobby(),
+            &base,
+            &delivery(&won, &state.proposals),
+            |p, e| {
+                assert!(check(p, e));
+                Judgment::Supported
+            }
+        )
+        .unwrap(),
+        Applied::Removed
+    );
+    assert!(sam.epoch(&room()).is_none());
+    hub.accept(&mut kim, &won, Some(&batch));
+    let (_, _, clear) = announcement(&hub.base());
+    bo.synchronize(
+        &hub.base(),
+        &origin,
+        &Signed::sign(&clear, &issuer).unwrap(),
+        |_, _| false,
+    )
+    .unwrap();
+    let later = bo
+        .renew_group(&lobby(), &hub.base(), bo_join.actor())
+        .unwrap();
+    assert!(!bo.settle(&rejected).unwrap());
+    assert_eq!(
+        bo.draft(&room()).unwrap().unwrap().attempt(),
+        later.attempt()
+    );
+    kim.receive_change(
+        &lobby(),
+        &hub.base(),
+        &delivery(&later, &[]),
+        |_, _| unreachable!(),
+    )
+    .unwrap();
+    hub.accept(&mut bo, &later, None);
+    assert_eq!(kim.epoch(&room()), bo.epoch(&room()));
+}

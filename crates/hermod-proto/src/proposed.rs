@@ -369,8 +369,9 @@ pub struct State {
     pub batch: Id,
     pub held: bool,
     pub remaining: u32,
-    /// Sorted occupied leaves due in this or any later batch.
-    pub excluded: Vec<u32>,
+    /// Mapping for later batches. Deferring a leaf cannot silently
+    /// cancel any of the causes attached to its reference.
+    pub deferred: Vec<Target>,
     pub proposals: Vec<Proposed>,
     /// Missing records permit staging for audit only.
     pub available: Vec<Evidence>,
@@ -416,24 +417,40 @@ pub enum Superseding {
 }
 
 impl State {
+    pub fn excluded(&self) -> impl Iterator<Item = &Target> {
+        self.proposals
+            .iter()
+            .map(|p| &p.target)
+            .chain(&self.deferred)
+    }
+
     /// Check the signed exclusion set against the independently verified
     /// roster, including the exact device binding of each current target.
     pub fn matches_roster(&self, occupied: &[Admission]) -> bool {
         let places: HashMap<_, _> = occupied.iter().map(|a| (a.leaf, a)).collect();
+        let mut leaves = HashSet::new();
+        let mut refs = HashSet::new();
         !places.is_empty()
             && places.len() == occupied.len()
             && occupied.iter().all(|a| self.position.contains(a))
-            && self.excluded.len() == self.proposals.len().saturating_add(self.remaining as usize)
-            && self.excluded.windows(2).all(|w| w[0] < w[1])
-            && self.excluded.iter().all(|i| places.contains_key(i))
-            && self.proposals.iter().all(|p| {
-                self.excluded.binary_search(&p.target.place.leaf).is_ok()
-                    && places.get(&p.target.place.leaf) == Some(&&p.target.place)
+            && self.deferred.len() == self.remaining as usize
+            && self
+                .deferred
+                .windows(2)
+                .all(|w| w[0].place.leaf < w[1].place.leaf)
+            && self.excluded().all(|t| {
+                leaves.insert(t.place.leaf)
+                    && refs.insert(t.reference)
+                    && places.get(&t.place.leaf) == Some(&&t.place)
+                    && !t.overlaps.contains(&t.cause)
+                    && t.overlaps.windows(2).all(|w| w[0].0 < w[1].0)
+                    && !self.canceled.iter().any(|c| {
+                        c.reference == t.reference
+                            && (c.cause == t.cause || t.overlaps.contains(&c.cause))
+                    })
             })
             && (self.held
-                || (self.excluded.is_empty()
-                    && self.missing.is_empty()
-                    && self.available.is_empty()))
+                || (leaves.is_empty() && self.missing.is_empty() && self.available.is_empty()))
     }
 
     pub fn ready_batch(&self) -> Option<Backing> {

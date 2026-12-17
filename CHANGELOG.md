@@ -12,6 +12,8 @@ Start each server with an empty database and log in again from each app, so that
 
 ### Versions and connections
 
+- Bind deferred exclusions to their references and causes. Persist exact signed departures until acknowledged.
+
 - Keep recent receive keys when the device that renews the group settles its own change.
 
 - Scope private restart grants to a fresh per-device HPKE key, the verified transition and a seven-day maximum.

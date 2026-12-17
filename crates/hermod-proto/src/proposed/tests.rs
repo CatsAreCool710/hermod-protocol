@@ -192,7 +192,7 @@ fn an_incomplete_or_canceled_batch_is_only_for_audit() {
         batch: b.batch,
         held: true,
         remaining: 0,
-        excluded: vec![b.targets[0].place.leaf],
+        deferred: vec![],
         proposals: vec![Proposed {
             target: b.targets[0].clone(),
             proposal: vec![1],
@@ -207,11 +207,15 @@ fn an_incomplete_or_canceled_batch_is_only_for_audit() {
     assert!(!state.matches_roster(std::slice::from_ref(&first)));
     let mut later = first.clone();
     later.leaf += 1;
-    state.excluded.push(later.leaf);
+    state.deferred.push(Target {
+        place: later.clone(),
+        reference: Digest([92; 32]),
+        ..b.targets[0].clone()
+    });
     assert!(state.matches_roster(&[first.clone(), later]));
     assert!(!state.matches_roster(&[first]));
     state.remaining = 0;
-    state.excluded.pop();
+    state.deferred.pop();
     assert_eq!(state.ready_batch(), Some(b.clone()));
     state.missing.push(b.evidence[0].id);
     assert!(state.ready_batch().is_none());

@@ -12,7 +12,7 @@ use hermod_mls::intake;
 use hermod_proto::{
     control::Origin,
     due::MOST_REMOVALS,
-    proposed::{Cancellation, Proposed, State},
+    proposed::{Cancellation, Proposed, State, Target},
     record::Signed,
 };
 use openmls::prelude::*;
@@ -54,7 +54,7 @@ pub(crate) fn current(conn: &mut SqliteConnection, base: &Base<'_>) -> Result<St
 fn supersedes(
     old: &State,
     new: &State,
-    mut verified: impl FnMut(&Proposed, &Cancellation) -> bool,
+    mut verified: impl FnMut(&Target, &Cancellation) -> bool,
 ) -> Result<()> {
     let a = &old.position;
     let b = &new.position;
@@ -73,36 +73,19 @@ fn supersedes(
         ensure!(old == new, "contradictory revision");
         return Ok(());
     }
-    for item in &old.proposals {
-        let target = &item.target;
-        let retained = new
-            .proposals
-            .iter()
-            .find(|p| p.target.reference == target.reference);
+    for target in old.excluded() {
+        let retained = new.excluded().find(|p| p.reference == target.reference);
         if let Some(p) = retained {
-            ensure!(
-                p.proposal == item.proposal && p.target.place == target.place,
-                "proposal changed"
-            );
+            ensure!(p.place == target.place, "changed target");
         }
         for id in std::iter::once(&target.cause).chain(&target.overlaps) {
-            if retained.is_some_and(|p| p.target.cause == *id || p.target.overlaps.contains(id)) {
-                continue;
-            }
-            // A smaller batch can defer a target, never release it.
-            if retained.is_none()
-                && new.excluded.binary_search(&target.place.leaf).is_ok()
-                && new
-                    .proposals
-                    .iter()
-                    .all(|p| p.target.place.leaf != target.place.leaf)
-            {
+            if retained.is_some_and(|p| p.cause == *id || p.overlaps.contains(id)) {
                 continue;
             }
             ensure!(
                 new.canceled.iter().any(|c| c.reference == target.reference
                     && c.cause == *id
-                    && verified(item, c)),
+                    && verified(target, c)),
                 "unproved cancellation"
             );
         }
@@ -150,7 +133,7 @@ impl Device {
         base: &Base<'_>,
         origin: &Origin<'_>,
         signed: &Signed<State>,
-        verified: impl FnMut(&Proposed, &Cancellation) -> bool,
+        verified: impl FnMut(&Target, &Cancellation) -> bool,
     ) -> Result<()> {
         let room = &base.at.group.room;
         self.hold_output(room);
