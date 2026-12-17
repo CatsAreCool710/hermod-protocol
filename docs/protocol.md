@@ -1608,6 +1608,16 @@ Adoption and rotation stage one member settings proposal. Retain the
 pre-change tree and clear GroupInfo for the creation and adoption
 submissions only. Renewal and rotation send neither object.
 
+## Who may volunteer
+
+The hosting server signs the sorted, distinct occupied leaf numbers
+of all targets at this epoch and revision. The remaining count covers
+only later batches. Verify the count, each occupied index and each
+current target's full admission before considering a volunteer. A
+device with any targeted place cannot carry a batch. The exclusion
+list grants no authority to remove a leaf. Each proposal still needs
+its exact independently verified cause.
+
 ## Versioning
 
 `PROTOCOL_VERSION` goes up whenever the wire format changes

@@ -369,6 +369,8 @@ pub struct State {
     pub batch: Id,
     pub held: bool,
     pub remaining: u32,
+    /// Sorted occupied leaves due in this or any later batch.
+    pub excluded: Vec<u32>,
     pub proposals: Vec<Proposed>,
     /// Missing records permit staging for audit only.
     pub available: Vec<Evidence>,
@@ -414,6 +416,26 @@ pub enum Superseding {
 }
 
 impl State {
+    /// Check the signed exclusion set against the independently verified
+    /// roster, including the exact device binding of each current target.
+    pub fn matches_roster(&self, occupied: &[Admission]) -> bool {
+        let places: HashMap<_, _> = occupied.iter().map(|a| (a.leaf, a)).collect();
+        !places.is_empty()
+            && places.len() == occupied.len()
+            && occupied.iter().all(|a| self.position.contains(a))
+            && self.excluded.len() == self.proposals.len().saturating_add(self.remaining as usize)
+            && self.excluded.windows(2).all(|w| w[0] < w[1])
+            && self.excluded.iter().all(|i| places.contains_key(i))
+            && self.proposals.iter().all(|p| {
+                self.excluded.binary_search(&p.target.place.leaf).is_ok()
+                    && places.get(&p.target.place.leaf) == Some(&&p.target.place)
+            })
+            && (self.held
+                || (self.excluded.is_empty()
+                    && self.missing.is_empty()
+                    && self.available.is_empty()))
+    }
+
     pub fn ready_batch(&self) -> Option<Backing> {
         if !self.position.group.valid()
             || !self.held
