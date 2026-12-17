@@ -1,0 +1,233 @@
+//! Build pre-cutover data with stock OpenMLS. Bulk KeyPackages are
+//! only used to make a large tree without thousands of live devices.
+use super::*;
+use crate::{CIPHERSUITE, group_config, set_current_group};
+use hermod_proto::{MAX_GROUP_MESSAGE, MAX_TREE, wire::Adoption};
+use openmls::prelude::{GroupId, KeyPackage, MlsGroup, OpenMlsProvider, tls_codec::Serialize as _};
+
+async fn adopt(kim: &mut Device, other: &Device, members: usize) -> Hub {
+    let maker = account(kim);
+    let guest = account(other);
+    let binding = kim.fresh_group(&lobby(), 1).unwrap();
+    let id = GroupId::from_slice(&binding.group);
+    let first = kim.enroll(&maker, &binding).unwrap();
+    let provider = Provider::new(&mut kim.conn, &kim.crypto);
+    first.signer.store(provider.storage()).unwrap();
+    let mut mls = MlsGroup::new_with_group_id(
+        &provider,
+        &first.signer,
+        &group_config().build(),
+        id.clone(),
+        first.credential.clone(),
+    )
+    .unwrap();
+    let tmp = openmls_rust_crypto::OpenMlsRustCrypto::default();
+    let packages = (1..members)
+        .map(|_| {
+            let e = other.enroll(&guest, &binding).unwrap();
+            KeyPackage::builder()
+                .build(CIPHERSUITE, &tmp, &e.signer, e.credential)
+                .unwrap()
+                .key_package()
+                .clone()
+        })
+        .collect::<Vec<_>>();
+    if !packages.is_empty() {
+        mls.add_members(&provider, &first.signer, &packages)
+            .unwrap();
+        mls.merge_pending_commit(&provider).unwrap();
+    }
+    let epoch = mls.epoch().as_u64();
+    if members >= 600 {
+        let whole = mls
+            .export_group_info(provider.crypto(), &first.signer, true)
+            .unwrap()
+            .tls_serialize_detached()
+            .unwrap();
+        assert!(whole.len() > MAX_GROUP_MESSAGE);
+    }
+    let tree = mls.export_ratchet_tree().tls_serialize_detached().unwrap();
+    set_current_group(&mut kim.conn, &room(), &id).unwrap();
+    let now = kim.now();
+    let mut frozen = Adoption {
+        room: room(),
+        generation: 1,
+        epoch,
+        cutover: now,
+        opened: None,
+    };
+    let mut stale = frozen.clone();
+    stale.epoch += 1;
+    let resolve = |m: &crate::Member| {
+        Some(if m.address == maker.address {
+            maker.clone()
+        } else {
+            guest.clone()
+        })
+    };
+    assert!(kim.candidate(&frozen, |_| None).is_err());
+    let candidate = kim.candidate(&stale, resolve).unwrap();
+    assert_eq!(candidate.epoch, epoch);
+    let at = Position {
+        group: binding,
+        epoch,
+        revision: 1,
+        control_revision: 1,
+    };
+    let mut hub = Hub::empty(at, candidate.occupied).await;
+    let base = Base {
+        installed: None,
+        ..hub.base()
+    };
+    assert!(stale.admit_open(now));
+    assert!(
+        kim.adopt(&lobby(), &stale, &base, &candidate.actor, &hub.key)
+            .is_err()
+    );
+    assert!(
+        kim.adopt(&lobby(), &frozen, &base, &candidate.actor, &hub.key)
+            .is_err()
+    );
+    assert!(frozen.admit_open(now));
+    let draft = kim
+        .adopt(&lobby(), &frozen, &base, &candidate.actor, &hub.key)
+        .unwrap();
+    assert_eq!(draft.object(Object::PublicTree).unwrap(), tree);
+    assert!(tree.len() <= MAX_TREE);
+    assert_eq!(draft.object(Object::SealedInfo).unwrap().len(), 4096 + 40);
+    assert!(!kim.is_ready(&room()));
+    hub.accept(kim, &draft, None);
+    assert_eq!(hub.roster.len(), members);
+    assert_eq!(hub.at.epoch, epoch + 1);
+    assert!(!kim.is_ready(&room()));
+    assert!(kim.candidate(&frozen, resolve).is_err());
+    hub
+}
+
+async fn large(members: usize) {
+    let mut accounts = Accounts::default();
+    let mut kim = accounts.device("kim@example.org").await;
+    let other = accounts.device("sam@example.org").await;
+    let mut hub = adopt(&mut kim, &other, members).await;
+    let mut bo = accounts.device("bo@example.org").await;
+    let e = bo.enroll(&account(&bo), &hub.at.group).unwrap();
+    let at = std::time::Instant::now();
+    let join = hub.join(&mut bo, &e).unwrap();
+    let joined = at.elapsed();
+    assert!(join.object(Object::Commit).unwrap().len() <= MAX_GROUP_MESSAGE);
+    assert!(join.object(Object::SealedJoin).unwrap().len() <= MAX_GROUP_MESSAGE);
+    assert_eq!(join.object(Object::SealedInfo).unwrap().len(), 4096 + 40);
+    assert!(join.object(Object::PublicTree).is_none());
+    let at = std::time::Instant::now();
+    kim.receive_change(
+        &lobby(),
+        &hub.base(),
+        &delivery(&join, &[]),
+        |_, _| unreachable!(),
+    )
+    .unwrap();
+    let applied = at.elapsed();
+    hub.accept(&mut bo, &join, None);
+    for member in [&mut bo, &mut kim] {
+        assert_eq!(member.members(&room()).len(), members + 1);
+        let public = member
+            .group(&room())
+            .unwrap()
+            .mls
+            .export_ratchet_tree()
+            .tls_serialize_detached()
+            .unwrap();
+        assert_eq!(public, hub.tree);
+    }
+    eprintln!(
+        "{members} members, {} public tree bytes, joined in {joined:?}, applied in {applied:?}",
+        hub.tree.len()
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_large_group_is_joined_with_its_tree_apart() {
+    large(600).await
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "a measurement: run on its own, with --release"]
+async fn a_group_of_two_thousand() {
+    large(2000).await
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_first_occupied_epoch_is_adopted_in_place() {
+    let mut accounts = Accounts::default();
+    let mut kim = accounts.device("kim@example.org").await;
+    let other = accounts.device("sam@example.org").await;
+    let hub = adopt(&mut kim, &other, 1).await;
+    assert_eq!(hub.at.epoch, 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_commit_takes_out_at_most_64_places() {
+    let mut accounts = Accounts::default();
+    let mut kim = accounts.device("kim@example.org").await;
+    let other = accounts.device("sam@example.org").await;
+    let mut hub = adopt(&mut kim, &other, 66).await;
+    let list = accounts
+        .secret(other.address())
+        .sign_device_list(other.address(), 2, vec![]);
+    let cause = Evidence {
+        id: Id::fresh(),
+        source: Cause::Delisted {
+            account: hub.roster[1].account.clone(),
+            list: list.clone(),
+        },
+    };
+    let (issuer, key, mut state) = announcement(&hub.base());
+    state.held = true;
+    state.available.push(cause.clone());
+    for i in 1..hub.roster.len() {
+        let admission = hub.roster[i].clone();
+        let mut item = hub.leave(&admission);
+        item.target.cause = cause.id;
+        state.proposals.push(item);
+    }
+    assert!(state.ready_batch().is_none());
+    assert!(
+        kim.synchronize(
+            &hub.base(),
+            &origin(&key),
+            &Signed::sign(&state, &issuer).unwrap(),
+            |_, _| false
+        )
+        .is_err()
+    );
+    let last = state.proposals.pop().unwrap();
+    let now = Current {
+        at: &hub.at,
+        installed: Some(&hub.key),
+        occupied: &hub.roster,
+    };
+    let store = Storage::new(&mut hub.db);
+    let mut observer = Observer::load(&store, &now).unwrap();
+    assert!(observer.cancel(&store, last.target.reference).unwrap());
+    state.deferred.push(last.target);
+    state.remaining = 1;
+    let base = hub.base();
+    kim.synchronize(
+        &base,
+        &origin(&key),
+        &Signed::sign(&state, &issuer).unwrap(),
+        |_, _| false,
+    )
+    .unwrap();
+    let draft = kim
+        .carry_batch(&lobby(), &base, &hub.roster[0], true, |p, e| {
+            e.source.covers_delisting(p, &list)
+        })
+        .unwrap();
+    let batch = state.ready_batch().unwrap();
+    assert_eq!(batch.targets.len(), 64);
+    assert_eq!(batch.evidence.len(), 1);
+    hub.accept(&mut kim, &draft, Some(&batch));
+    assert_eq!(hub.roster.len(), 2);
+    assert_closed(&mut kim);
+}

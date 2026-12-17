@@ -1692,6 +1692,14 @@ list and session binding, with different signing purposes. A copied
 public credential cannot establish an authenticated open. Membership
 proof alone grants no authority to act in the room.
 
+## Existing room candidates
+
+A current or stale existing member can prove possession of its
+signer. Only a confirmed state matching the frozen group, generation
+and epoch may submit adoption. Preserve unknown arrival times and
+verify every credential against trusted account records. A verified
+open keeps the room past the 30-day deadline.
+
 ## Versioning
 
 `PROTOCOL_VERSION` goes up whenever the wire format changes

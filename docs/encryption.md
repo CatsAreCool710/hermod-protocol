@@ -437,6 +437,13 @@ Use the retained OpenMLS membership signer for the domain-separated
 possession proof. A stale device may prove its existing key without
 being able to supply the frozen group at the required epoch.
 
+### Adopting an existing group
+
+Use its original member signer and pre-change tree. Install only the
+logged sender with an immediate member path update. A stale device
+must wait for a current one to perform this change. The first usable
+state is the sealed successor.
+
 ### Who may take whom out
 
 MLS lets any member propose and commit a removal. Hermod limits what

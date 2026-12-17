@@ -59,6 +59,20 @@ impl Hub {
         Self::create_in(kim, &lobby()).await
     }
     async fn create_in(kim: &mut Device, room: &crate::RoomKey) -> Self {
+        let at = Position {
+            group: kim.fresh_group(room, 1).unwrap(),
+            epoch: 0,
+            revision: 1,
+            control_revision: 1,
+        };
+        let e = kim.enroll(&account(kim), &at.group).unwrap();
+        let mut hub = Self::empty(at, vec![e.admission(0, Some(0)).unwrap()]).await;
+        let draft = kim.start_group(room, &hub.base(), &e).unwrap();
+        hub.accept(kim, &draft, None);
+        hub
+    }
+
+    async fn empty(at: Position, roster: Vec<Admission>) -> Self {
         let mut db = SqliteConnection::connect("sqlite::memory:").await.unwrap();
         Storage::new(&mut db).run_migrations().unwrap();
         let signer = hermod_proposer::Proposer::generate(&Storage::new(&mut db)).unwrap();
@@ -74,35 +88,26 @@ impl Hub {
             at: 1,
             key: signer.public().try_into().unwrap(),
         };
-        let at = Position {
-            group: kim.fresh_group(room, 1).unwrap(),
-            epoch: 0,
-            revision: 1,
-            control_revision: 1,
-        };
-        let e = kim.enroll(&account(kim), &at.group).unwrap();
-        let mut hub = Self {
+        Self {
             db,
             crypto: RustCrypto::default(),
             signer,
             channel,
             key,
             at,
-            roster: vec![e.admission(0, Some(0)).unwrap()],
+            roster,
             head: None,
             tree: vec![],
             info: vec![],
-        };
-        let draft = kim.start_group(room, &hub.base(), &e).unwrap();
-        hub.accept(kim, &draft, None);
-        hub
+        }
     }
 
     fn accept(&mut self, member: &mut Device, draft: &Draft, batch: Option<&Backing>) {
         let p = Provider::new(&mut self.db, &self.crypto);
+        let adopting = draft.attempt().operation == Operation::Adopt;
         let now = Current {
             at: &self.at,
-            installed: Some(&self.key),
+            installed: (!adopting).then_some(&self.key),
             occupied: &self.roster,
         };
         let change = Submission {
@@ -111,12 +116,12 @@ impl Hub {
             actor: draft.actor(),
             head: draft.head(),
             prior: self.head.as_ref().map(|(s, h)| (s, h)),
-            next_key: None,
+            next_key: adopting.then_some(&self.key),
             batch,
             wire: draft.object(Object::Commit).unwrap(),
         };
         match draft.attempt().operation {
-            Operation::Create => {
+            Operation::Create | Operation::Adopt => {
                 Observer::start(
                     &p,
                     &now,
@@ -719,3 +724,5 @@ async fn a_nominee_and_talker_commit_the_same_set_and_late_answers_cannot_settle
     hub.accept(&mut bo, &later, None);
     assert_eq!(kim.epoch(&room()), bo.epoch(&room()));
 }
+
+mod adoption;

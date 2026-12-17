@@ -2681,7 +2681,7 @@ async fn the_first_public_epoch_is_never_usable_and_only_the_exact_answer_advanc
         Gate::Refused
     );
     let rotated = kim
-        .change_settings(&lobby(), &next, &occupied[0], &proposer(2))
+        .rotate(&lobby(), &next, &occupied[0], &proposer(2))
         .unwrap();
     assert!(rotated.object(Object::PublicTree).is_none());
     assert!(rotated.object(Object::InitialInfo).is_none());

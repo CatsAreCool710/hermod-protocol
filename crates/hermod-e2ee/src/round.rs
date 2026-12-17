@@ -22,7 +22,9 @@ use hermod_proto::{
     wire::{Change, Mutation},
 };
 use openmls::prelude::tls_codec::Serialize as _;
+mod adoption;
 mod joining;
+pub use adoption::Candidate;
 pub mod restart;
 pub use joining::{Join, Snapshot};
 use openmls::prelude::*;
@@ -458,7 +460,18 @@ impl Device {
         Ok(draft)
     }
 
-    pub fn change_settings(
+    pub fn rotate(
+        &mut self,
+        room: &RoomKey,
+        base: &Base<'_>,
+        actor: &Admission,
+        key: &Proposer,
+    ) -> Result<Draft> {
+        ensure!(base.installed.is_some(), "adoption required");
+        self.change_settings(room, base, actor, key)
+    }
+
+    fn change_settings(
         &mut self,
         room: &RoomKey,
         base: &Base<'_>,

@@ -141,7 +141,7 @@ routing metadata.
 | Channel names, and for each channel: the signed lists of its staff (Owners, Admins and Moderators: their addresses and identity keys) and the signed rules | The public channel directory and its moderation. The rules list banned addresses. The staff lists say who has which role, and which staff member signed each change. |
 | For each channel: the accounts that opened it, each with the last time, and the account that made it | To hold a channel to its number of members and an account to its number of channels, and to know who needs a join ticket for an invite-only channel. An account counts for 30 days after it last opened a channel, and stays a member of an invite-only channel for 365 days. It is deleted when the account leaves the channel for good. An account on another server is kept by its address. |
 | Accounts the server's staff keep out of each channel, and blocked channel names | Server moderation. |
-| Dues for each room: the changes the members' devices are asked to make in its encrypted group, each with what backs it (a kick its staff signed, a guest's signature for a pass that ended, an account's signed device list, a device's signed leave, a closure, a version of the rules, a refresh or a check for idle devices) | So one member's device at a time makes each change and every other device can check it (see [Dues](protocol.md#dues)). Each is deleted once a device carries it out or every device refuses it, and after a week at most. Which device it asked is kept in memory only. A due names the account it is about, never anything anyone said. |
+| Room removals and holds, including signed causes, witnesses, targets and applicable account or ticket facts | The host rechecks a pending cause after seven days and periodically afterwards. Refusal, disconnection and restart do not cancel it. Remove completed and superseded work in the accepting transaction. A paused room may need an unresolved record for its lifetime. |
 | Closures: each account the server's staff deleted or disabled, with the closure the server signed | So members' devices, on this server and others, take the account out of its conversations on the server's signed word. Forgotten when the account is enabled again. A suspension closes nothing. |
 | For each channel: the accounts that left it in the last week, and when | So a device that was not connected when its account left can still send its signed leave, and be taken out. |
 | For each room: when something was last said in it, and when its keys were last refreshed | To ask for fresh keys only where something was said, no more often than the server's owners set. |
@@ -149,7 +149,8 @@ routing metadata.
 | Staff actions: who did what to which account or channel, when, and the reason | The server's record of what its staff did. Kept as long as the operator set. |
 | Warnings not yet given, suspensions and restrictions of accounts, and suspensions of channels | To enforce them. A warning is deleted once one of the account's apps has it. |
 | In memory only, while connected: which accounts have which rooms open | To pass conversations on, and to keep banned accounts out of channels. Never logged. For a room of two contacts, it is never stored either, and it is gone when they disconnect. |
-| Rooms: an id, an encrypted MLS group, its encrypted commits (for 30 days), and whether it can be closed | A conversation. The room itself is stored without its members' names. For a channel, the row above on who opened it says who its members are. |
+| Room id, current public MLS tree, device admissions, recent renewal observations, sealed joining snapshot and closure authority | These identify participants even in a private channel or a conversation between two contacts. Replace the previous state on acceptance. Drop departed admissions except for disputes and bounded replay. Delete on retirement. |
+| Public commits, signed external proposals, admission evidence, sealed join copies and attempt outcomes | Replay at most 64 accepted changes and at most 30 days. The byte limit can shorten that window. Prune complete changes together. Expire failed attempts within 30 days. Gaps are visible on recovery. |
 | Room watches: a random name and a push endpoint | To wake a phone when someone talks. Stored without the account. |
 | History bundles: for a device that joined, the public key it made for the hand-off and the keys of the history a member's device handed it, sealed so that only that device opens them, with the due they answer | So someone who joins can read and hear what the channel's rules let newcomers have. Kept 7 days, or until the device has had them. |
 | Stored history: each room's sealed text and voice messages, with when, how long, how big, the epoch, and the hash of a deletion token | So devices that were away can catch up. The server cannot open them, does not store who sent them, and cannot work it out from what it stores (see [Stored history](#stored-history)). Kept only as long as the server's, the conversation's and, for contacts, both people's settings allow, then deleted. |
@@ -165,12 +166,12 @@ routing metadata.
 | Where federation is on: this server's signing keys, the servers it talks to or blocks, the rooms it follows on other servers, the servers that follow its rooms, and what waits to be delivered to each server | To talk to other servers. |
 | Apps registered to log in for people: each app's name, website and redirect addresses, and a hash of its secret if it has one | For logging in through the browser (see [Logging in](login.md)). |
 
-The server does not store contact lists or who said what. Your lists
-live in your sealed vault, and stored history does not name its
-senders. The server does keep which accounts are members of which
-channel, and which account made a channel (see the table). While you
-are connected, the server also knows which rooms you have open, and so
-who you talk with.
+Your contact list and personal labels stay in your sealed vault.
+The host can still infer a contact relationship from the accounts
+and devices on a two-person room's public tree, including while
+both people are disconnected. Stored history omits sender names.
+Retirement removes live state. Backup copies can remain until
+their scheduled expiry.
 
 Logs hold logins and errors, never conversations. By default
 (`[logging] addresses = "failures"`) a client's IP address is logged only
@@ -351,35 +352,33 @@ A room is one conversation: a channel, or two contacts.
   anyone with an account can join. Names are normalized first (PRECIS,
   RFC 8264: case, spacing, and the different ways of writing the same
   letter), for accounts too, so a name that looks the same is the same.
-- From the room key come a **room auth key** (Ed25519) that proves
-  knowledge of the key; the **room id** the server knows it by; and the
-  **wrapping key** (XChaCha20-Poly1305) that seals every MLS message and
-  GroupInfo the server keeps or passes on. The room id is a hash of the
-  auth key, so the server checks that whoever opens a room first holds
-  its key, and nobody can take a room's id ahead of its members. The
-  members' credentials are inside what is sealed, but the server knows
-  which accounts have the room open.
-- Opening a room: the connection signs the server's challenge with the
-  room auth key. For a channel, the server also checks the channel's
-  signed rules against the account. A banned account, or one from a
-  server the rules leave out, is refused, and is put out as soon as new
-  rules say so. So is an account the server's moderators keep out of the
-  channel.
+- The room id is a hash of the room authentication key. The
+  Ed25519 challenge proves knowledge of the room key. Devices
+  also prove the current device and MLS membership keys. The host
+  checks channel rules, account status and the right to join.
+- XChaCha20-Poly1305 protects the joining snapshot, the admission
+  note and a matching copy of each external join. Public MLS
+  handshakes reveal the group, actor, device credentials and
+  changes in membership. At creation and adoption the host and
+  relay see the initial joining key, even on a failed attempt.
+  Delete that starting export after the attempt or ten minutes.
+  Permit no joins or content at that starting epoch. A public
+  channel's name-derived key cannot exclude its hosting server.
 - A room for two contacts can be **closed** by either of them, which
   deletes it on the server. The other's app then drops the contact. A
   channel's room is deleted by Delete channel, by one of its owners, or
   by the server's staff. Leaving a channel stops following its room
-  and deletes this device's keys for it. The device signs its leave, and
-  the first member device the server asks takes it out of the group.
-- Inside, each room holds an MLS group (see
-  [Groups](encryption.md#groups)). Devices join by external commit, the
-  server takes the first commit in each epoch, and every member checks
-  every member of the group: the certificate against the identity key
-  the account publishes, that the device is on the account's signed
-  device list, a channel's bans, and for two contacts, that it belongs to
-  one of them. Members that fail are taken out by whoever notices first.
-  Taking out a member that passes these checks achieves nothing: it
-  joins again, and everyone is told who did it. Devices also renew their
+  and deletes this device's keys for it. The device signs its
+  exact departure. The host proposes the removal and an eligible
+  member commits it.
+- In the [MLS group](encryption.md#groups), devices join by
+  external commit. Each sending device first checks the current
+  credentials, signed device lists, channel rules and ticket or
+  continuing right. Unknowns wait. A rejected admission keeps
+  output closed until it is removed. Members audit every removal
+  on live delivery and replay. An eligible device removed without
+  backing can try to return. Missing evidence or a withholding
+  host can keep a room silent. Members renew their
   own keys in each group about once a week, and after 80 to 120
   messages or voice messages they send, a number drawn at random each
   time, so how often a device renews does not say how much it sends.
@@ -465,8 +464,9 @@ report is passed on.
   logged only for failed logins by default), and how many devices they
   have. Whether they turned on an authenticator app or passkeys, and
   when a passkey was last used. Not their password.
-- Who is in which conversation while connected, so who talks with whom,
-  and when and for how long someone talks. Who leaves an invitation or
+- Which accounts and devices belong to each conversation, including
+  while offline. It also sees who has it open and when and for how
+  long someone talks. Who leaves an invitation or
   contact request for whom, on this server or from another. Whom each
   account blocks.
 - When one of an account's devices saves its read marks, and the
@@ -500,14 +500,13 @@ report is passed on.
 - Where federation is on: which accounts on other servers its own people
   look up, and which of its accounts and public channels each other
   server asks about, but not who there asked.
-- For a conversation with people on other servers: the server that hosts
-  it knows which accounts on which servers have it open, and when each
-  one sends something, as it does for its own accounts. Each other
-  server knows the same of its own people, and that the conversation is
-  hosted there. Every server keeps the stored messages for its own
-  people, sealed. The hosting server holds sealed messages for a server
-  it cannot reach for up to 24 hours, then deletes them. Push
-  subscriptions never leave a device's own server.
+- A federated follower can see the roster and renewal timing in
+  relayed trees and handshakes, including other domains' devices.
+  It keeps no separate public group, roster or room replay archive.
+  Delete forwarding evidence after durable receipt. Each server
+  keeps sealed messages for its own people. The host holds sealed
+  messages for a server it cannot reach for up to 24 hours, then
+  deletes them. Push subscriptions stay on the device's own server.
 - Warnings, suspensions and restrictions: the text of a warning until
   the account has it, a suspension's time and reason, and whether an
   account is kept out of public channels. The server's staff write
@@ -592,20 +591,17 @@ report is passed on.
   left in an inbox is 4,096 bytes, so it cannot tell an invitation to a
   channel from a contact request, or a report, by its size. The vault
   is padded to steps of 16 KiB, so its size says only roughly how many
-  contacts and channels an account has. Commits, GroupInfos and ratchet
-  trees are padded to the next power of two, at least 4 KiB, so in an
-  invite-only channel their size says only roughly how many devices
-  are in it. A channel's welcome message and move note are padded to
-  steps of 1 KiB, so a welcome message's length shows only roughly.
-- When a device changes a group: joins, takes a device out, or renews its
-  own keys. In a public channel, whose room key it can work out, also
-  which devices of which accounts are in the group.
+  contacts and channels an account has. Sealed joining snapshots
+  and join copies use power-of-two padding starting at 4 KiB.
+  The public tree shows exact occupied positions, certified device
+  keys, account identities and MLS signing keys. Commits identify
+  the actor, joins, exits and roughly when a device renews keys.
+  Welcome messages and move notes use 1 KiB steps.
 - Reports, and announcements and the message of the day, which are not
   end-to-end encrypted.
-- Not what anyone says, their lists, their status, display name or
-  status message, or their keys: those are sealed on the devices. A
-  server that wanted to read the vault or the audio would need the
-  account's own devices to give their keys away.
+- The host has no content, history or vault decryption keys.
+  Public verification keys and the temporary starting joining key
+  do not give staff a way to read or hear the conversation.
 - Channels' welcome messages are sealed for members, and only their hash
   is in the rules. In a public channel the server could still join and
   read one like anyone. In an invite-only channel it cannot join.
