@@ -12,6 +12,8 @@ Start each server with an empty database and log in again from each app, so that
 
 ### Versions and connections
 
+- Check a public Owner’s signed departure against every continuing Owner and prevent a co-owner from deleting the channel to settle their own account.
+
 - Bind deletion pages to the original channel and let a device recover a lost deletion receipt without a login or an account name.
 
 - Review final account closure through an opaque confirmation for one staff login and one account lifetime. Keep identity keys and channel details out of the review.

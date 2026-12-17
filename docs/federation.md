@@ -546,7 +546,8 @@ not taken: the link is closed.
   `due_refused`, `keep_guest`, `clear_listener`, `post`, `nudge`,
   `message`, `remove`, `set_retention`, `talk_start`, and
   for a channel `set_policy`, `set_admins`, `set_welcome`, `kick`,
-  `close_channel` and `move_channel`. Everything else is answered with
+  and `move_channel`. Channel deletion requires a local Owner and
+  never crosses this link. Everything else is answered with
   an error. History requests and push watches never reach the hub: the
   device's own server answers them, and a channel is made only on its
   maker's own server. A device's `talk_end` goes to the hub as the
@@ -596,7 +597,7 @@ like one. An Owner on the hub makes the channel public.
 
 What staff sign for one connection (taking the floor, `kick`, a
 channel nudge, the welcome message, deleting someone's item,
-`close_channel`, and the `move` of `move_channel`) is signed
+and the `move` of `move_channel`) is signed
 differently for a room on another server
 (`keys::remote_channel_admin_message`): over the challenge of the
 device's own connection, the room, the hub's domain, the Admin's own

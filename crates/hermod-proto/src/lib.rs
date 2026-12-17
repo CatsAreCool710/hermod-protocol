@@ -3895,14 +3895,12 @@ pub enum RoomRequest {
         roster: moderation::SignedRoster,
         policy: moderation::SignedPolicy,
     },
-    /// One of the channel's owners closes it for everyone (action
-    /// `close`, [`keys::channel_admin_message`]): its room, history and
-    /// rules are deleted, and those in it told ([`RoomEvent::Closed`]).
+    /// Explicit terminal decision by the remaining local Owner on a
+    /// bound device. Verify the exact assignment, channel and head.
     CloseChannel {
         #[debug("<redacted>")]
         room: String,
-        #[serde(with = "serde_with::As::<crate::B64>")]
-        signature: Vec<u8>,
+        request: record::Signed<control::OwnerChange>,
     },
     /// One of the channel's staff puts the account an `action` of kind
     /// [`due::ActionKind::Kick`] names out of the room, every

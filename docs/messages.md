@@ -176,7 +176,7 @@ How to read the tables:
 | `talk_start` | `room`, `note` (bytes), `quality`, optional `admin` (bytes), optional `owner` (bytes) | Asks for the floor. `note` is the sealed talk note. `quality` is the voice quality the talk is sent at: the server refuses a quality above the highest that it or the channel's rules allow, at any packet length, and holds the talk's sound to what that quality sends. `admin` is a staff signature that takes the floor. `owner` is the hash of the token that deletes the recording. Answer: `talk_granted`, `busy` or `listen_only`. |
 | `set_policy` | `room`, `policy` | New signed rules. The room gets `channel_changed`. Rules that are not newer are answered with `rules_outdated`. |
 | `set_admins` | `room`, `roster`, `policy` | The next signed staff list, with the rules signed again under it. The room gets `channel_changed`. |
-| `close_channel` | `room`, `signature` (bytes) | An Owner of the channel deletes it. The room gets `closed`. |
+| `close_channel` | `room`, `request` (signed `OwnerChange`) | The remaining local Owner confirms deletion at the current head. The room gets `closed`. |
 | `kick` | `room`, `action` | `action` is a `SignedChannelAction` of kind `kick`. The account's connections get `kicked`, and the room a `due` of `kicked`. |
 | `talk_end` | none | Gives the floor back. |
 | `seen` | `room`, `item` (`epoch`, `data` bytes) | A read receipt, in a contact conversation only: how far this account read and heard it, sealed as a history item, at most 1024 bytes (`MAX_SEEN_ITEM`). The room's other connections get `seen`, and the server keeps the newest per room and account in place of the one before. Refused in a channel. |
@@ -279,12 +279,13 @@ each.
 | `set_motd` | optional `motd` | Admin | Sets the message of the day, or clears it. |
 | `plan_restart` | `seconds`, optional `reason` | Owner | Plans a restart. |
 | `cancel_restart` | none | Owner | Calls it off. |
-| `channels` | none | Moderator | Answer: `server_channels`. |
-| `close_channel` | `room` | Moderator | Deletes a channel. |
-| `remove_from_channel`, `allow_in_channel` | `room`, `name` | Moderator | Keeps an account out of a channel, or lets it in again. |
-| `suspend_channel` | `room`, `reason` | Moderator | Suspends a channel. |
-| `unsuspend_channel` | `room` | Moderator | Lifts the suspension. |
-| `block_name`, `unblock_name` | `name` | Admin | A public channel name that nobody may make. |
+| `public_channels` | none | Moderator | Returns hosted public channels only. |
+| `case_detail` | `id` | Moderator | Opens one authorized report. |
+| `public_channel_action` | `reference`, `revision`, `operation`, `change` | Moderator | Checks the current public reference and the action's role. |
+| `report_channel_action` | `id`, `revision`, `operation`, `change` | Moderator | Rechecks access to the case and the action. No room id. |
+| `block_name`, `unblock_name` | `deletion` or `block`, `operation` | Admin | Requires the public deletion receipt or the particular block. |
+| `review_closure` | `name`, `operation` | Admin | Returns a private `closure_review` to this login. |
+| `final_closure` | `name`, `operation`, `subject`, `confirmed` | Admin | Closes the exact reviewed account. |
 | `resolve_report` | `id`, `outcome` | Moderator | `outcome` is a `ReportOutcome`. |
 | `delete_report`, `forward_report` | `id` | Moderator | Deletes a report, or passes it on to another server. |
 | `warn` | `name`, `text`, optional `report` | Moderator | Sends the account a `warning`. |
@@ -295,7 +296,7 @@ each.
 | `set_local_account` | `name`, `local` | Admin | Makes an account local to the server, or lets it reach other servers. |
 | `pair_ticket` | `hash` (bytes), optional `expires_in` | Owner | Answer: `pair_ticket_created`. |
 | `set_private_channels` | `name`, optional `most` | Admin | One account's number of invite-only channels. |
-| `set_channel_members` | `room`, optional `most` | Admin | One channel's number of members. |
+| `set_channel_members` | `reference`, `revision`, `operation`, optional `most` | Admin | Sets a public channel's membership limit. |
 
 ## Security requests
 

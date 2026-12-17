@@ -1435,13 +1435,17 @@ what their lists cannot hold, and takes none that are longer than
 
 Taking the floor (`talk`), putting a connection out (`kick SUB`),
 nudging the channel (`nudge`), setting the welcome message (`welcome`),
-deleting a stored item (`remove SEQ`), moving the channel (`move
-NEW_ROOM`) and **Delete channel** (`close`) are signed together with the
+deleting a stored item (`remove SEQ`) and moving the channel (`move
+NEW_ROOM`) are signed together with the
 connection's challenge, the room and the action
 (`keys::channel_admin_message`). So they cannot be replayed on another
 connection. Every signature names its signer's key, or is checked
 against each staff member's key in turn, so what a staff member did can
 be traced to them.
+
+**Delete channel** uses a signed `OwnerChange` from a bound device on
+the hosting server. It names the exact channel creation, ownership
+assignment and current authority. A room signature alone has no effect.
 
 For a channel that another server hosts, the signer's own server passes
 the request on. So the signature also covers the hosting server's

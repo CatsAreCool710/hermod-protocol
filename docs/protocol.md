@@ -1326,6 +1326,20 @@ sole Owner's channel. Unknown eligibility waits for evidence.
 
 ### Settlement and delivery
 
+For **Leave with another Owner**, sign `LeaveWithOwners` with every
+remaining local Owner at their exact account lifetime. Check those
+accounts against both the current assignment index and the effective
+roster. Remove just the signer’s role. Keep moderators, rules and
+existing Owners. As with a conditional succession, retain the old
+signed bytes and bind the next signed roster to the decision digest.
+No consent to a new role is implied. A co-owned public channel
+cannot be deleted to settle one person's departure. `DeleteChannel`
+requires a sole current Owner, the current head and explicit confirmation.
+Send it as the signed request in `CloseChannel` on a currently bound
+local device. A channel need not have a live group to end. A relay,
+server staff role, moderator or old room signature cannot close one.
+Record the operation and return its original receipt on an exact retry.
+
 The host indexes its own accounts only. Ownership never travels over
 a federation link. A remote moderator creates no obligation. Show the
 account holder up to 32 local assignments per page.

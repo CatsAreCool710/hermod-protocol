@@ -1227,6 +1227,105 @@ fn even_a_willing_pair_cannot_edit_rules_or_staff_during_a_handover() {
 }
 
 #[test]
+fn an_owner_can_leave_only_the_exact_survivors_and_never_delete_their_channel() {
+    use crate::moderation::{ChannelState, NextRoster, first_link};
+    use ed25519_dalek::Signer;
+    let room = crate::to_b64(&[7; 32]);
+    let kim = owner();
+    let sam = person("sam", 2);
+    let ana = person("ana", 3);
+    let admin = |a: &Account| Admin {
+        address: a.address.clone(),
+        level: Level::Owner,
+        key: a.identity.to_vec(),
+    };
+    let mut moderator = admin(&person("bo", 4));
+    moderator.level = Level::Moderator;
+    moderator.address = "bo@hermod.test".into();
+    let start = |admins| {
+        let roster = serde_json::to_vec(&NextRoster::first(&room).roster(admins)).unwrap();
+        let signed = SignedRoster {
+            signature: key(1)
+                .sign(&SignedRoster::signed_message(&roster))
+                .to_bytes()
+                .to_vec(),
+            roster,
+            by: kim.owner.identity.to_vec(),
+        };
+        let mut h = head();
+        h.private = false;
+        h.policy = None;
+        h.channel.origin_hash = first_link(&room);
+        h.roster = Digest(signed.hash());
+        (ChannelState::start(&room, signed).unwrap(), h)
+    };
+    let sign = |h: &Authority, change| {
+        Signed::sign(
+            &OwnerChange {
+                authority: h.clone(),
+                actor: kim.owner.clone(),
+                assignment: kim.clone(),
+                operation: Id::fresh(),
+                change,
+            },
+            &key(1),
+        )
+        .unwrap()
+    };
+    let (mut state, h) = start(vec![
+        admin(&kim.owner),
+        admin(&sam),
+        moderator.clone(),
+        admin(&ana),
+    ]);
+    let end = |h: &Authority, confirmed| sign(h, Change::DeleteChannel { confirmed });
+    assert!(!state.can_end_channel(&room, &h, &kim, &end(&h, true)));
+    let survivors = vec![sam.clone(), ana.clone()];
+    let leave = |remaining| sign(&h, Change::LeaveWithOwners { remaining });
+    for wrong in [
+        vec![],
+        vec![sam.clone()],
+        vec![sam.clone(), person("bo", 4)],
+        vec![sam.clone(), sam.clone()],
+    ] {
+        assert!(
+            state
+                .leave_with_owners(&room, &h, &kim, &survivors, &leave(wrong))
+                .is_none()
+        );
+    }
+    let proof = leave(survivors.clone());
+    let mut replaced = survivors.clone();
+    replaced[0].incarnation = Id::fresh();
+    assert!(
+        state
+            .leave_with_owners(&room, &h, &kim, &replaced, &proof)
+            .is_none()
+    );
+    let previous = state.clone();
+    let next = state
+        .leave_with_owners(&room, &h, &kim, &survivors, &proof)
+        .unwrap();
+    assert_eq!(next.transition, Some(proof.digest()));
+    assert_eq!(state.rosters, previous.rosters);
+    assert_eq!(
+        state.admins(None).unwrap().roster.admins,
+        [admin(&sam), moderator, admin(&ana)]
+    );
+    assert!(
+        state
+            .leave_with_owners(&room, &h, &kim, &survivors, &proof)
+            .is_none()
+    );
+    let (state, h) = start(vec![admin(&kim.owner)]);
+    assert!(state.can_end_channel(&room, &h, &kim, &end(&h, true)));
+    assert!(!state.can_end_channel(&room, &h, &kim, &end(&h, false)));
+    let mut stale = h.clone();
+    stale.revision += 1;
+    assert!(!state.can_end_channel(&room, &stale, &kim, &end(&h, true)));
+}
+
+#[test]
 fn owners_are_local_even_when_moderators_are_remote() {
     let mut foreign = person("sam", 2);
     foreign.address = "sam@hermod.test".into();

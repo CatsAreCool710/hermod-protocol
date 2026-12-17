@@ -156,6 +156,77 @@ impl crate::moderation::ChannelState {
                     .is_some_and(|r| r.private == head.private))
     }
 
+    /// One public Owner relinquishes only their own role. Supply the
+    /// other current Owners from checked local assignments, independent
+    /// of the departing person's assertion. Nobody gains a role.
+    pub fn leave_with_owners(
+        &mut self,
+        room: &str,
+        head: &Authority,
+        assignment: &Assignment,
+        survivors: &[Account],
+        signed: &Signed<OwnerChange>,
+    ) -> Option<Authority> {
+        let change = signed.decision(&assignment.owner, head, assignment)?;
+        let Change::LeaveWithOwners { remaining } = change.change else {
+            return None;
+        };
+        if !self.matches_authority(head, room)
+            || head.private
+            || remaining.len() != survivors.len()
+            || !remaining.iter().all(|a| survivors.contains(a))
+        {
+            return None;
+        }
+        let mut effective = self.admins(None)?.roster.admins;
+        let departing = effective
+            .iter()
+            .position(|a| is_owner(a, &assignment.owner))?;
+        effective.remove(departing);
+        if effective.iter().filter(|a| a.level == Level::Owner).count() != remaining.len()
+            || !remaining
+                .iter()
+                .all(|a| effective.iter().any(|role| is_owner(role, a)))
+            || !valid_owners(&effective, &head.channel.host, false)
+        {
+            return None;
+        }
+        let mut next = head.clone();
+        next.revision = next.revision.checked_add(1)?;
+        next.transition = Some(signed.digest());
+        self.inheritance = Some(Inheritance {
+            digest: signed.digest(),
+            verified: Some(Box::new((next.clone(), effective))),
+        });
+        Some(next)
+    }
+
+    /// Explicit deletion never settles a public holding by taking
+    /// another Owner's channel away.
+    pub fn can_end_channel(
+        &self,
+        room: &str,
+        head: &Authority,
+        assignment: &Assignment,
+        signed: &Signed<OwnerChange>,
+    ) -> bool {
+        self.matches_authority(head, room)
+            && signed
+                .decision(&assignment.owner, head, assignment)
+                .is_some_and(|op| matches!(op.change, Change::DeleteChannel { confirmed: true }))
+            && self.admins(None).is_some_and(|roles| {
+                let mut owners = roles
+                    .roster
+                    .admins
+                    .iter()
+                    .filter(|a| a.level == Level::Owner);
+                owners
+                    .next()
+                    .is_some_and(|a| is_owner(a, &assignment.owner))
+                    && owners.next().is_none()
+            })
+    }
+
     /// Apply only the verified role change. Leave the previous signatures
     /// intact. A terminal result authorizes no new roster.
     pub fn apply_closure(
