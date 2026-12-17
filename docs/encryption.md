@@ -1764,3 +1764,12 @@ The incoming Owner signs the carried policy and the reply naming the
 offer. Neither signature authorizes any additional role or policy edit.
 The server cannot sign for either account. A transfer provides no MLS
 or content keys.
+
+## Checking a closed channel
+
+Each local channel copy has an independent random id in encrypted
+device storage. The room authentication key signs a purpose-separated
+retirement check. A current host signing key authenticates the reply.
+A digest of the OpenMLS group id distinguishes an adopted instance.
+Never infer that digest from a sealed group or reuse a closure notice
+as permission to erase another copy.

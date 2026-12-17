@@ -77,6 +77,7 @@ pub mod proposed;
 pub mod record;
 pub mod report;
 pub mod restart;
+pub mod retirement;
 pub mod security;
 pub mod text;
 pub mod wire;

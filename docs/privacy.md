@@ -614,3 +614,13 @@ report is passed on.
   as another's.
 - Without verifying, a server could give you a false identity key for
   someone the first time you add them. Verifying later shows it.
+
+## Checking a closed channel
+
+A returning device proves possession to check a room after delivery
+records expire. Its home and host see the room, host, known creation
+and generation and a fresh challenge. The random local copy id and
+the person's decision stay on the device. The host retains a lookup
+digest, creation, signed origin digest, generation and, where known,
+a digest of the MLS group id for late checks. This holds no member
+list, content, tree or room secret.

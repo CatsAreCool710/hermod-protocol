@@ -12,6 +12,9 @@ Start each server with an empty database and log in again from each app, so that
 
 ### Versions and connections
 
+- Check channel closure independently on each returning device. Ask
+  before erasing an old copy that cannot be identified with certainty.
+
 - Include the signed next roster in a handover offer. Require acceptance
   by a current local member and check the number and home of Owners.
 

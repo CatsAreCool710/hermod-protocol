@@ -827,3 +827,9 @@ for each follower, numbered in rising order, and sends it as
 - A follower that starts again sends `/since` to each hub, so it is not
   left waiting for the next retry.
 
+## Checking a closed channel
+
+A home forwards a returning device’s room proof to the host over
+the signed retirement endpoint at /s2s/1/retirement. The reply carries
+the host’s signature through to that device. The home never answers
+from cached follower state. No current membership row is required.

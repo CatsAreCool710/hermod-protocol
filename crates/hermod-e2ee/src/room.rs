@@ -59,6 +59,14 @@ impl RoomKey {
         self.auth().verifying_key().to_bytes().to_vec()
     }
 
+    /// Prove possession for a read-only retirement check.
+    pub fn retirement(
+        &self,
+        pending: &hermod_proto::retirement::Pending,
+    ) -> Option<hermod_proto::retirement::Query> {
+        hermod_proto::retirement::Query::prove(pending.request().clone(), &self.auth())
+    }
+
     /// Signs the server's challenge, to open the room.
     pub fn prove(&self, challenge: &[u8]) -> Vec<u8> {
         self.auth()

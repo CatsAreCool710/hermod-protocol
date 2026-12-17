@@ -1700,3 +1700,20 @@ new field does not need a new version.
 A change to the protocol is committed in this repository first. The
 server and client repositories then each commit the new submodule
 commit, so each records the protocol it was built and tested against.
+
+## Checking a closed channel
+
+On reconnect and on a closure notice each device sends a first-party
+account check to the host via its home. The room authentication key
+signs the room, host, optional creation and generation and a fresh
+challenge bound to a random local copy id. The host checks possession
+and signs the query fields and its own retirement record, if any. Drop
+outstanding checks at timeout, disconnect or replacement. An account
+acknowledgment only clears delivery. A notice, missing channel or
+negative answer never authorizes erasure.
+
+Verify against current host keys. Match the entire outstanding check,
+local copy, channel creation and origin, generation and MLS group digest
+before erasing. Ignore contradictory answers. A confirmed closure for
+an old copy lacking a binding closes it locally. Persist that choice and
+ask once before erasing, checking the copy id again on confirmation.
