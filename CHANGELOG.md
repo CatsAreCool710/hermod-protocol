@@ -12,6 +12,8 @@ Start each server with an empty database and log in again from each app, so that
 
 ### Versions and connections
 
+- Check signed removal state and gate output on admission for each public epoch, including after a restart.
+
 - Include all excluded leaves in signed room state. Devices compare the current batch and later targets with the verified roster.
 
 - Stage public starts and settings changes atomically with their exact

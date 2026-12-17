@@ -1618,6 +1618,16 @@ device with any targeted place cannot carry a batch. The exclusion
 list grants no authority to remove a leaf. Each proposal still needs
 its exact independently verified cause.
 
+## Verified device output
+
+Save the signed room revision and its verified OpenMLS proposals
+together. Missing evidence keeps the queue available for audit.
+A nominee or volunteer needs an affirmative current decision for
+every target before preparing the exact batch. Refusal and timeout
+cannot cancel a cause. The sending device checks the accepted head,
+current access, every admission and the latest signed device lists
+before releasing output.
+
 ## Versioning
 
 `PROTOCOL_VERSION` goes up whenever the wire format changes

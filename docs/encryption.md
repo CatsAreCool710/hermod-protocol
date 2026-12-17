@@ -390,6 +390,15 @@ successor GroupInfo to its own epoch and sign the member head from the
 staged result. Keep sending disabled across a restart while the device
 reconciles a missing answer.
 
+### Waiting for a new device
+
+A public epoch starts closed. Fetching a device list or a private
+admission proof keeps it closed. A confirmed refusal follows the
+exact admission across renewals and restarts until that place is
+gone. Opening the store always requires a new review. The same check
+covers receipts, notes, audio, text, moves, welcomes and history
+keys. Key verification and removal work can continue while waiting.
+
 ### Who may take whom out
 
 MLS lets any member propose and commit a removal. Hermod limits what

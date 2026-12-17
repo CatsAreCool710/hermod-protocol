@@ -126,7 +126,7 @@ impl Base<'_> {
         }
     }
 
-    fn verify(&self, group: &PublicGroup) -> Result<()> {
+    pub(crate) fn verify(&self, group: &PublicGroup) -> Result<()> {
         ensure!(
             self.installed.is_none_or(|k| k.domain == self.channel.host),
             "wrong proposer domain"
@@ -458,9 +458,63 @@ impl Device {
         )
     }
 
+    /// Both the nominated member and a talker use the same checks.
+    /// The caller supplies current access and the application verdict
+    /// for every signed cause, including its authority and freshness.
+    pub fn carry_batch(
+        &mut self,
+        room: &RoomKey,
+        base: &Base<'_>,
+        actor: &Admission,
+        eligible: bool,
+        mut backed: impl FnMut(&Admission, &hermod_proto::proposed::Evidence) -> bool,
+    ) -> Result<Draft> {
+        self.hold_output(&room.id());
+        let state = crate::queue::current(&mut self.conn, base)?;
+        ensure!(
+            eligible
+                && base.occupied.contains(actor)
+                && !base.occupied.iter().any(|a| a.account == actor.account
+                    && a.device == actor.device
+                    && state.excluded.binary_search(&a.leaf).is_ok()),
+            "ineligible committer"
+        );
+        let backing = state.ready_batch().context("incomplete removal evidence")?;
+        for t in &backing.targets {
+            ensure!(
+                backing
+                    .evidence
+                    .iter()
+                    .any(|e| e.id == t.cause && backed(&t.place, e)),
+                "unsupported removal"
+            );
+        }
+        self.change_group(
+            room,
+            Build {
+                base,
+                actor,
+                auth: Authenticated {
+                    attempt: base.attempt(Operation::Remove),
+                    content: Content::Remove { backing },
+                },
+                replacement: None,
+            },
+        )
+    }
+
     fn change_group(&mut self, room: &RoomKey, build: Build<'_>) -> Result<Draft> {
         let id = room.id();
         ensure!(!waiting(&mut self.conn, &id), "unsettled change");
+        if build.base.installed.is_some() {
+            crate::admission::confirmed(&mut self.conn, build.base)?;
+            if build.auth.attempt.operation == Operation::Renew {
+                ensure!(
+                    !crate::queue::current(&mut self.conn, build.base)?.held,
+                    "pending work"
+                );
+            }
+        }
         let e = self.retained(build.actor)?;
         let current = current_group_id(&mut self.conn, &id).context("missing group")?;
         let mut tx = block(self.conn.begin())?;

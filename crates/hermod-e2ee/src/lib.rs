@@ -45,10 +45,12 @@
 //! place, so a [`Device`] must be used from a multi-threaded Tokio runtime.
 
 pub mod account;
+pub mod admission;
 pub mod audience;
 pub mod handoff;
 pub mod membership;
 pub mod profile;
+mod queue;
 pub mod room;
 pub mod round;
 
@@ -536,6 +538,8 @@ impl Received {
 
 /// One group, as this device holds it.
 struct Group {
+    /// An authorization for one exact epoch. Never restored on load.
+    released: Option<u64>,
     mls: MlsGroup,
     pending: Option<Pending>,
     /// Audio keys of recent epochs, oldest first.
@@ -562,6 +566,7 @@ impl Group {
         now: i64,
     ) -> Group {
         let mut group = Group {
+            released: None,
             mls,
             pending,
             epochs: VecDeque::new(),
@@ -642,9 +647,22 @@ impl Group {
         matches!(self.pending, Some(Pending::Create | Pending::Join))
     }
 
-    /// Whether audio can go out: in the group, and the server agrees.
+    /// A public group starts closed, including after a local restart.
     fn ready(&self) -> bool {
-        self.mls.is_active() && !self.unconfirmed()
+        self.mls.is_active()
+            && !self.unconfirmed()
+            && (self
+                .mls
+                .public_group()
+                .group_context()
+                .extensions()
+                .iter()
+                .next()
+                .is_none()
+                || (self.released == Some(self.mls.epoch().as_u64())
+                    && self.pending.is_none()
+                    && self.mls.pending_commit().is_none()
+                    && self.mls.pending_proposals().next().is_none()))
     }
 }
 

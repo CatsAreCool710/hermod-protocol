@@ -3872,6 +3872,87 @@ async fn the_first_public_epoch_is_never_usable_and_only_the_exact_answer_advanc
         previous: Some((draft.head(), &head)),
         ..base
     };
+    use crate::admission::{Gate, Review};
+    let (hub, origin_key, mut announcement) = announcement(&next);
+    let origin = origin(&origin_key);
+    assert!(!kim.is_ready(&room()));
+    let signed = hermod_proto::record::Signed::sign(&announcement, &hub).unwrap();
+    kim.synchronize(&next, &origin, &signed, |_, _| false)
+        .unwrap();
+    assert_eq!(
+        kim.review(&next, true, |_| Review::Waiting).unwrap(),
+        Gate::Waiting
+    );
+    assert_closed(&mut kim);
+    let list = |n| {
+        accounts.secret(&account.address).sign_device_list(
+            &account.address,
+            n,
+            vec![hermod_proto::keys::DeviceEntry {
+                device: occupied[0].device.clone(),
+                key: occupied[0].device_key.to_vec(),
+            }],
+        )
+    };
+    let mut list = list;
+    let current = list(2);
+    let stale = list(1);
+    assert_eq!(
+        kim.review(&next, false, |_| Review::Authorized(&current))
+            .unwrap(),
+        Gate::Waiting
+    );
+    assert_eq!(
+        kim.review(&next, true, |_| Review::Authorized(&current))
+            .unwrap(),
+        Gate::Released
+    );
+    kim.seal_text(&room(), b"cleared").unwrap();
+    kim.encrypt_audio(&room(), &new_turn(), b"cleared").unwrap();
+    assert!(
+        kim.review(&next, true, |_| Review::Authorized(&stale))
+            .is_err()
+    );
+    assert_closed(&mut kim);
+    assert_eq!(
+        kim.review(&next, true, |_| Review::Authorized(&current))
+            .unwrap(),
+        Gate::Released
+    );
+    kim.close().await.unwrap();
+    let mut kim = accounts.open(Some(&path), "kim@example.org").await;
+    assert_closed(&mut kim);
+    assert_eq!(
+        kim.review(&next, true, |_| Review::Authorized(&current))
+            .unwrap(),
+        Gate::Released
+    );
+    announcement.held = true;
+    let conflict = hermod_proto::record::Signed::sign(&announcement, &hub).unwrap();
+    assert!(
+        kim.synchronize(&next, &origin, &conflict, |_, _| false)
+            .is_err()
+    );
+    assert_closed(&mut kim);
+    announcement.position.revision += 1;
+    let next = Base {
+        at: &announcement.position,
+        ..next
+    };
+    let held = hermod_proto::record::Signed::sign(&announcement, &hub).unwrap();
+    kim.synchronize(&next, &origin, &held, |_, _| false)
+        .unwrap();
+    assert_eq!(
+        kim.review(&next, true, |_| Review::Authorized(&current))
+            .unwrap(),
+        Gate::Waiting
+    );
+    assert!(kim.renew_group(&lobby(), &next, &occupied[0]).is_err());
+    assert_closed(&mut kim);
+    assert_eq!(
+        kim.review(&next, true, |_| Review::Refused).unwrap(),
+        Gate::Refused
+    );
     let rotated = kim
         .change_settings(&lobby(), &next, &occupied[0], &proposer(2))
         .unwrap();
@@ -3883,7 +3964,7 @@ async fn the_first_public_epoch_is_never_usable_and_only_the_exact_answer_advanc
         attempt: rotated.attempt().clone(),
         current: Position {
             epoch: 2,
-            ..status.current.clone()
+            ..next.at.clone()
         },
         submission: rotated.submission(),
         winner: Some(rotated.attempt().attempt),
@@ -3892,4 +3973,89 @@ async fn the_first_public_epoch_is_never_usable_and_only_the_exact_answer_advanc
     assert!(kim.settle(&another).unwrap());
     assert_eq!(kim.epoch(&room()), Some(2));
     kim.close().await.unwrap();
+    let mut kim = accounts.open(Some(&path), "kim@example.org").await;
+    let head = rotated.head().open(&occupied[0].device_key).unwrap();
+    let key = proposer(2);
+    let next = Base {
+        at: &another.current,
+        installed: Some(&key),
+        previous: Some((rotated.head(), &head)),
+        ..next
+    };
+    let (hub, origin_key, clean) = self::announcement(&next);
+    let signed = hermod_proto::record::Signed::sign(&clean, &hub).unwrap();
+    kim.synchronize(&next, &self::origin(&origin_key), &signed, |_, _| false)
+        .unwrap();
+    assert_eq!(
+        kim.review(&next, true, |_| Review::Authorized(&current))
+            .unwrap(),
+        Gate::Refused
+    );
+    assert_closed(&mut kim);
+    kim.close().await.unwrap();
+}
+
+fn assert_closed(kim: &mut Device) {
+    assert!(!kim.is_ready(&room()));
+    assert!(kim.seal_text(&room(), b"wait").is_err());
+    assert!(kim.encrypt(&room(), b"wait").is_err());
+    assert!(kim.encrypt_audio(&room(), &new_turn(), b"wait").is_err());
+    assert!(kim.seal_history_item(&room(), "receipt", b"wait").is_err());
+    assert!(kim.seal_move(&room(), b"wait").is_err());
+    assert!(kim.seal_welcome(&room(), b"wait").is_err());
+    assert!(kim.make_handoff_key(&room()).is_err());
+}
+
+fn origin(key: &hermod_proto::federation::ServerKey) -> hermod_proto::control::Origin<'_> {
+    hermod_proto::control::Origin {
+        domain: "example.org",
+        generation: 1,
+        since: 0,
+        key,
+    }
+}
+fn announcement(
+    base: &crate::round::Base<'_>,
+) -> (
+    SigningKey,
+    hermod_proto::federation::ServerKey,
+    hermod_proto::proposed::State,
+) {
+    use hermod_proto::{
+        binding::Id,
+        control::Issuance,
+        federation::{ServerKey, key_id},
+        proposed::State,
+    };
+    let hub = SigningKey::from_bytes(&[42; 32]);
+    let key = hub.verifying_key().to_bytes().to_vec();
+    let now = now_secs();
+    let issuer = Issuance {
+        domain: base.channel.host.clone(),
+        generation: 1,
+        key: key_id(&key),
+        at: now,
+    };
+    let public = ServerKey {
+        id: issuer.key.clone(),
+        key,
+        expires: now + 3600,
+    };
+    (
+        hub,
+        public,
+        State {
+            issuer,
+            position: base.at.clone(),
+            generation: base.installed.unwrap().generation,
+            batch: Id::fresh(),
+            held: false,
+            remaining: 0,
+            excluded: vec![],
+            proposals: vec![],
+            available: vec![],
+            missing: vec![],
+            canceled: vec![],
+        },
+    )
 }

@@ -190,7 +190,7 @@ impl Device {
         let (group, epoch) = {
             let g = self
                 .group(room)
-                .filter(|g| g.mls.is_active())
+                .filter(|g| g.ready())
                 .ok_or_else(|| anyhow!("not in the room"))?;
             (g.mls.group_id().as_slice().to_vec(), g.mls.epoch().as_u64())
         };
