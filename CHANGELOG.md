@@ -12,6 +12,8 @@ Start each server with an empty database and log in again from each app, so that
 
 ### Versions and connections
 
+- Derive named public channel ids separately from private channels and contacts. Require the authentication key on private creation.
+
 - Bind an inactivity observation to the host and its configured interval. Require independent evidence for the whole interval.
 
 - Check a current admission after replay expires. Bind its sealed invitation to the device signature and carry the original seal in a signed refusal.

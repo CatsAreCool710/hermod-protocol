@@ -274,7 +274,8 @@ impl Device {
             block(get(&mut self.conn, &name(attempt)))?.context("no pending restart key")?,
         );
         let bytes = Zeroizing::new(hermod_proto::from_b64(&value).context("invalid restart key")?);
-        let room = RoomKey::from_bytes(bytes.as_slice().try_into()?);
+        let room = RoomKey::for_id(bytes.as_slice().try_into()?, &attempt.group.room)
+            .context("wrong restart key")?;
         ensure!(
             attempt.operation == Operation::StartOver && attempt.group.room == room.id(),
             "different restart"

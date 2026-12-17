@@ -95,8 +95,9 @@ pub use address::{
     local_channel_address, split_channel, typed_address, typed_channel, typed_person,
 };
 pub use keys::{
-    DeviceCert, DeviceList, IdentityInfo, REMOTE_PROOF_SECONDS, SignedDeviceList, channel_room_id,
-    channel_room_key, room_id, valid_room, verify_remote_room_proof, verify_room_proof,
+    DeviceCert, DeviceList, IdentityInfo, REMOTE_PROOF_SECONDS, RoomKind, SignedDeviceList,
+    channel_room_id, channel_room_key, room_id, valid_room, verify_remote_room_proof,
+    verify_room_proof,
 };
 pub use names::{
     RESERVED_NAMES, account_skeleton, channel_key, channel_skeleton, reserved_name, user_key,
@@ -3444,6 +3445,10 @@ pub enum RoomRequest {
     PrivateChannelCreate {
         #[debug("<redacted>")]
         room: String,
+        /// Recompute the private id before processing the roster.
+        #[debug("<redacted>")]
+        #[serde(with = "serde_with::As::<crate::B64>")]
+        auth_key: Vec<u8>,
         roster: moderation::SignedRoster,
         /// Its first rules, as for [`RoomRequest::ChannelCreate`].
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -8946,13 +8951,14 @@ mod tests {
         assert!(!moved.verify(&identity_key));
 
         let challenge = [5u8; 32];
+        let id = room_id(device.verifying_key().as_bytes());
         let proof = device
-            .sign(&keys::room_proof_message(&challenge, "room"))
+            .sign(&keys::room_proof_message(&challenge, &id))
             .to_bytes();
         assert!(verify_room_proof(
             &device.verifying_key().to_bytes(),
             &challenge,
-            "room",
+            &id,
             &proof
         ));
         assert!(!verify_room_proof(

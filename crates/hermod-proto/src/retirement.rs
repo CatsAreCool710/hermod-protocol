@@ -88,9 +88,7 @@ impl Query {
     /// purpose so this proof can never be used to open the room.
     pub fn prove(check: Check, auth: &SigningKey) -> Option<Self> {
         let auth_key = auth.verifying_key().to_bytes();
-        if keys::room_id(&auth_key) != check.room {
-            return None;
-        }
+        keys::RoomKind::identify(&auth_key, &check.room)?;
         Some(Self {
             proof: Signed::sign(&check, auth)?,
             check,
@@ -101,7 +99,7 @@ impl Query {
     pub fn valid_for(&self, host: &str) -> bool {
         self.check.host == host
             && crate::validate_domain(host).is_ok_and(|d| d == host)
-            && keys::room_id(&self.auth_key) == self.check.room
+            && keys::RoomKind::identify(&self.auth_key, &self.check.room).is_some()
             && self.check.creation.is_some() == self.check.generation.is_some()
             && self
                 .check

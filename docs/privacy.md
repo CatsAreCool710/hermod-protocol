@@ -363,7 +363,10 @@ A room is one conversation: a channel, or two contacts.
   anyone with an account can join. Names are normalized first (PRECIS,
   RFC 8264: case, spacing, and the different ways of writing the same
   letter), for accounts too, so a name that looks the same is the same.
-- The room id is a hash of the room authentication key. The
+- The room id is a hash of the room authentication key. Public
+  channels use a separate hash label. Private creation supplies the
+  public authentication key so the host can derive the private id.
+  The key cannot open messages. The
   Ed25519 challenge proves knowledge of the room key. Devices
   also prove the current device and MLS membership keys. The host
   checks channel rules, account status and the right to join.

@@ -1,7 +1,7 @@
 //! Room keys: what a conversation's members share and the server does not.
 
 use ed25519_dalek::{Signer, SigningKey};
-use hermod_proto::keys::{remote_room_proof_message, room_proof_message};
+use hermod_proto::keys::{RoomKind, remote_room_proof_message, room_proof_message};
 use zeroize::Zeroizing;
 
 use crate::account::{SEAL_BYTES, derive, open, random32, seal};
@@ -12,7 +12,7 @@ const WRAP_LABEL: &str = "hermod room wrap v1";
 /// A room's key. Its id, its auth key and its wrapping key all come from it.
 /// Wiped from memory when dropped.
 #[derive(Clone, PartialEq, Eq, zeroize::Zeroize, zeroize::ZeroizeOnDrop)]
-pub struct RoomKey([u8; 32]);
+pub struct RoomKey([u8; 32], #[zeroize(skip)] RoomKind);
 
 impl std::fmt::Debug for RoomKey {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -23,11 +23,19 @@ impl std::fmt::Debug for RoomKey {
 impl RoomKey {
     /// A fresh room, for two contacts.
     pub fn random() -> RoomKey {
-        RoomKey(random32())
+        RoomKey(random32(), RoomKind::Private)
     }
 
     pub fn from_bytes(bytes: [u8; 32]) -> RoomKey {
-        RoomKey(bytes)
+        RoomKey(bytes, RoomKind::Private)
+    }
+
+    /// Recover the derivation from a previously authenticated room id.
+    /// Public directory entries use `for_channel` with the verified name.
+    pub fn for_id(bytes: [u8; 32], id: &str) -> Option<Self> {
+        let mut key = Self::from_bytes(bytes);
+        key.1 = RoomKind::identify(&key.auth_key(), id)?;
+        Some(key)
     }
 
     pub fn to_bytes(&self) -> [u8; 32] {
@@ -38,7 +46,10 @@ impl RoomKey {
     /// A channel on one server only and one that other servers can reach
     /// have different keys for the same name.
     pub fn for_channel(name: &str, domain: &str, reach: hermod_proto::Reach) -> RoomKey {
-        RoomKey(hermod_proto::channel_room_key(name, domain, reach))
+        RoomKey(
+            hermod_proto::channel_room_key(name, domain, reach),
+            RoomKind::Public,
+        )
     }
 
     fn part(&self, label: &str) -> Zeroizing<[u8; 32]> {
@@ -47,7 +58,7 @@ impl RoomKey {
 
     /// The id the server knows the room by: a hash of its auth key.
     pub fn id(&self) -> String {
-        hermod_proto::room_id(&self.auth_key())
+        self.1.id(&self.auth_key())
     }
 
     fn auth(&self) -> SigningKey {
@@ -64,6 +75,9 @@ impl RoomKey {
         &self,
         pending: &hermod_proto::retirement::Pending,
     ) -> Option<hermod_proto::retirement::Query> {
+        if self.id() != pending.request().room {
+            return None;
+        }
         hermod_proto::retirement::Query::prove(pending.request().clone(), &self.auth())
     }
 
@@ -255,6 +269,57 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_same_key_cannot_cross_room_kinds_on_open_federation_or_retirement() {
+        use hermod_proto::{
+            Reach, retirement::CopyState, verify_remote_room_proof, verify_room_proof,
+        };
+        let host = "example.org";
+        let who = "sam@example.net";
+        let challenge = [7; 32];
+        for reach in [Reach::Local, Reach::Federated] {
+            let public = RoomKey::for_channel("Lobby", host, reach);
+            let private = RoomKey::from_bytes(public.to_bytes());
+            let auth = public.auth_key();
+            assert_eq!(auth, private.auth_key());
+            assert_ne!(public.id(), private.id());
+            assert_eq!(
+                private.id(),
+                hermod_proto::to_b64(&hermod_proto::keys::hashed("room id", &[&auth]))
+            );
+            assert!(!RoomKind::Private.matches(&auth, &public.id()));
+            assert!(!RoomKind::Public.matches(&auth, &private.id()));
+            assert!(!RoomKind::Private.matches(&[], &hermod_proto::room_id(&[])));
+            for (room, other) in [(&public, &private), (&private, &public)] {
+                let id = room.id();
+                assert_eq!(&RoomKey::for_id(room.to_bytes(), &id).unwrap(), room);
+                assert!(RoomKey::for_id([9; 32], &id).is_none());
+                let proof = room.prove(&challenge);
+                assert!(verify_room_proof(&auth, &challenge, &id, &proof));
+                assert!(!verify_room_proof(&auth, &challenge, &other.id(), &proof));
+                let remote = room.prove_remote(&challenge, host, who, 321);
+                assert!(verify_remote_room_proof(
+                    &auth, &challenge, &id, host, who, 321, &remote
+                ));
+                assert!(!verify_remote_room_proof(
+                    &auth,
+                    &challenge,
+                    &other.id(),
+                    host,
+                    who,
+                    321,
+                    &remote
+                ));
+                let pending = CopyState::new(None).check(host, &id);
+                let mut query = room.retirement(&pending).unwrap();
+                assert!(query.valid_for(host));
+                assert!(other.retirement(&pending).is_none());
+                query.check.room = other.id();
+                assert!(!query.valid_for(host));
+            }
+        }
+    }
+
+    #[test]
     fn a_join_needs_its_own_room_copy_and_a_note_bound_to_the_attempt() {
         use hermod_proto::binding::{Attempt, Group, Id, Operation};
         let key = RoomKey::random();
@@ -417,7 +482,7 @@ mod tests {
             hermod_proto::keys::room_auth_key(&general.to_bytes())
         );
         assert!(hermod_proto::valid_room(&general.id()));
-        assert_eq!(general.id(), hermod_proto::room_id(&general.auth_key()));
+        assert_eq!(general.id(), RoomKind::Public.id(&general.auth_key()));
         let challenge = [4; 32];
         assert!(hermod_proto::verify_room_proof(
             &general.auth_key(),

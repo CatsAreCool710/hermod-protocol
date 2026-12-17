@@ -469,8 +469,11 @@ gave it, the room id, the hub's domain, the account's address as
 compared, the domain in lower case) and `at` as 8 bytes, big-endian
 (`keys::remote_room_proof_message`). Later requests name the room alone.
 
-- The device's own server checks the proof, and that the room id is the
-  hash of the auth key, before it passes anything on.
+- The device's own server checks the proof and derives the room id
+  from the auth key. The hash label is `public channel room id` for
+  named public channels and `room id` for private channels and
+  contacts. The proof binds that exact id. The hub checks the kind
+  against the hosted channel, even if the follower has no listing.
 - The hub checks the same, that `hub` is its own domain, that the
   address is on the domain of the server that sent it, and that `at` is
   within 120 seconds of its clock. It takes each proof once.

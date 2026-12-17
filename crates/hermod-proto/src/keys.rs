@@ -196,7 +196,8 @@ pub fn room_proof_message(challenge: &[u8], room: &str) -> Vec<u8> {
 
 /// Whether `signature` proves knowledge of the room key behind `auth_key`.
 pub fn verify_room_proof(auth_key: &[u8], challenge: &[u8], room: &str, signature: &[u8]) -> bool {
-    verify(auth_key, &room_proof_message(challenge, room), signature)
+    RoomKind::identify(auth_key, room).is_some()
+        && verify(auth_key, &room_proof_message(challenge, room), signature)
 }
 
 /// What a connection signs with a room's auth key to open a room that
@@ -241,11 +242,12 @@ pub fn verify_remote_room_proof(
     at: u64,
     signature: &[u8],
 ) -> bool {
-    verify(
-        auth_key,
-        &remote_room_proof_message(challenge, room, hub, address, at),
-        signature,
-    )
+    RoomKind::identify(auth_key, room).is_some()
+        && verify(
+            auth_key,
+            &remote_room_proof_message(challenge, room, hub, address, at),
+            signature,
+        )
 }
 
 /// 32 fresh random bytes from the operating system: a challenge for a
@@ -271,10 +273,39 @@ pub fn verify(key: &[u8], message: &[u8], signature: &[u8]) -> bool {
     key.verify_strict(message, &signature).is_ok()
 }
 
-/// The id of the room with this auth key: a hash of it, so nobody can
-/// claim a room's id with a key of their own.
+/// Contacts and private channels share a derivation. Only named public
+/// channels use the public label, including when they are local only.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RoomKind {
+    Private,
+    Public,
+}
+
+impl RoomKind {
+    pub fn id(self, auth_key: &[u8]) -> String {
+        let label = match self {
+            Self::Private => "room id",
+            Self::Public => "public channel room id",
+        };
+        crate::to_b64(&hashed(label, &[auth_key]))
+    }
+
+    pub fn matches(self, auth_key: &[u8], room: &str) -> bool {
+        auth_key.len() == 32 && self.id(auth_key) == room
+    }
+
+    /// For endpoints without a directory, such as a follower. A host
+    /// additionally checks the authoritative channel kind and name.
+    pub fn identify(auth_key: &[u8], room: &str) -> Option<Self> {
+        [Self::Private, Self::Public]
+            .into_iter()
+            .find(|k| k.matches(auth_key, room))
+    }
+}
+
+/// The id of a private channel or contact conversation.
 pub fn room_id(auth_key: &[u8]) -> String {
-    crate::to_b64(&hashed("room id", &[auth_key]))
+    RoomKind::Private.id(auth_key)
 }
 
 /// A public channel's room key: anyone who knows the name can work it out,
@@ -308,7 +339,7 @@ pub fn room_auth_key(key: &[u8; 32]) -> Vec<u8> {
 
 /// The id of a public channel's room.
 pub fn channel_room_id(name: &str, domain: &str, reach: crate::Reach) -> String {
-    room_id(&room_auth_key(&channel_room_key(name, domain, reach)))
+    RoomKind::Public.id(&room_auth_key(&channel_room_key(name, domain, reach)))
 }
 
 /// What a channel admin signs with their own identity key to act as an
