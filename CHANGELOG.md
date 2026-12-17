@@ -12,6 +12,9 @@ Start each server with an empty database and log in again from each app, so that
 
 ### Versions and connections
 
+- Check every staged Add before the path and distinguish stale
+  replay from a missing epoch during catch-up.
+
 - Validate frozen groups and their existing signers before adoption. Document public membership and renewal metadata for private rooms and followers.
 
 - Require both the retained MLS membership signer and the certified device key on each fresh room challenge.

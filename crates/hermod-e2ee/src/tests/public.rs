@@ -182,6 +182,9 @@ impl Hub {
     }
 
     fn join(&self, d: &mut Device, e: &Enrollment) -> anyhow::Result<Draft> {
+        self.join_with(d, e, b"signed private invitation")
+    }
+    fn join_with(&self, d: &mut Device, e: &Enrollment, note: &[u8]) -> anyhow::Result<Draft> {
         let base = self.base();
         let (hub, key, state) = announcement(&base);
         let state = Signed::sign(&state, &hub).unwrap();
@@ -193,7 +196,7 @@ impl Hub {
             Join {
                 origin: &origin,
                 state: &state,
-                note: b"signed private invitation",
+                note,
                 snapshot: Snapshot {
                     info: &self.info,
                     tree: &self.tree,

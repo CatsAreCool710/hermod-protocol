@@ -134,6 +134,16 @@ impl Device {
                 && !round::waiting(&mut self.conn, &name),
             "unexpected change or unsettled attempt"
         );
+        if let Some((id, epoch)) = self.group_epoch(&name)
+            && id == a.group.group
+        {
+            if epoch < a.base {
+                return Ok(Applied::Behind);
+            }
+            if epoch > a.base {
+                return Ok(Applied::Stale);
+            }
+        }
         if op == Operation::Join {
             ensure!(
                 change

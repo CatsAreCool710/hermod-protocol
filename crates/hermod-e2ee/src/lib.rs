@@ -2675,7 +2675,9 @@ impl Device {
 
     /// The epoch this device is in and the hash of its authenticator.
     fn epoch_view(&mut self, room: &str) -> Option<(u64, [u8; 32])> {
-        let g = self.group(room).filter(|g| g.ready())?;
+        let g = self
+            .group(room)
+            .filter(|g| g.mls.is_active() && !g.unconfirmed())?;
         let epoch = g.mls.epoch().as_u64();
         let authenticator = hermod_proto::keys::hashed(
             "epoch authenticator",

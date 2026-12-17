@@ -131,6 +131,12 @@ impl<'a> View<'a> {
                 && actor.group == self.at.group,
             "unexpected staged group"
         );
+        // An Add can be valid MLS even with no update path. Veto it
+        // explicitly for every operation, including referenced proposals.
+        ensure!(
+            stage.add_proposals().next().is_none(),
+            "extra proposal (Add)"
+        );
         let path = stage
             .update_path_leaf_node()
             .ok_or_else(|| anyhow!("missing update path"))?;

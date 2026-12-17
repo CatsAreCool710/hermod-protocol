@@ -1700,6 +1700,12 @@ and epoch may submit adoption. Preserve unknown arrival times and
 verify every credential against trusted account records. A verified
 open keeps the room past the 30-day deadline.
 
+### Public commit rejection
+
+A pathless Add is still an Add. Both validators reject it before
+examining the path. Devices can compare authenticated epoch marks
+while waiting for admission, even though media stay blocked.
+
 ## Versioning
 
 `PROTOCOL_VERSION` goes up whenever the wire format changes

@@ -1401,3 +1401,471 @@ async fn sealed_join_copies_and_successor_info_are_padded_and_no_tree_is_uploade
         assert!(draft.object(Object::PublicTree).is_none());
     }
 }
+
+fn draft(server: &Server, d: &mut Device, note: &[u8]) -> Draft {
+    let base = server.hub().base();
+    let a = base
+        .occupied
+        .iter()
+        .find(|a| a.account.address == d.address)
+        .map(|a| a.account.clone())
+        .unwrap_or_else(|| super::account(d));
+    let e = d.enroll(&a, &base.at.group).unwrap();
+    server.hub().join_with(d, &e, note).unwrap()
+}
+
+fn apply(d: &mut Device, base: &Base<'_>, change: &Draft) -> Applied {
+    d.receive_change(
+        &lobby(),
+        base,
+        &delivery(change, &[]),
+        |_, _| unreachable!(),
+    )
+    .unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn devices_join_and_hear_each_other() {
+    let (mut accounts, mut server) = (Accounts::default(), Server::default());
+    let mut kim = started(&mut accounts, &mut server, "kim@example.org").await;
+    assert!(kim.identity().starts_with("kim@example.org#"));
+    assert!(kim.is_ready(&room()));
+    let mut bo = accounts.device("bo@example.org").await;
+    join(&mut server, &mut bo);
+    server.catch_up(&mut kim);
+    assert_eq!(kim.epoch(&room()), Some(2));
+    hears(&mut kim, &mut bo);
+    hears(&mut bo, &mut kim);
+    let members = kim.members(&room());
+    assert_eq!(members.len(), 2);
+    assert!(members.iter().any(|m| m.address == "bo@example.org"
+        && m.identity_key == accounts.secret("bo@example.org").identity_key()));
+
+    assert!(!String::from_utf8_lossy(&server.hub().info).contains("example.org"));
+    for e in &server.events {
+        let sealed = e
+            .draft
+            .object(hermod_proto::objects::Object::SealedJoin)
+            .unwrap();
+        assert!(!String::from_utf8_lossy(sealed).contains("example.org"));
+    }
+    let mut eve = accounts.device("eve@example.org").await;
+    let frame = kim.encrypt(&room(), b"secret").unwrap();
+    assert!(eve.decrypt(&room(), &frame, |_| true).is_err());
+    // And without the room key, nothing the server keeps opens.
+    let other = RoomKey::random();
+
+    let snapshot = crate::round::Snapshot {
+        info: &server.hub().info,
+        tree: &server.hub().tree,
+    };
+    assert!(snapshot.open(&other, &server.hub().base()).is_err());
+    let unlinked = Device::open(None).await.unwrap();
+    assert!(unlinked.cert().is_none());
+    assert!(
+        unlinked
+            .enroll(&super::account(&eve), &server.hub().at.group)
+            .is_err()
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn replays_and_stale_group_info_are_refused() {
+    let (mut accounts, mut server) = (Accounts::default(), Server::default());
+    let mut kim = started(&mut accounts, &mut server, "kim@example.org").await;
+
+    let (first_info, first_tree) = (server.hub().info.clone(), server.hub().tree.clone());
+    let mut bo = accounts.device("bo@example.org").await;
+    join(&mut server, &mut bo);
+    server.catch_up(&mut kim);
+
+    // A frame plays once; the same bytes again are refused.
+    let frame = kim.encrypt(&room(), b"hello").unwrap();
+    assert!(bo.decrypt(&room(), &frame, |_| true).is_ok());
+    assert!(bo.decrypt(&room(), &frame, |_| true).is_err(), "replayed");
+    let next = kim.encrypt(&room(), b"again").unwrap();
+    assert!(bo.decrypt(&room(), &next, |_| true).is_ok());
+
+    // Audio opens only in the turn it was sealed for: a recording from an
+    // earlier turn, never heard here, does not pass for a new turn's.
+    let (old, new) = (new_turn(), new_turn());
+    let recorded = kim.encrypt_audio(&room(), &old, b"old turn").unwrap();
+    assert!(
+        bo.decrypt_audio(&room(), &new, &recorded, |_| true)
+            .is_err(),
+        "other turn"
+    );
+    // Nor does audio pass for a note, or a note for audio.
+    assert!(
+        bo.decrypt(&room(), &recorded, |_| true).is_err(),
+        "audio as a note"
+    );
+    let note = kim.encrypt(&room(), b"note").unwrap();
+    assert!(
+        bo.decrypt_audio(&room(), &new, &note, |_| true).is_err(),
+        "note as audio"
+    );
+    // Failing to open used nothing up: the frame still plays in its turn.
+    assert_eq!(
+        bo.decrypt_audio(&room(), &old, &recorded, |_| true)
+            .unwrap()
+            .payload,
+        b"old turn"
+    );
+
+    let snapshot = crate::round::Snapshot {
+        info: &first_info,
+        tree: &first_tree,
+    };
+    assert!(snapshot.open(&lobby(), &server.hub().base()).is_err());
+    let mut sam = accounts.device("sam@example.org").await;
+    let _fresh = draft(&server, &mut sam, &[]);
+    let signature = kim.sign(&room(), b"talk");
+    let members = bo.members(&room());
+    let kim_member = members
+        .iter()
+        .find(|m| m.address == "kim@example.org")
+        .unwrap();
+    let bo_member = members
+        .iter()
+        .find(|m| m.address == "bo@example.org")
+        .unwrap();
+    assert!(kim_member.verify(&room(), b"talk", &signature));
+    assert!(!kim_member.verify(&room(), b"other", &signature));
+    assert!(!bo_member.verify(&room(), b"talk", &signature));
+    assert!(!kim_member.verify("another room", b"talk", &signature));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn members_given_different_changes_see_that_the_group_split() {
+    let (mut accounts, mut server) = (Accounts::default(), Server::default());
+    let mut kim = started(&mut accounts, &mut server, "kim@example.org").await;
+    let mut bo = accounts.device("bo@example.org").await;
+    join(&mut server, &mut bo);
+    server.catch_up(&mut kim);
+    let now = 1_000_000;
+
+    // In the same group, each sees that the other is.
+    let mark = kim.seal_epoch_mark(&lobby(), now, &[]).unwrap();
+    assert!(Device::is_epoch_mark(&mark));
+    assert!(!Device::is_epoch_mark(
+        &kim.encrypt(&room(), b"a note").unwrap()
+    ));
+    let opened = bo.open_epoch_mark(&lobby(), &mark, now + 7).unwrap();
+    assert_eq!(opened.member.address, "kim@example.org");
+    assert_eq!(opened.view, GroupView::Same);
+    // When it was signed, not when it was opened.
+    assert_eq!(opened.at, now);
+    assert!(opened.heads.is_empty());
+    // It names nobody and shows nothing to someone without the room's
+    // key, and an old one, or one changed on the way, is not taken.
+    assert!(!String::from_utf8_lossy(&mark).contains("example.org"));
+    assert!(bo.open_epoch_mark(&RoomKey::random(), &mark, now).is_none());
+    assert!(
+        bo.open_epoch_mark(&lobby(), &mark, now + EPOCH_MARK_SECONDS + 1)
+            .is_none()
+    );
+    let mut bent = mark.clone();
+    *bent.last_mut().unwrap() ^= 1;
+    assert!(bo.open_epoch_mark(&lobby(), &bent, now).is_none());
+    // Someone who is not in the group says nothing about it.
+    let mut eve = accounts.device("eve@example.org").await;
+    assert!(eve.seal_epoch_mark(&lobby(), now, &[]).is_none());
+
+    // A hostile server gives Kim one change for the epoch and Bo
+    // another: Sam joins in what Kim sees, Ana in what Bo sees.
+    let mut sam = accounts.device("sam@example.org").await;
+    let mut ana = accounts.device("ana@example.org").await;
+
+    let sam_join = draft(&server, &mut sam, &[]);
+    let ana_join = draft(&server, &mut ana, &[]);
+    assert_eq!(
+        apply(&mut kim, &server.hub().base(), &sam_join),
+        Applied::Merged
+    );
+    assert_eq!(
+        apply(&mut bo, &server.hub().base(), &ana_join),
+        Applied::Merged
+    );
+    assert_eq!(kim.epoch(&room()), bo.epoch(&room()));
+    server.accept(&mut sam, sam_join);
+    server.release(&mut kim);
+    assert!(!bo.is_ready(&room()));
+    let frame = kim.encrypt(&room(), b"opus frame").unwrap();
+    assert!(bo.decrypt(&room(), &frame, |_| true).is_err());
+    let from_kim = kim.seal_epoch_mark(&lobby(), now, &[]).unwrap();
+    let from_bo = bo.seal_epoch_mark(&lobby(), now, &[]).unwrap();
+    assert_eq!(
+        bo.open_epoch_mark(&lobby(), &from_kim, now).unwrap().view,
+        GroupView::Split
+    );
+    assert_eq!(
+        kim.open_epoch_mark(&lobby(), &from_bo, now).unwrap().view,
+        GroupView::Split
+    );
+    // A mark from the epoch before says nothing.
+    assert_eq!(
+        kim.open_epoch_mark(&lobby(), &mark, now).unwrap().view,
+        GroupView::OtherEpoch
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_device_that_comes_in_says_what_it_joined_with() {
+    let (mut accounts, mut server) = (Accounts::default(), Server::default());
+    let mut kim = started(&mut accounts, &mut server, "kim@example.org").await;
+    assert!(kim.take_joins().is_empty());
+
+    // Bo's device puts a note into its join. Kim's reads it when it
+    // applies the commit, with the group as it was before Bo came in.
+    let mut bo = accounts.device("bo@example.org").await;
+
+    let first = draft(&server, &mut bo, b"the ticket");
+    server.accept(&mut bo, first);
+    server.catch_up(&mut kim);
+    let joins = kim.take_joins();
+    assert_eq!(joins.len(), 1);
+    let joined = &joins[0];
+    assert_eq!(joined.room, room());
+    assert_eq!(joined.member.address, "bo@example.org");
+    assert_eq!(
+        joined.member.identity_key,
+        accounts.secret("bo@example.org").identity_key()
+    );
+    assert_eq!(joined.note, b"the ticket");
+    assert_eq!(joined.before.len(), 1);
+    assert_eq!(joined.before[0].address, "kim@example.org");
+    assert!(!joined.had_place());
+    // Read once.
+    assert!(kim.take_joins().is_empty());
+
+    // A second device of Bo's comes in with no note: the account had a
+    // place already.
+    let mut second = accounts.device("bo@example.org").await;
+
+    let other = draft(&server, &mut second, &[]);
+    server.accept(&mut second, other);
+    server.catch_up(&mut kim);
+    server.catch_up(&mut bo);
+    let joins = kim.take_joins();
+    assert_eq!(joins.len(), 1);
+    assert!(joins[0].note.is_empty());
+    assert!(joins[0].had_place());
+    assert_eq!(joins[0].before.len(), 2);
+    // So does one under new keys: the account changed its keys.
+    let mut new_keys = joins[0].clone();
+    new_keys.member.identity_key = AccountSecret::generate().identity_key();
+    new_keys.member.address = "Bo@Example.Org".into();
+    assert!(new_keys.had_place());
+    new_keys.member.address = "ana@example.org".into();
+    assert!(!new_keys.had_place());
+    assert_eq!(bo.take_joins().len(), 1);
+
+    renewed(&mut server, &mut kim);
+    server.catch_up(&mut bo);
+    assert!(bo.take_joins().is_empty());
+    let mut sam = accounts.device("sam@example.org").await;
+    let join = draft(&server, &mut sam, b"one");
+    let mut delivered = delivery(&join, &[]);
+    let mut changed = delivered.wire.to_vec();
+    let middle = changed.len() / 2;
+    changed[middle] ^= 1;
+    let matching = lobby().wrap(&changed);
+    delivered.wire = &changed;
+    delivered.sealed_join = Some(&matching);
+    assert!(
+        kim.receive_change(
+            &lobby(),
+            &server.hub().base(),
+            &delivered,
+            |_, _| unreachable!()
+        )
+        .is_err()
+    );
+    assert!(kim.take_joins().is_empty());
+}
+
+fn refuse_invalid(kim: &mut Device, server: &Server, wire: &[u8]) -> String {
+    let base = server.hub().base();
+    let attempt = base.attempt(hermod_proto::binding::Operation::Renew);
+    let bad = crate::replay::Delivery {
+        attempt: &attempt,
+        actor: &base.occupied[1],
+        head: base.previous.unwrap().0,
+        wire,
+        sealed_join: None,
+        proposals: &[],
+        replacement: None,
+    };
+    let err = kim
+        .receive_change(&lobby(), &base, &bad, |_, _| unreachable!())
+        .unwrap_err();
+    assert_eq!(kim.epoch(&room()), Some(2));
+    assert_eq!(kim.members(&room()).len(), 2);
+    err.to_string()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn commits_that_add_someone_are_refused() {
+    let (mut accounts, mut server) = (Accounts::default(), Server::default());
+    let mut kim = started(&mut accounts, &mut server, "kim@example.org").await;
+    let mut bo = accounts.device("bo@example.org").await;
+
+    join(&mut server, &mut bo);
+    server.catch_up(&mut kim);
+    let mut eve = accounts.device("eve@example.org").await;
+    let (eve_signer, eve_credential) = eve.membership(&room()).unwrap();
+    let key_package = KeyPackage::builder()
+        .build(
+            CIPHERSUITE,
+            &Provider::new(&mut eve.conn, &eve.crypto),
+            &eve_signer,
+            eve_credential,
+        )
+        .unwrap()
+        .key_package()
+        .clone();
+    let adding = {
+        let Device {
+            groups,
+            conn,
+            crypto,
+            ..
+        } = &mut bo;
+        let g = Device::load(groups, conn, crypto, &room()).unwrap();
+        let signer = Device::signer(conn, &g.mls).unwrap();
+        let provider = Provider::new(conn, crypto);
+        let bundle = g
+            .mls
+            .commit_builder()
+            .propose_adds([key_package])
+            .load_psks(provider.storage())
+            .unwrap()
+            .build(provider.rand(), provider.crypto(), &signer, |_| true)
+            .unwrap()
+            .stage_commit(&provider)
+            .unwrap();
+        let (commit, _, _) = bundle.into_messages();
+
+        commit.tls_serialize_detached().unwrap()
+    };
+    let err = refuse_invalid(&mut kim, &server, &adding);
+    assert!(err.contains("extra proposal"), "{err}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_commit_that_hands_its_makers_place_to_another_is_refused() {
+    let (mut accounts, mut server) = (Accounts::default(), Server::default());
+    let mut kim = started(&mut accounts, &mut server, "kim@example.org").await;
+    let mut bo = accounts.device("bo@example.org").await;
+
+    join(&mut server, &mut bo);
+    server.catch_up(&mut kim);
+    assert_eq!(kim.take_joins().len(), 1, "Bo's own");
+
+    // Eve's device makes what a device shows to be in this room's
+    // group, and gives it to Bo's, with the key that signs for it.
+    // Bo's device also makes one of its own, anew.
+    let eve = accounts.device("eve@example.org").await;
+    let of_eve = eve.membership(&room()).unwrap();
+    let of_bo = bo.membership(&room()).unwrap();
+    for (new_signer, new_credential) in [of_eve, of_bo] {
+        let handing_over = {
+            let Device {
+                groups,
+                conn,
+                crypto,
+                ..
+            } = &mut bo;
+            let g = Device::load(groups, conn, crypto, &room()).unwrap();
+            let signer = Device::signer(conn, &g.mls).unwrap();
+            let provider = Provider::new(conn, crypto);
+            let bundle = g
+                .mls
+                .commit_builder()
+                .leaf_node_parameters(
+                    LeafNodeParameters::builder()
+                        .with_credential_with_key(new_credential.clone())
+                        .build(),
+                )
+                .load_psks(provider.storage())
+                .unwrap()
+                .build_with_new_signer(
+                    provider.rand(),
+                    provider.crypto(),
+                    &signer,
+                    NewSignerBundle {
+                        signer: &new_signer,
+                        credential_with_key: new_credential,
+                    },
+                    |_| true,
+                )
+                .unwrap()
+                .stage_commit(&provider)
+                .unwrap();
+            let (commit, _, _) = bundle.into_messages();
+            g.mls.clear_pending_commit(provider.storage()).unwrap();
+
+            commit.tls_serialize_detached().unwrap()
+        };
+        let err = refuse_invalid(&mut kim, &server, &handing_over);
+        assert!(err.contains("invalid path credential"), "{err}");
+        assert!(kim.take_joins().is_empty());
+        assert!(
+            kim.members(&room())
+                .iter()
+                .all(|m| m.address != "eve@example.org")
+        );
+    }
+    renewed(&mut server, &mut bo);
+    server.catch_up(&mut kim);
+    hears(&mut bo, &mut kim);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_server_orders_commits_and_losers_catch_up() {
+    use hermod_proto::proposed::{Outcome, Reason, Status};
+    let (mut accounts, mut server) = (Accounts::default(), Server::default());
+    let mut kim = started(&mut accounts, &mut server, "kim@example.org").await;
+    let mut bo = accounts.device("bo@example.org").await;
+    let mut sam = accounts.device("sam@example.org").await;
+    let win = draft(&server, &mut bo, &[]);
+    let lost = draft(&server, &mut sam, &[]);
+    let winner = Some(win.attempt().attempt);
+    server.accept(&mut bo, win);
+    assert!(
+        sam.settle(&Status {
+            attempt: lost.attempt().clone(),
+            submission: lost.submission(),
+            current: server.hub().at.clone(),
+            winner,
+            outcome: Outcome::Rejected {
+                reason: Reason::Stale
+            }
+        })
+        .unwrap()
+    );
+    assert!(sam.epoch(&room()).is_none());
+    assert!(sam.retained(lost.actor()).is_err());
+    join(&mut server, &mut sam);
+    let [first, second] = server.events.as_slice() else {
+        panic!("two messages")
+    };
+    let base = |e: usize| {
+        let e = &server.events[e];
+        Base {
+            at: &e.at,
+            occupied: &e.roster,
+            previous: Some((&e.previous.0, &e.previous.1)),
+            ..server.hub().base()
+        }
+    };
+    assert_eq!(apply(&mut kim, &base(1), &second.draft), Applied::Behind);
+    assert_eq!(apply(&mut kim, &base(0), &first.draft), Applied::Merged);
+    assert_eq!(apply(&mut kim, &base(0), &first.draft), Applied::Stale);
+    server.catch_up(&mut kim);
+    server.catch_up(&mut bo);
+    assert_eq!(kim.epoch(&room()), Some(3));
+    hears(&mut kim, &mut sam);
+    hears(&mut sam, &mut bo);
+}
