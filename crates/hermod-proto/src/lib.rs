@@ -7502,13 +7502,17 @@ mod tests {
             server_keys: vec![federation::ServerKey {
                 id: "k1".into(),
                 key: vec![0xfe],
+                generation: 1,
+                since: 0,
                 expires: 9,
             }],
             problem: None,
         };
         let json = serde_json::to_string(&closed).unwrap();
         assert!(
-            json.contains(r#""server_keys":[{"id":"k1","key":"_g","expires":9}]"#),
+            json.contains(
+                r#""server_keys":[{"id":"k1","key":"_g","generation":1,"since":0,"expires":9}]"#
+            ),
             "{json}"
         );
         assert!(

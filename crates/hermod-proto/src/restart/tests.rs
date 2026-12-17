@@ -254,6 +254,8 @@ fn a_start_cannot_switch_snapshot_or_revision_or_reuse_the_private_room() {
     let server = ServerKey {
         id: key_id(&public),
         key: public,
+        generation: 1,
+        since: 10,
         expires: 200,
     };
     let hub = Origin {

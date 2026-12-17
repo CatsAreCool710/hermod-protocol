@@ -460,8 +460,9 @@ impl Origin<'_> {
             && i.generation == self.generation
             && i.key == self.key.id
             && i.key == key_id(&self.key.key)
+            && self.generation == self.key.generation
             && self.since <= i.at
-            && i.at < self.key.expires
+            && self.key.valid_at(i.at)
             && i.at <= now
     }
 }

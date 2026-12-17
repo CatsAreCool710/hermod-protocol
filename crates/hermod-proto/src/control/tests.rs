@@ -36,6 +36,8 @@ pub(super) fn server() -> ServerKey {
     ServerKey {
         id: key_id(&k),
         key: k.to_vec(),
+        generation: 2,
+        since: 10,
         expires: 400,
     }
 }
@@ -313,6 +315,30 @@ fn status_is_scoped_ordered_and_terminal() {
         signed.advance(&foreign, &account, None, 101),
         Progress::Reject
     );
+    let mut replacement = k.clone();
+    replacement.generation += 1;
+    let spoof = Origin {
+        generation: at.generation,
+        ..replacement.origin(at.domain)
+    };
+    assert_eq!(
+        signed.advance(&spoof, &account, None, 101),
+        Progress::Reject
+    );
+    replacement.generation = k.generation;
+    replacement.since = 101;
+    let early = Origin {
+        since: 0,
+        ..replacement.origin(at.domain)
+    };
+    assert_eq!(
+        signed.advance(&early, &account, None, 101),
+        Progress::Reject
+    );
+    assert_eq!(
+        signed.advance(&k.origin(at.domain), &account, None, 101),
+        Progress::Next(disabled.clone())
+    );
     let late = Origin {
         since: 101,
         ..origin(&k)
@@ -351,6 +377,8 @@ fn only_the_destination_can_receipt_the_exact_event() {
     let receiver = ServerKey {
         id: key_id(&remote_key),
         key: remote_key.to_vec(),
+        generation: 3,
+        since: 10,
         expires: 500,
     };
     let from = origin(&sender);

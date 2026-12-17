@@ -188,7 +188,7 @@ impl Pending {
         }
         let answer = keys
             .iter()
-            .filter(|k| k.expires > now)
+            .filter(|k| k.valid_at(now))
             .find_map(|k| answer.open(&k.key))?;
         if self.check != answer.check {
             return None;
@@ -231,6 +231,8 @@ mod tests {
         [ServerKey {
             id: crate::federation::key_id(&key),
             key,
+            generation: 1,
+            since: 0,
             expires: 200,
         }]
     }

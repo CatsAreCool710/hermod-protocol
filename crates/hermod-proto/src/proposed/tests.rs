@@ -143,6 +143,8 @@ fn origin() -> ServerKey {
     ServerKey {
         id: key_id(&key),
         key,
+        generation: 1,
+        since: 0,
         expires: i64::MAX,
     }
 }

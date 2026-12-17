@@ -753,6 +753,8 @@ async fn retirement_erases_only_the_matched_group_and_survives_local_cleanup_int
     let keys = [ServerKey {
         id: key_id(&key),
         key,
+        generation: 1,
+        since: 0,
         expires: 200,
     }];
     let end = End::observed(hub.channel.clone(), &hub.at.group).unwrap();
@@ -837,6 +839,8 @@ async fn an_unbound_copy_is_asked_once_even_across_restart() -> anyhow::Result<(
     let keys = [ServerKey {
         id: key_id(&key),
         key,
+        generation: 1,
+        since: 0,
         expires: 200,
     }];
     let reply = Signed::sign(

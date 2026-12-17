@@ -516,6 +516,8 @@ mod tests {
         let server = ServerKey {
             id: key_id(&public),
             key: public,
+            generation: 4,
+            since: 1,
             expires: 100,
         };
         let origin = Origin {

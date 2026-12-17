@@ -245,7 +245,7 @@ impl TreeHead {
             && self.root.len() == 32
             && keys.iter().any(|k| {
                 k.id == self.key
-                    && self.at < k.expires
+                    && k.valid_at(self.at)
                     && keys::verify(
                         &k.key,
                         &Self::signed_message(&self.domain, self.size, &self.root, self.at),
@@ -611,6 +611,8 @@ mod tests {
         let published = vec![ServerKey {
             id: "k1".into(),
             key: key.verifying_key().to_bytes().to_vec(),
+            generation: 1,
+            since: 0,
             expires: i64::MAX,
         }];
         (key, published)

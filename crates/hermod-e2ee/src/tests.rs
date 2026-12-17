@@ -661,6 +661,8 @@ fn announcement(
     let public = ServerKey {
         id: issuer.key.clone(),
         key,
+        generation: 1,
+        since: 0,
         expires: now + 3600,
     };
     (

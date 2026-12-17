@@ -12,6 +12,7 @@ Start each server with an empty database and log in again from each app, so that
 
 ### Versions and connections
 
+- Publish the signing key generation and the start of its validity alongside its expiry. Check these independently of incoming control messages.
 - Separate leaving a channel from disposing of ownership or deleting
   the channel. An empty count cannot authorize deletion.
 

@@ -241,7 +241,7 @@ impl ServerAccountClosure {
             .is_some_and(|d| same_domain(d, domain))
             && keys.iter().any(|k| {
                 k.id == self.key
-                    && i64::try_from(self.at).is_ok_and(|at| at < k.expires)
+                    && i64::try_from(self.at).is_ok_and(|at| k.valid_at(at))
                     && keys::verify(
                         &k.key,
                         &Self::signed_message(&self.account, self.kind, self.at),
@@ -502,6 +502,8 @@ mod tests {
         let keys = [ServerKey {
             id: "k1".into(),
             key: server.verifying_key().to_bytes().to_vec(),
+            generation: 1,
+            since: 0,
             expires: i64::MAX,
         }];
         let closure = |account: &str| ServerAccountClosure {

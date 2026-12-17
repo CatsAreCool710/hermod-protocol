@@ -97,7 +97,7 @@ impl FederationInfo {
         self.keys
             .iter()
             .take(MAX_SERVER_KEYS)
-            .find(|k| k.id == id && k.expires > now && k.key.len() == 32)
+            .find(|k| k.id == id && k.valid_at(now) && k.key.len() == 32)
     }
 }
 
@@ -109,8 +109,30 @@ pub struct ServerKey {
     /// The Ed25519 public key.
     #[serde(with = "serde_with::As::<crate::B64>")]
     pub key: Vec<u8>,
+    /// Monotonic number allocated by this server, independent of the
+    /// account list and of the MLS proposer generation.
+    pub generation: u64,
+    /// Earliest valid issuance, in seconds since 1970.
+    pub since: i64,
     /// When it stops being accepted, in seconds since 1970.
     pub expires: i64,
+}
+
+impl ServerKey {
+    pub fn valid_at(&self, at: i64) -> bool {
+        self.generation > 0 && self.since <= at && at < self.expires
+    }
+
+    /// Use only a key from authenticated discovery or pinned key history.
+    /// The record being verified cannot supply its own time bounds.
+    pub fn origin<'a>(&'a self, domain: &'a str) -> crate::control::Origin<'a> {
+        crate::control::Origin {
+            key: self,
+            domain,
+            generation: self.generation,
+            since: self.since,
+        }
+    }
 }
 
 /// A signing key taken out of use before it expired.
@@ -1155,6 +1177,8 @@ mod tests {
         let key = |id: &str, expires| ServerKey {
             id: id.into(),
             key: vec![7; 32],
+            generation: 1,
+            since: 0,
             expires,
         };
         let info = FederationInfo {

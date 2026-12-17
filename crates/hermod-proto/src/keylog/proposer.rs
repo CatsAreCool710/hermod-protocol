@@ -233,6 +233,8 @@ mod tests {
         ServerKey {
             id: key_id(&key),
             key,
+            generation: 1,
+            since: 1,
             expires: 1000,
         }
     }
