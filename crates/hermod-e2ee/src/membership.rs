@@ -150,7 +150,6 @@ impl Device {
         let g = self.group(room).context("missing local group")?;
         ensure!(
             g.mls.is_active()
-                && !g.unconfirmed()
                 && g.mls.group_id().as_slice() == a.group.group
                 && g.mls.own_leaf_index().u32() == a.leaf,
             "unexpected local admission"

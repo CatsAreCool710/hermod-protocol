@@ -18,25 +18,19 @@
 //! is encrypted frame by frame with SFrame (RFC 9605), with keys taken
 //! from the group, and each frame is then wrapped once more (AES-SIV, RFC
 //! 5297) so that the SFrame header, which names the sender's place in the
-//! group, is not readable either. The server only orders group changes,
-//! and sees them sealed with the room key.
+//! group, is not readable either. The hub observes the public tree and
+//! commits. Current joining material and content stay sealed.
 //!
 //! # How groups are kept
 //!
-//! * The first device to need a group creates it ([`Device::create`]).
-//! * Any other device joins with an *external commit* ([`Device::join`]).
-//! * Each commit goes to the server, which accepts the first one for an
-//!   epoch and turns away the rest; the losers catch up and try again.
-//!   Only once the server has accepted a commit is it applied
-//!   ([`Device::accepted`]). Everyone applies every commit the server
-//!   ordered ([`Device::apply`]), so nobody falls out of step.
-//! * Every member's credential carries its device certificate and the
-//!   identity key that signed it ([`Member`]). Members that do not check
-//!   out, or that the app says should go, are taken out by whoever notices
-//!   first ([`Device::tidy`]).
-//! * Every device renews its own keys in each group now and then
-//!   ([`Device::update`]), so that someone who once copied a device's keys
-//!   is shut out again.
+//! A device starts or adopts a group with a mandatory advance. Members
+//! verify the logged external sender before accepting a Remove. A device
+//! may renew its own path or join by external commit. Only a verified
+//! batch from the hub permits a member to commit removals.
+//!
+//! [`Device::settle`] answers one exact attempt. [`Device::receive_change`]
+//! verifies accepted changes on both live delivery and replay. Before
+//! sending, [`Device::review`] checks the whole occupied roster.
 //!
 //! # Storage and threads
 //!
@@ -74,8 +68,7 @@ use ed25519_dalek::{Signer, SigningKey};
 pub use handoff::{OpenedBundle, SealedBundle};
 use hermod_mls::storage::{Provider, Storage};
 use hermod_proto::DeviceCert;
-use hermod_proto::binding::{Membership, belongs_to_room};
-use hermod_proto::due::{Backing, CommitBacking, Due, DueRefusal, SignedLeave};
+use hermod_proto::binding::Membership;
 use hermod_proto::keylog::{MAX_MARK_HEADS, TreeHead};
 use openmls::prelude::tls_codec::{Deserialize as _, Serialize as _};
 use openmls::prelude::*;
@@ -281,107 +274,9 @@ const MAX_KEYS_PER_SENDER: usize = 64;
 /// Devices may join without another member online to renew its keys.
 const LEAF_LIFETIME_SECONDS: u64 = 10 * 365 * 24 * 3600;
 
-/// What [`Device::join`], [`Device::tidy`] hand the server, sealed with
-/// the room key.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Commit {
-    /// The epoch the commit was made in; the group moves to the next.
-    pub epoch: u64,
-    pub commit: Vec<u8>,
-    /// The GroupInfo for the next epoch, for devices that join later.
-    pub group_info: Vec<u8>,
-    /// The group's ratchet tree in the next epoch, for devices that join
-    /// later ([`RoomKey::wrap_tree`]).
-    pub tree: Vec<u8>,
-}
-
-/// What [`Device::create`] hands the server for a new group: its
-/// GroupInfo and its ratchet tree at epoch 0, sealed with the room key.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Started {
-    pub group_info: Vec<u8>,
-    pub tree: Vec<u8>,
-}
-
-/// A member taken out of a group by another account's device, for the app
-/// to look into ([`Device::take_removals`]): both credentials checked out.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Removal {
-    pub room: String,
-    /// Who was taken out.
-    pub target: Member,
-    /// Whose device made the commit.
-    pub by: Member,
-    /// What the commit said backs it, if anything
-    /// ([`hermod_proto::due::CommitBacking`]).
-    pub backing: Option<Backing>,
-    /// Whether that backing calls for it, as far as this device can tell.
-    pub verdict: Verdict,
-}
-
-/// Whether what backs a removal calls for it ([`Removal::verdict`]).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Verdict {
-    /// It does, by what this device checked alone: a device's own leave,
-    /// or a place it saw idle for that long itself.
-    Called,
-    /// Its signatures check out for this room, this group and this
-    /// member. Whether it calls for the removal also takes what the app
-    /// knows, and the app checks it: the rules at that version ban the
-    /// account; the kick's signer is on the channel's staff, above the
-    /// account; the guest is not kept by the rules nor on the staff; the
-    /// device list is as new as any the app has seen of the account; the
-    /// closure is signed by a key of the account's own server.
-    Check,
-    /// It does not: the removal is not called for.
-    Uncalled(Uncalled),
-}
-
-/// Why a removal is not called for ([`Verdict::Uncalled`]).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Uncalled {
-    /// The commit gives nothing that backs it.
-    NoBacking,
-    /// What backs it does not check out, or is for another member, room
-    /// or group.
-    BadBacking,
-    /// A kick of a place that came into the group after the kick's
-    /// epoch: the account joined again since.
-    AfterKick,
-    /// A claim of idleness for a place whose keys this device saw change
-    /// more recently than that.
-    NotIdle,
-}
-
-/// Where a leave not yet sent is kept in the key store, before the room.
-const LEAVE_PREFIX: &str = "leave:";
-
 /// Most leaves not yet sent that a device keeps: a server that never
 /// takes them does not fill the key store.
 pub const MOST_LEAVES_KEPT: usize = 64;
-
-/// Most bytes of backing one commit carries: the rest of the commit, and
-/// the GroupInfo beside it, stay well within [`hermod_proto::MAX_GROUP_MESSAGE`].
-const MOST_BACKING: usize = hermod_proto::MAX_GROUP_MESSAGE / 4;
-
-/// Which members a due names ([`Device::carry`]).
-type Whom = Box<dyn Fn(&Member) -> bool>;
-
-/// What [`Device::carry`] made of the dues it was given.
-#[derive(Debug, Default)]
-pub struct Carried {
-    /// The commit to send, if there is anything to do now.
-    pub commit: Option<Commit>,
-    /// The ids of the dues the commit carries out, for the server
-    /// ([`hermod_proto::RoomRequest::Commit`]).
-    pub dues: Vec<u64>,
-    /// Dues this device will not carry out, and why
-    /// ([`hermod_proto::RoomRequest::DueRefused`]).
-    pub refused: Vec<(u64, DueRefusal)>,
-    /// Dues that did not fit in this commit, or not wholly: carry them
-    /// again once the server takes it.
-    pub later: Vec<u64>,
-}
 
 /// A device that came into a group by a commit of its own, for the app
 /// to look into ([`Device::take_joins`]): its credential checked out.
@@ -392,7 +287,7 @@ pub struct Joined {
     /// 0.
     pub member: Member,
     /// What the device said in its commit, in the part its signature
-    /// covers ([`Device::join`]): for the app to read.
+    /// covers ([`Device::join_group`]): for the app to read.
     pub note: Vec<u8>,
     /// The members whose credentials checked out just before the commit:
     /// the group as it was when the device came in.
@@ -400,10 +295,8 @@ pub struct Joined {
 }
 
 impl Joined {
-    /// Whether the account had a device in the group already, whatever
-    /// identity key it shows now: an account that changed its keys comes
-    /// back into its own groups. The app says that its key changed, from
-    /// the key it pinned for the account.
+    /// Whether this address appeared before the join. This observation
+    /// cannot authorize an identity, account incarnation or device.
     pub fn had_place(&self) -> bool {
         self.before
             .iter()
@@ -411,7 +304,7 @@ impl Joined {
     }
 }
 
-/// What became of a commit passed to [`Device::apply`].
+/// What became of a commit passed to [`Device::receive_change`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Applied {
     /// Applied; the group is in the next epoch.
@@ -425,26 +318,6 @@ pub enum Applied {
     NotInGroup,
     /// The commit took this device out of the group.
     Removed,
-}
-
-/// Where our own change to a group stands with the server.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Pending {
-    /// We made the group and asked the server to keep it.
-    Create,
-    /// We joined; until the server accepts, the group may not be real.
-    Join,
-    /// We committed a change that waits to be applied.
-    Commit,
-    /// We committed a change, and another for the same epoch came
-    /// first: this device applied that one and dropped its own. The
-    /// server's answer to ours, which turns it away, is still to come.
-    /// The server answers a connection's requests in the order they
-    /// came, so until that answer is here no other change of ours may
-    /// wait for one: the answer would be taken for the later change's,
-    /// which this device would then drop, or merge though the server
-    /// took another, and its group would split from everyone else's.
-    Superseded,
 }
 
 /// The audio keys of one epoch, and who was where in the group then.
@@ -543,7 +416,6 @@ struct Group {
     /// An authorization for one exact epoch. Never restored on load.
     released: Option<u64>,
     mls: MlsGroup,
-    pending: Option<Pending>,
     /// Audio keys of recent epochs, oldest first.
     epochs: VecDeque<EpochKeys>,
     /// This device's sending keys of the current epoch: audio and notes.
@@ -560,17 +432,10 @@ struct Group {
 }
 
 impl Group {
-    fn new(
-        room: &str,
-        mls: MlsGroup,
-        pending: Option<Pending>,
-        crypto: &RustCrypto,
-        now: i64,
-    ) -> Group {
+    fn new(room: &str, mls: MlsGroup, crypto: &RustCrypto, now: i64) -> Group {
         let mut group = Group {
             released: None,
             mls,
-            pending,
             epochs: VecDeque::new(),
             send_keys: [None, None],
             receive: HashMap::new(),
@@ -643,28 +508,12 @@ impl Group {
         self.receive.retain(|(e, _), _| kept.contains(e));
     }
 
-    /// Whether this is a group we made or joined that the server has not
-    /// taken yet.
-    fn unconfirmed(&self) -> bool {
-        matches!(self.pending, Some(Pending::Create | Pending::Join))
-    }
-
-    /// A public group starts closed, including after a local restart.
+    /// A confirmed epoch starts closed, including after a local restart.
     fn ready(&self) -> bool {
         self.mls.is_active()
-            && !self.unconfirmed()
+            && self.released == Some(self.mls.epoch().as_u64())
             && self.mls.pending_commit().is_none()
-            && (self
-                .mls
-                .public_group()
-                .group_context()
-                .extensions()
-                .iter()
-                .next()
-                .is_none()
-                || (self.released == Some(self.mls.epoch().as_u64())
-                    && self.pending.is_none()
-                    && self.mls.pending_proposals().next().is_none()))
+            && !self.mls.has_pending_proposals()
     }
 }
 
@@ -719,46 +568,6 @@ fn set_left(conn: &mut SqliteConnection, id: &GroupId) -> anyhow::Result<()> {
         &format!("seen:{}", base16ct::lower::encode_string(id.as_slice())),
         LEFT,
     ))
-}
-
-/// Notes that group `id` was made or joined for the room and waits for the
-/// server. If the app stops first, it is dropped when the room is next
-/// loaded: the server never said it took it.
-fn set_unconfirmed(conn: &mut SqliteConnection, room: &str, id: &GroupId) -> anyhow::Result<()> {
-    block(set(
-        conn,
-        &format!("pending:{room}"),
-        &base16ct::lower::encode_string(id.as_slice()),
-    ))
-}
-
-fn clear_unconfirmed(conn: &mut SqliteConnection, room: &str) -> anyhow::Result<()> {
-    block(
-        sqlx::query("DELETE FROM hermod_device WHERE key = ?")
-            .bind(format!("pending:{room}"))
-            .execute(conn),
-    )?;
-    Ok(())
-}
-
-/// Drops a group made or joined in an earlier run that the server never
-/// confirmed, so it is not taken for the room's group.
-fn drop_unconfirmed(conn: &mut SqliteConnection, room: &str) {
-    let Some(id) = block(get(conn, &format!("pending:{room}")))
-        .ok()
-        .flatten()
-        .and_then(|text| unhex(&text))
-    else {
-        return;
-    };
-    let stored = MlsGroup::load(&Storage::new(conn), &GroupId::from_slice(&id))
-        .ok()
-        .flatten();
-    if let Some(mut mls) = stored {
-        delete_group(conn, &mut mls);
-    }
-    let _ = clear_unconfirmed(conn, room);
-    scrub(conn);
 }
 
 /// Deletes a group from the key store: its state and secrets, this
@@ -1083,6 +892,13 @@ pub fn move_test_clock(seconds: i64) {
 }
 
 /// One place in a group as this device saw it ([`note_places`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Observation {
+    pub admitted: Option<u64>,
+    pub since: i64,
+    pub saw_change: bool,
+}
+
 #[derive(Debug, Clone, Copy)]
 struct Place {
     /// The epoch this device first saw it in; 0 if it was there when this
@@ -1175,80 +991,6 @@ fn note_places(conn: &mut SqliteConnection, mls: &MlsGroup, now: i64) {
                 .bind(gone.as_slice())
                 .execute(&mut *conn),
         );
-    }
-}
-
-/// Whether what backs the removal of `target`, at `place` as this device
-/// noted it, calls for it, in group `group` of `room` at `now` by this
-/// device's clock. See [`Verdict`].
-fn judge(
-    (room, group): (&str, &[u8]),
-    target: &Member,
-    place: Option<&Place>,
-    backing: Option<&Backing>,
-    now: i64,
-) -> Verdict {
-    use hermod_proto::due::{ActionKind, LEAST_IDLE_DAYS};
-    let Some(backing) = backing else {
-        return Verdict::Uncalled(Uncalled::NoBacking);
-    };
-    let account = hermod_proto::account_key(&target.address);
-    let theirs = |address: &str| hermod_proto::account_key(address) == account;
-    let now_secs = u64::try_from(now).unwrap_or(0);
-    let holds = match backing {
-        Backing::Rules { .. } => true,
-        Backing::Kick { action } => match action.open(room) {
-            Some(a) if a.group == group && a.kind == ActionKind::Kick && theirs(&a.account) => {
-                if place.is_some_and(|p| p.epoch > a.epoch) {
-                    return Verdict::Uncalled(Uncalled::AfterKick);
-                }
-                true
-            }
-            _ => false,
-        },
-        Backing::GuestEnded { accept } => {
-            theirs(&accept.address)
-                && accept.holds(room, &target.identity_key)
-                && accept.ended(now_secs)
-        }
-        // A list under the place's own identity key must leave the place
-        // out. One under another key is the account's after a change of
-        // keys: the app checks it against the key it holds for them.
-        Backing::Devices { address, list } => match list.open(&target.identity_key) {
-            Some(l) => {
-                theirs(address) && theirs(&l.address) && !l.has(&target.device, &target.device_key)
-            }
-            None => theirs(address),
-        },
-        Backing::Left { leave } => {
-            return if leave.leaf == target.leaf && leave.holds(room, group, &target.device_key) {
-                Verdict::Called
-            } else {
-                Verdict::Uncalled(Uncalled::BadBacking)
-            };
-        }
-        Backing::Closed { closure } => theirs(&closure.account),
-        // Only the app has its record of the join.
-        Backing::Refused => true,
-        Backing::Idle { days } => {
-            if *days < LEAST_IDLE_DAYS {
-                return Verdict::Uncalled(Uncalled::BadBacking);
-            }
-            // Not called for only if this device saw the place come in
-            // or renew its keys within the limit. One that was there when
-            // this device came in, unchanged since, it has no word of.
-            let since = now.saturating_sub(i64::from(*days) * 86_400);
-            return if place.is_some_and(|p| p.heard && p.seen > since) {
-                Verdict::Uncalled(Uncalled::NotIdle)
-            } else {
-                Verdict::Called
-            };
-        }
-    };
-    if holds {
-        Verdict::Check
-    } else {
-        Verdict::Uncalled(Uncalled::BadBacking)
     }
 }
 
@@ -1535,23 +1277,6 @@ fn new_group_id(room: &str, crypto: &RustCrypto) -> anyhow::Result<GroupId> {
     ))
 }
 
-/// The ratchet tree of the commit `mls` has pending, as of the epoch it
-/// makes.
-fn next_tree(mls: &MlsGroup, crypto: &RustCrypto) -> anyhow::Result<Vec<u8>> {
-    let staged = mls
-        .pending_commit()
-        .ok_or_else(|| anyhow!("no commit waiting"))?;
-    let tree = staged
-        .export_ratchet_tree(crypto, mls.export_ratchet_tree())
-        .map_err(|e| anyhow!("could not export the next ratchet tree: {e:?}"))?
-        .ok_or_else(|| anyhow!("no ratchet tree for the next epoch"))?;
-    Ok(tree.tls_serialize_detached()?)
-}
-
-fn create_config() -> MlsGroupCreateConfig {
-    group_config().build()
-}
-
 fn group_config() -> MlsGroupCreateConfigBuilder {
     MlsGroupCreateConfig::builder()
         .ciphersuite(CIPHERSUITE)
@@ -1637,92 +1362,6 @@ impl Member {
             leaf,
         })
     }
-}
-
-/// Checks a commit before it is applied: see [`Device::apply`]. Returns
-/// the members it takes out that another account's device removed, for
-/// the app to look into.
-fn check_commit(
-    room: &str,
-    mls: &MlsGroup,
-    (sender, backing): (&Sender, &CommitBacking),
-    staged: &StagedCommit,
-    judged: &dyn Fn(&openmls::group::Member, &Member, Option<&Backing>) -> Verdict,
-) -> anyhow::Result<Vec<Removal>> {
-    // Devices join only by themselves, with an external commit; any other
-    // commit only takes members out, or only renews its maker's own keys
-    // (no proposals at all). Nobody is ever added by someone else.
-    for proposal in staged.queued_proposals() {
-        match (proposal.proposal(), sender) {
-            (Proposal::Remove(_), Sender::Member(_))
-            | (Proposal::ExternalInit(_), Sender::NewMemberCommit) => {}
-            (other, _) => bail!(
-                "a commit with a {:?} proposal, which Hermod devices never make",
-                other.proposal_type()
-            ),
-        }
-    }
-    let by = match sender {
-        Sender::Member(leaf) => {
-            let member = mls
-                .member_at(*leaf)
-                .ok_or_else(|| anyhow!("a commit from an empty place in the group"))?;
-            // A member's commit renews the keys of its maker's place.
-            // It never changes whose place that is: MLS lets a commit
-            // put another credential and signing key there, which
-            // would bring a device into the group that never joined,
-            // under any account, with no join for the members' devices
-            // to judge.
-            if let Some(after) = staged.update_path_leaf_node()
-                && (*after.credential() != member.credential
-                    || after.signature_key().as_slice() != member.signature_key.as_slice())
-            {
-                bail!("a commit that hands its maker's place in the group to another device");
-            }
-            Some(Member::check(room, &member).ok_or_else(|| {
-                anyhow!("a commit from a member whose certificate does not check out")
-            })?)
-        }
-        // A joining device's credential is its new place's.
-        Sender::NewMemberCommit if staged.update_path_leaf_node().is_some() => None,
-        _ => bail!("a commit from outside the group"),
-    };
-    // The committer's place as the commit leaves it, credential and all.
-    if let Some(leaf) = staged.update_path_leaf_node()
-        && Member::check_credential(room, leaf.credential(), leaf.signature_key().as_slice(), 0)
-            .is_none()
-    {
-        bail!("a commit whose maker's certificate does not check out");
-    }
-    // Who it takes out. A member whose credential does not check out may
-    // be removed by anyone, and an account may always remove its own
-    // devices; every other removal is judged by what backs it, and
-    // reported. The same account means the same address and the same
-    // identity key: anyone can claim an address with a certificate of
-    // their own, and must not pass for its owner.
-    let mut removals = Vec::new();
-    if let Some(by) = by {
-        for remove in staged.remove_proposals() {
-            let leaf = remove.remove_proposal().removed();
-            let Some(place) = mls.member_at(leaf) else {
-                continue;
-            };
-            if let Some(target) = Member::check(room, &place)
-                && !target.same_account(&by)
-            {
-                let backing = backing.of(leaf.u32()).cloned();
-                let verdict = judged(&place, &target, backing.as_ref());
-                removals.push(Removal {
-                    room: room.to_string(),
-                    target,
-                    by: by.clone(),
-                    backing,
-                    verdict,
-                });
-            }
-        }
-    }
-    Ok(removals)
 }
 
 fn signed_note(room: &str, message: &[u8]) -> Vec<u8> {
@@ -1830,8 +1469,6 @@ pub struct Device {
     /// happens to the groups.
     counters: [MonotonicCounter; 2],
     groups: HashMap<String, Group>,
-    /// Removals by other accounts' devices, for the app to look into.
-    removals: Vec<Removal>,
     /// Devices that came into a group, for the app to look into.
     joins: Vec<Joined>,
     /// How long keys of past epochs are kept for stored history: text,
@@ -2361,7 +1998,6 @@ impl Device {
             session,
             counters: [MonotonicCounter::default(), MonotonicCounter::default()],
             groups: HashMap::new(),
-            removals: Vec::new(),
             joins: Vec::new(),
             windows,
             skew: 0,
@@ -2526,18 +2162,14 @@ impl Device {
             if round::waiting(conn, room) {
                 return None;
             }
-            // A group made or joined in an earlier run that the server never
-            // confirmed is not the room's: the room keeps the group it had.
-            drop_unconfirmed(conn, room);
+            // Do not turn pre-cutover silence into acceptance or rejection.
             let id = current_group_id(conn, room)?;
             let provider = Provider::new(conn, crypto);
-            let mut mls = MlsGroup::load(provider.storage(), &id).ok().flatten()?;
-            // A change of ours that was never answered (the app stopped):
-            // the server will tell us what happened.
+            let mls = MlsGroup::load(provider.storage(), &id).ok().flatten()?;
             if mls.pending_commit().is_some() {
-                let _ = mls.clear_pending_commit(provider.storage());
+                return None;
             }
-            let group = Group::new(room, mls, None, crypto, now_secs());
+            let group = Group::new(room, mls, crypto, now_secs());
             archive(conn, room, &group);
             groups.insert(room.to_string(), group);
         }
@@ -2573,7 +2205,12 @@ impl Device {
     /// Whether a change of ours to the group waits for the server.
     pub fn is_waiting(&mut self, room: &str) -> bool {
         round::waiting(&mut self.conn, room)
-            || self.group(room).is_some_and(|g| g.pending.is_some())
+            || current_group_id(&mut self.conn, room).is_some_and(|id| {
+                let storage = Storage::new(&mut self.conn);
+                MlsGroup::load(&storage, &id).map_or(true, |group| {
+                    group.is_some_and(|m| m.pending_commit().is_some())
+                })
+            })
     }
 
     /// What this device sees of the room's group, for the other members
@@ -2675,9 +2312,7 @@ impl Device {
 
     /// The epoch this device is in and the hash of its authenticator.
     fn epoch_view(&mut self, room: &str) -> Option<(u64, [u8; 32])> {
-        let g = self
-            .group(room)
-            .filter(|g| g.mls.is_active() && !g.unconfirmed())?;
+        let g = self.group(room).filter(|g| g.mls.is_active())?;
         let epoch = g.mls.epoch().as_u64();
         let authenticator = hermod_proto::keys::hashed(
             "epoch authenticator",
@@ -2713,21 +2348,17 @@ impl Device {
         }
     }
 
-    /// Forgets the room's group: we left it, or our copy is no good. A
-    /// group made or joined that waits for the server goes too.
+    /// Forget a confirmed copy without destroying a tentative attempt or
+    /// its retained signer. Reconcile unanswered attempts separately.
     pub fn forget(&mut self, room: &str) {
-        // The unconfirmed group first, if any, then the one before it.
-        for _ in 0..2 {
-            if Self::load(&mut self.groups, &mut self.conn, &self.crypto, room).is_none() {
-                break;
-            }
+        if self.is_waiting(room) {
+            self.hold_output(room);
+            return;
+        }
+        if self.group(room).is_some() {
             let mut g = self.groups.remove(room).expect("just loaded");
-            if g.unconfirmed() {
-                let _ = clear_unconfirmed(&mut self.conn, room);
-            } else {
-                // Remember how far the group got, so the server cannot have
-                // this device join it again at an older epoch.
-                let _ = raise_seen(&mut self.conn, g.mls.group_id(), g.mls.epoch().as_u64());
+            if raise_seen(&mut self.conn, g.mls.group_id(), g.mls.epoch().as_u64()).is_err() {
+                return;
             }
             delete_group(&mut self.conn, &mut g.mls);
         }
@@ -2751,30 +2382,7 @@ impl Device {
         scrub(&mut self.conn);
     }
 
-    /// Drops a group made or joined that the server has not taken (yet),
-    /// leaving the room with the group it had before, if any.
-    fn discard_unconfirmed(&mut self, room: &str) {
-        if !self.groups.get(room).is_some_and(Group::unconfirmed) {
-            return;
-        }
-        let mut g = self.groups.remove(room).expect("just checked");
-        delete_group(&mut self.conn, &mut g.mls);
-        let _ = clear_unconfirmed(&mut self.conn, room);
-        scrub(&mut self.conn);
-    }
-
-    /// A new signing key for one group membership, vouched for by this
-    /// device. Each membership gets its own, so a device that joins again
-    /// never clashes with its old place in the group, which is taken out
-    /// afterwards.
-    fn new_signer(&mut self, room: &str) -> anyhow::Result<(SignatureKeyPair, CredentialWithKey)> {
-        let (signer, credential) = self.membership(room)?;
-        signer.store(&Storage::new(&mut self.conn))?;
-        Ok((signer, credential))
-    }
-
-    /// A signing key and credential for one group membership, as
-    /// [`Device::new_signer`], not kept.
+    /// A fresh signing key and credential for one device membership.
     fn membership(&self, room: &str) -> anyhow::Result<(SignatureKeyPair, CredentialWithKey)> {
         let (cert, identity_key) = self.ready_to_join()?;
         let signer = SignatureKeyPair::new(CIPHERSUITE.signature_algorithm())?;
@@ -2808,619 +2416,20 @@ impl Device {
         .ok_or_else(|| anyhow!("the signing key for this group is missing"))
     }
 
-    /// Makes a new group for the room with only this device in it. Returns
-    /// its GroupInfo and its ratchet tree, sealed with the room key, for
-    /// the server to keep.
-    /// Until [`Device::accepted`], the group is not used, and the group the
-    /// room had before is kept: if the server turns this one away, or the
-    /// app stops before it answers, the room still has it.
-    pub fn create(&mut self, room: &RoomKey) -> anyhow::Result<Started> {
-        let id = room.id();
-        self.discard_unconfirmed(&id);
-        let (signer, credential) = self.new_signer(&id)?;
-        let group = new_group_id(&id, &self.crypto)?;
-        set_unconfirmed(&mut self.conn, &id, &group)?;
-        let provider = Provider::new(&mut self.conn, &self.crypto);
-        let mls =
-            MlsGroup::new_with_group_id(&provider, &signer, &create_config(), group, credential)?;
-        let info = mls
-            .export_group_info(provider.crypto(), &signer, false)?
-            .tls_serialize_detached()?;
-        let epoch = mls.epoch().as_u64();
-        let tree = room.wrap_tree(epoch, &mls.export_ratchet_tree().tls_serialize_detached()?);
-        self.groups.insert(
-            id.clone(),
-            Group::new(&id, mls, Some(Pending::Create), &self.crypto, self.now()),
-        );
-        Ok(Started {
-            group_info: room.wrap_info(epoch, &info),
-            tree,
+    /// First sight of this exact membership and its current encryption
+    /// keys. Only a full observation interval supports an idle finding.
+    pub fn observation(&mut self, room: &str, leaf: u32) -> Option<Observation> {
+        let g = Self::load(&mut self.groups, &mut self.conn, &self.crypto, room)?;
+        let m = g.mls.members().find(|m| m.index.u32() == leaf)?;
+        let p = places(&mut self.conn, &g.mls).get(&place_of(&m)).copied()?;
+        Some(Observation {
+            admitted: (p.epoch != 0).then_some(p.epoch),
+            since: p.seen,
+            saw_change: p.heard,
         })
     }
 
-    /// Joins a room's group from the sealed GroupInfo and ratchet tree the
-    /// server keeps for `epoch`, the epoch the server says the room is at.
-    /// The tree comes apart from the GroupInfo, which would not hold it in
-    /// a large group; MLS checks that it is the tree the GroupInfo names. The seal only
-    /// shows that some member made the GroupInfo for that epoch; the server
-    /// could still offer an older one along with its older epoch. So this
-    /// device remembers the highest epoch it has been in of each group, as
-    /// the server took it, and the groups a room left behind when it was
-    /// started over, and refuses to join any of those again.
-    ///
-    /// Everything about the GroupInfo is checked before anything changes.
-    /// Joining another group than the room's current one keeps the current
-    /// one until [`Device::accepted`]; only then is it left behind.
-    ///
-    /// `note` goes into the commit as its authenticated data: this
-    /// device's signature on the commit covers it, and every member reads
-    /// it when it applies the commit ([`Device::take_joins`]). It is
-    /// sealed with the room key like the rest.
-    pub fn join(
-        &mut self,
-        room: &RoomKey,
-        epoch: u64,
-        group_info: &[u8],
-        tree: &[u8],
-        note: &[u8],
-    ) -> anyhow::Result<Commit> {
-        let id = room.id();
-        let info = room
-            .unwrap_info(epoch, group_info)
-            .context("the room's GroupInfo does not open with its key for this epoch")?;
-        let tree = room
-            .unwrap_tree(epoch, tree)
-            .context("the room's ratchet tree does not open with its key for this epoch")?;
-        let tree =
-            RatchetTreeIn::tls_deserialize_exact(&tree).context("unreadable ratchet tree")?;
-        let MlsMessageBodyIn::GroupInfo(info) = MlsMessageIn::tls_deserialize_exact(&info)
-            .context("unreadable GroupInfo")?
-            .extract()
-        else {
-            bail!("not a GroupInfo");
-        };
-        if !belongs_to_room(&id, info.group_id().as_slice()) {
-            bail!("the GroupInfo is for another group");
-        }
-        if info.epoch().as_u64() != epoch {
-            bail!("the GroupInfo is for another epoch than the server says");
-        }
-        let group = info.group_id().clone();
-        match seen(&mut self.conn, &group)? {
-            Seen::Left => {
-                bail!("the server offered the group this room had before it was started over")
-            }
-            Seen::Epoch(highest) if epoch < highest => bail!(
-                "the server offered the room's group at epoch {epoch}, older than epoch {highest} this device has seen"
-            ),
-            _ => {}
-        }
-        self.ready_to_join()?;
-        self.discard_unconfirmed(&id);
-        if current_group_id(&mut self.conn, &id).as_ref() == Some(&group) {
-            // Our copy of this same group is no good and is replaced, as
-            // the two share the group's place in the key store: but only
-            // by one that works, so it is tried on a throwaway store first.
-            let (signer, credential) = self.membership(&id)?;
-            let scratch = openmls_rust_crypto::OpenMlsRustCrypto::default();
-            external_join(
-                &id,
-                &scratch,
-                false,
-                info.clone(),
-                tree.clone(),
-                (credential, &signer),
-                note,
-            )?;
-            self.forget(&id);
-        }
-        let (signer, credential) = self.new_signer(&id)?;
-        set_unconfirmed(&mut self.conn, &id, &group)?;
-        let provider = Provider::new(&mut self.conn, &self.crypto);
-        let (mls, bundle) = match external_join(
-            &id,
-            &provider,
-            false,
-            info,
-            tree,
-            (credential, &signer),
-            note,
-        ) {
-            Ok(done) => done,
-            Err(e) => {
-                let _ = SignatureKeyPair::delete(
-                    &Storage::new(&mut self.conn),
-                    signer.public(),
-                    CIPHERSUITE.signature_algorithm(),
-                );
-                let _ = clear_unconfirmed(&mut self.conn, &id);
-                scrub(&mut self.conn);
-                return Err(e);
-            }
-        };
-        // The epoch is only counted as seen once the server takes the
-        // join (`accepted`): anyone with the room key can seal a GroupInfo
-        // of this group at a made-up epoch, and counting that would bar
-        // the real group's.
-        let provider = Provider::new(&mut self.conn, &self.crypto);
-        let commit = room.wrap(&bundle.commit().tls_serialize_detached()?);
-        let group_info = room.wrap_info(
-            mls.epoch().as_u64(),
-            &mls.export_group_info(provider.crypto(), &signer, false)?
-                .tls_serialize_detached()?,
-        );
-        let tree = room.wrap_tree(
-            mls.epoch().as_u64(),
-            &mls.export_ratchet_tree().tls_serialize_detached()?,
-        );
-        self.groups.insert(
-            id.clone(),
-            Group::new(&id, mls, Some(Pending::Join), &self.crypto, self.now()),
-        );
-        Ok(Commit {
-            epoch,
-            commit,
-            group_info,
-            tree,
-        })
-    }
-
-    /// Takes out members that should not be in the group: those whose
-    /// credentials do not check out, those `keep` turns down, and old
-    /// places of this device. Returns the commit to send, or `None` when
-    /// nothing needs doing (or a change of ours is already waiting).
-    pub fn tidy(
-        &mut self,
-        room: &RoomKey,
-        keep: &dyn Fn(&Member) -> bool,
-    ) -> anyhow::Result<Option<Commit>> {
-        let id = room.id();
-        let (address, me) = (self.address.clone(), self.id.clone());
-        let identity_key = self.secret.as_ref().map(AccountSecret::identity_key);
-        let Device {
-            groups,
-            conn,
-            crypto,
-            ..
-        } = self;
-        let Some(g) = Self::load(groups, conn, crypto, &id) else {
-            return Ok(None);
-        };
-        if g.pending.is_some() || !g.mls.is_active() {
-            return Ok(None);
-        }
-        let own = g.mls.own_leaf_index();
-        let stale: Vec<LeafNodeIndex> = g
-            .mls
-            .members()
-            .filter(|m| m.index != own)
-            .filter(|m| match Member::check(&id, m) {
-                // An old place of this device: its own address, identity
-                // key and device id. One that only claims them is for
-                // `keep` to judge.
-                Some(member) => {
-                    (member.address == address
-                        && Some(&member.identity_key) == identity_key.as_ref()
-                        && member.device == me)
-                        || !keep(&member)
-                }
-                None => true,
-            })
-            .map(|m| m.index)
-            .collect();
-        if stale.is_empty() {
-            return Ok(None);
-        }
-        let signer = Self::signer(conn, &g.mls)?;
-        let epoch = g.mls.epoch().as_u64();
-        let provider = Provider::new(conn, crypto);
-        let bundle = g
-            .mls
-            .commit_builder()
-            .propose_removals(stale)
-            .load_psks(provider.storage())?
-            .create_group_info(true)
-            .build(provider.rand(), provider.crypto(), &signer, |_| true)?
-            .stage_commit(&provider)?;
-        let tree = next_tree(&g.mls, crypto)?;
-        let (commit, _, info) = bundle.into_messages();
-        let info = info.ok_or_else(|| anyhow!("no GroupInfo for the next epoch"))?;
-        g.pending = Some(Pending::Commit);
-        Ok(Some(Commit {
-            epoch,
-            commit: room.wrap(&commit.tls_serialize_detached()?),
-            group_info: room.wrap_info(epoch + 1, &info.tls_serialize_detached()?),
-            tree: room.wrap_tree(epoch + 1, &tree),
-        }))
-    }
-
-    /// Renews this device's own keys in the room's group: a commit with
-    /// nothing in it but a new path of keys from this device's place up.
-    /// Whoever copied this device's group keys before cannot read on after
-    /// it (post-compromise security), unless they also hold its signing
-    /// keys. Returns the commit to send, or `None` when it cannot be made
-    /// now (not in the group, or a change of ours is already waiting).
-    pub fn update(&mut self, room: &RoomKey) -> anyhow::Result<Option<Commit>> {
-        let id = room.id();
-        let Device {
-            groups,
-            conn,
-            crypto,
-            ..
-        } = self;
-        let Some(g) = Self::load(groups, conn, crypto, &id) else {
-            return Ok(None);
-        };
-        if g.pending.is_some() || !g.mls.is_active() {
-            return Ok(None);
-        }
-        let signer = Self::signer(conn, &g.mls)?;
-        let epoch = g.mls.epoch().as_u64();
-        let provider = Provider::new(conn, crypto);
-        let bundle = g
-            .mls
-            .commit_builder()
-            .force_self_update(true)
-            .load_psks(provider.storage())?
-            .create_group_info(true)
-            .build(provider.rand(), provider.crypto(), &signer, |_| true)?
-            .stage_commit(&provider)?;
-        let tree = next_tree(&g.mls, crypto)?;
-        let (commit, _, info) = bundle.into_messages();
-        let info = info.ok_or_else(|| anyhow!("no GroupInfo for the next epoch"))?;
-        g.pending = Some(Pending::Commit);
-        Ok(Some(Commit {
-            epoch,
-            commit: room.wrap(&commit.tls_serialize_detached()?),
-            group_info: room.wrap_info(epoch + 1, &info.tls_serialize_detached()?),
-            tree: room.wrap_tree(epoch + 1, &tree),
-        }))
-    }
-
-    /// Takes out the places `backing` names, with that backing in the
-    /// commit's authenticated data for every member to judge each removal
-    /// by ([`Verdict`]); with `refresh` and nothing to take out, renews
-    /// this device's own keys. Returns the commit to send, or `None` when
-    /// there is nothing to do, or it cannot be made now (not in the group,
-    /// or a change of ours is already waiting).
-    pub fn remove(
-        &mut self,
-        room: &RoomKey,
-        backing: &CommitBacking,
-    ) -> anyhow::Result<Option<Commit>> {
-        let id = room.id();
-        let Device {
-            groups,
-            conn,
-            crypto,
-            ..
-        } = self;
-        let Some(g) = Self::load(groups, conn, crypto, &id) else {
-            return Ok(None);
-        };
-        if g.pending.is_some() || !g.mls.is_active() {
-            return Ok(None);
-        }
-        let own = g.mls.own_leaf_index();
-        let leaves: Vec<LeafNodeIndex> = backing
-            .dues
-            .iter()
-            .map(|d| LeafNodeIndex::new(d.leaf))
-            .filter(|l| *l != own && g.mls.member_at(*l).is_some())
-            .collect();
-        if leaves.is_empty() && !backing.refresh {
-            return Ok(None);
-        }
-        let signer = Self::signer(conn, &g.mls)?;
-        let epoch = g.mls.epoch().as_u64();
-        let provider = Provider::new(conn, crypto);
-        g.mls.set_aad(backing.to_bytes());
-        let bundle = g
-            .mls
-            .commit_builder()
-            .propose_removals(leaves)
-            .force_self_update(true)
-            .load_psks(provider.storage())?
-            .create_group_info(true)
-            .build(provider.rand(), provider.crypto(), &signer, |_| true)?
-            .stage_commit(&provider)?;
-        let tree = next_tree(&g.mls, crypto)?;
-        let (commit, _, info) = bundle.into_messages();
-        let info = info.ok_or_else(|| anyhow!("no GroupInfo for the next epoch"))?;
-        g.pending = Some(Pending::Commit);
-        Ok(Some(Commit {
-            epoch,
-            commit: room.wrap(&commit.tls_serialize_detached()?),
-            group_info: room.wrap_info(epoch + 1, &info.tls_serialize_detached()?),
-            tree: room.wrap_tree(epoch + 1, &tree),
-        }))
-    }
-
-    /// Carries out the dues the server asked this device to carry
-    /// ([`hermod_proto::RoomEvent::Due`]), in one commit: the places they
-    /// call for go, each with its backing, and a due for a refresh renews
-    /// this device's keys, no more than once in
-    /// [`hermod_proto::due::REFRESH_FLOOR_SECONDS`]. A place is taken out
-    /// only on backing this device judges calls for it ([`Verdict`]); for
-    /// what only the app can tell, `check` says whether it does. Dues
-    /// with nothing to take out, or whose backing does not hold, are
-    /// refused with the reason. A commit takes out at most
-    /// [`hermod_proto::due::MOST_REMOVALS`] places, with backing of a size
-    /// a commit holds; what does not fit is left for later.
-    pub fn carry(
-        &mut self,
-        room: &RoomKey,
-        dues: &[(u64, Due)],
-        check: &dyn Fn(&Member, &Backing) -> bool,
-    ) -> anyhow::Result<Carried> {
-        use hermod_proto::due::{
-            LEAST_IDLE_DAYS, MOST_REMOVALS, REFRESH_FLOOR_SECONDS, Removal as Out,
-        };
-        let id = room.id();
-        let now = self.now();
-        let now_secs = u64::try_from(now).unwrap_or(0);
-        let mut carried = Carried::default();
-        let Device {
-            groups,
-            conn,
-            crypto,
-            ..
-        } = self;
-        let Some(g) = Self::load(groups, conn, crypto, &id).filter(|g| g.mls.is_active()) else {
-            carried.refused = dues
-                .iter()
-                .map(|(n, _)| (*n, DueRefusal::NotInGroup))
-                .collect();
-            return Ok(carried);
-        };
-        if g.pending.is_some() {
-            carried.later = dues.iter().map(|(n, _)| *n).collect();
-            return Ok(carried);
-        }
-        let group = g.mls.group_id().as_slice().to_vec();
-        let grp = base16ct::lower::encode_string(&group);
-        let own = g.mls.own_leaf_index();
-        let noted = places(conn, &g.mls);
-        let members: Vec<(Member, Option<Place>)> = g
-            .mls
-            .members()
-            .filter(|m| m.index != own)
-            .filter_map(|m| Member::check(&id, &m).map(|c| (c, noted.get(&place_of(&m)).copied())))
-            .collect();
-        let me = g.mls.own_leaf_node().and_then(|l| {
-            Member::check_credential(&id, l.credential(), l.signature_key().as_slice(), own.u32())
-        });
-        let refreshed_key = format!("refresh {grp}");
-        let refreshed: Option<i64> = block(get(conn, &refreshed_key))
-            .ok()
-            .flatten()
-            .and_then(|t| t.parse().ok());
-        let floor = i64::try_from(REFRESH_FLOOR_SECONDS).unwrap_or(i64::MAX);
-        let mut refresh = Vec::new();
-        let mut out: Vec<Out> = Vec::new();
-        let mut size: usize = 0;
-        for (n, due) in dues {
-            let account_of = |address: &str| {
-                let account = hermod_proto::account_key(address);
-                move |m: &Member| hermod_proto::account_key(&m.address) == account
-            };
-            let (whom, backing): (Whom, Backing) = match due {
-                // Neither changes the group: the app fetches the rules,
-                // and hands history over apart.
-                Due::Rules | Due::History { .. } => continue,
-                Due::Refresh => {
-                    if refreshed.is_some_and(|t| now < t.saturating_add(floor)) {
-                        carried.refused.push((*n, DueRefusal::NotYet));
-                    } else {
-                        refresh.push(*n);
-                    }
-                    continue;
-                }
-                Due::GuestEnded { account, accept } => {
-                    if !accept.ended(now_secs) {
-                        let reason = if accept.until() > now_secs {
-                            DueRefusal::NotYet
-                        } else {
-                            DueRefusal::TooOld
-                        };
-                        carried.refused.push((*n, reason));
-                        continue;
-                    }
-                    (
-                        Box::new(account_of(account)),
-                        Backing::GuestEnded {
-                            accept: accept.clone(),
-                        },
-                    )
-                }
-                Due::Banned { version } => {
-                    let me = me.clone();
-                    (
-                        Box::new(move |m: &Member| {
-                            me.as_ref().is_none_or(|me| !m.same_account(me))
-                        }),
-                        Backing::Rules { version: *version },
-                    )
-                }
-                Due::Kicked { action } => (
-                    Box::new(account_of(&action.action.account)),
-                    Backing::Kick {
-                        action: action.clone(),
-                    },
-                ),
-                Due::Devices { address, list } => (
-                    Box::new(account_of(address)),
-                    Backing::Devices {
-                        address: address.clone(),
-                        list: list.clone(),
-                    },
-                ),
-                Due::Left { leave } => {
-                    let leaf = leave.leaf;
-                    (
-                        Box::new(move |m: &Member| m.leaf == leaf),
-                        Backing::Left {
-                            leave: leave.clone(),
-                        },
-                    )
-                }
-                Due::Closed { closure } => (
-                    Box::new(account_of(&closure.account)),
-                    Backing::Closed {
-                        closure: closure.clone(),
-                    },
-                ),
-                Due::Idle { days } => {
-                    if *days < LEAST_IDLE_DAYS {
-                        carried.refused.push((*n, DueRefusal::BadBacking));
-                        continue;
-                    }
-                    (Box::new(|_: &Member| true), Backing::Idle { days: *days })
-                }
-            };
-            let candidates: Vec<&(Member, Option<Place>)> =
-                members.iter().filter(|(m, _)| whom(m)).collect();
-            if candidates.is_empty() {
-                carried.refused.push((*n, DueRefusal::TooOld));
-                continue;
-            }
-            // A carrier takes out as idle only the places it has itself
-            // seen unchanged for as long: one that came in later than
-            // that finds nobody, whatever another member would accept.
-            let quiet_since = match due {
-                Due::Idle { days } => Some(now.saturating_sub(i64::from(*days) * 86_400)),
-                _ => None,
-            };
-            let called: Vec<u32> = candidates
-                .iter()
-                .filter(|(_, place)| {
-                    quiet_since.is_none_or(|since| place.as_ref().is_some_and(|p| p.seen <= since))
-                })
-                .filter(|(m, place)| {
-                    match judge((&id, &group), m, place.as_ref(), Some(&backing), now) {
-                        Verdict::Called => true,
-                        Verdict::Check => check(m, &backing),
-                        Verdict::Uncalled(_) => false,
-                    }
-                })
-                .map(|(m, _)| m.leaf)
-                .filter(|leaf| !out.iter().any(|o| o.leaf == *leaf))
-                .collect();
-            if called.is_empty() {
-                let reason = if matches!(due, Due::Idle { .. }) {
-                    DueRefusal::NotYet
-                } else {
-                    DueRefusal::BadBacking
-                };
-                carried.refused.push((*n, reason));
-                continue;
-            }
-            let each = serde_json::to_vec(&backing)
-                .map(|b| b.len())
-                .unwrap_or(usize::MAX);
-            let mut whole = true;
-            for leaf in called {
-                if out.len() >= MOST_REMOVALS || size.saturating_add(each) > MOST_BACKING {
-                    whole = false;
-                    break;
-                }
-                size += each;
-                out.push(Out {
-                    leaf,
-                    backing: backing.clone(),
-                });
-            }
-            if whole {
-                carried.dues.push(*n);
-            } else {
-                carried.later.push(*n);
-            }
-        }
-        if out.is_empty() && refresh.is_empty() {
-            carried.dues.clear();
-            return Ok(carried);
-        }
-        let backing = CommitBacking {
-            dues: out,
-            refresh: !refresh.is_empty(),
-        };
-        if backing.refresh {
-            block(set(conn, &refreshed_key, &now.to_string()))?;
-        }
-        carried.commit = self.remove(room, &backing)?;
-        if carried.commit.is_some() {
-            carried.dues.extend(refresh);
-        } else {
-            carried.later.append(&mut carried.dues);
-            carried.later.extend(refresh);
-        }
-        Ok(carried)
-    }
-
-    /// What this device signs to leave the room's group, for any member to
-    /// take its place out at once ([`hermod_proto::due::Due::Left`]):
-    /// bound to the group and this device's place in it. `None` when it is
-    /// not in the group. It is kept in the key store, so that one not sent
-    /// before the app stopped goes the next time ([`Device::unsent_leaves`]),
-    /// until [`Device::leave_sent`].
-    pub fn sign_leave(&mut self, room: &str) -> Option<SignedLeave> {
-        let at = u64::try_from(self.now()).unwrap_or(0);
-        let g = self.group(room)?;
-        if !g.mls.is_active() {
-            return None;
-        }
-        let group = g.mls.group_id().as_slice().to_vec();
-        let leaf = g.mls.own_leaf_index().u32();
-        let message = SignedLeave::signed_message(room, &group, leaf, at);
-        let leave = SignedLeave {
-            room: room.to_string(),
-            group,
-            leaf,
-            at,
-            signature: self.device_key.sign(&message).to_bytes().to_vec(),
-        };
-        if let Ok(json) = serde_json::to_string(&leave) {
-            let _ = block(set(&mut self.conn, &format!("{LEAVE_PREFIX}{room}"), &json));
-        }
-        Some(leave)
-    }
-
-    /// The leaves this device signed and did not mark as sent, at most
-    /// [`MOST_LEAVES_KEPT`], newest first.
-    pub fn unsent_leaves(&mut self) -> Vec<SignedLeave> {
-        let kept: Vec<String> = block(
-            sqlx::query_scalar("SELECT value FROM hermod_device WHERE key LIKE ?")
-                .bind(format!("{LEAVE_PREFIX}%"))
-                .fetch_all(&mut self.conn),
-        )
-        .unwrap_or_default();
-        let mut leaves: Vec<SignedLeave> = kept
-            .iter()
-            .filter_map(|json| serde_json::from_str(json).ok())
-            .collect();
-        leaves.sort_by_key(|l| std::cmp::Reverse(l.at));
-        for old in leaves.split_off(leaves.len().min(MOST_LEAVES_KEPT)) {
-            self.leave_sent(&old.room);
-        }
-        leaves
-    }
-
-    /// The leave of `room` reached the server: it is not kept any more.
-    pub fn leave_sent(&mut self, room: &str) {
-        let _ = block(
-            sqlx::query("DELETE FROM hermod_device WHERE key = ?")
-                .bind(format!("{LEAVE_PREFIX}{room}"))
-                .execute(&mut self.conn),
-        );
-    }
-
-    /// The other members of the room's group whose keys this device has
-    /// seen unchanged for at least `days` by its own clock: their devices
-    /// made no change in the group for as long, not even a renewal of
-    /// their own keys. What a server says about a device being idle takes
-    /// nobody out on its own; this is what a member's device checks it
-    /// against ([`hermod_proto::due::Due::Idle`]). A device that has
-    /// itself been in the group for less than `days` finds nobody.
+    /// Other devices observed unchanged for at least this many days.
     pub fn quiet_members(&mut self, room: &str, days: u32) -> Vec<Member> {
         let since = self.now().saturating_sub(i64::from(days) * 86_400);
         let Device {
@@ -3432,7 +2441,7 @@ impl Device {
         let Some(g) = Self::load(groups, conn, crypto, room) else {
             return Vec::new();
         };
-        if g.pending.is_some() || !g.mls.is_active() {
+        if g.mls.pending_commit().is_some() || !g.mls.is_active() {
             return Vec::new();
         }
         let noted = places(conn, &g.mls);
@@ -3450,212 +2459,10 @@ impl Device {
         now_secs().saturating_add(self.skew)
     }
 
-    /// Members that other accounts' devices took out of groups since this
-    /// was last asked: both the member and whoever removed it held
-    /// credentials that check out. Every member merges such a commit, as
-    /// the server has ordered it and refusing would only split the group;
-    /// whether the removal was right (a ban, a device its account took
-    /// off) is for the app to judge afterwards, from data every member
-    /// has.
-    pub fn take_removals(&mut self) -> Vec<Removal> {
-        std::mem::take(&mut self.removals)
-    }
-
-    /// The devices that came into groups by the commits applied since
-    /// the last call, each with what it said in its commit and the
-    /// group as it was just before. Every member merges such a commit,
-    /// as with a removal; whether the device should be there (a join
-    /// ticket nobody made, say) is for the app to judge, and
-    /// [`Device::tidy`] takes out whom it turns down.
+    /// Observed joins awaiting independent app review. A refusal keeps the
+    /// send gate shut and requires a signed report to the hub.
     pub fn take_joins(&mut self) -> Vec<Joined> {
         std::mem::take(&mut self.joins)
-    }
-
-    /// The server took our change: the group is now in `epoch`. For a
-    /// group we made or joined, it is now the room's group, and the one
-    /// the room had before, if another, is left behind for good.
-    pub fn accepted(&mut self, room: &str, epoch: u64) -> anyhow::Result<()> {
-        let now = self.now();
-        let Device {
-            groups,
-            conn,
-            crypto,
-            windows,
-            ..
-        } = self;
-        let g = Self::load(groups, conn, crypto, room).ok_or_else(|| anyhow!("not in the room"))?;
-        if g.pending == Some(Pending::Superseded) {
-            g.pending = None;
-            bail!("the server took a change of ours after another for the same epoch");
-        }
-        // A commit takes the group one epoch on; a join is already there.
-        let ours = g.mls.epoch().as_u64() + (g.pending == Some(Pending::Commit)) as u64;
-        if ours != epoch {
-            bail!("the server has the room at epoch {epoch}, and this device at {ours}");
-        }
-        match g.pending.take() {
-            Some(Pending::Commit) => {
-                let provider = Provider::new(conn, crypto);
-                g.mls.merge_pending_commit(&provider)?;
-            }
-            Some(Pending::Create | Pending::Join) => {
-                let new = g.mls.group_id().clone();
-                if let Some(old) = current_group_id(conn, room)
-                    && old != new
-                {
-                    let stored = MlsGroup::load(&Storage::new(conn), &old).ok().flatten();
-                    if let Some(mut before) = stored {
-                        delete_group(conn, &mut before);
-                    }
-                    set_left(conn, &old)?;
-                }
-                set_current_group(conn, room, &new)?;
-                clear_unconfirmed(conn, room)?;
-            }
-            Some(Pending::Superseded) | None => {}
-        }
-        g.refresh_keys(room, crypto, now);
-        note_places(conn, &g.mls, now);
-        archive(conn, room, g);
-        prune_archive(conn, *windows);
-        prune_heard(conn, g);
-        raise_seen(conn, g.mls.group_id(), g.mls.epoch().as_u64())?;
-        scrub(conn);
-        Ok(())
-    }
-
-    /// The server turned our change away: someone else's came first. A
-    /// group we made or joined is dropped, and the room keeps the group it
-    /// had before, if any.
-    pub fn rejected(&mut self, room: &str) {
-        let Device {
-            groups,
-            conn,
-            crypto,
-            ..
-        } = self;
-        let Some(g) = Self::load(groups, conn, crypto, room) else {
-            return;
-        };
-        match g.pending {
-            Some(Pending::Commit) => {
-                g.pending = None;
-                let _ = g.mls.clear_pending_commit(&Storage::new(conn));
-            }
-            Some(Pending::Superseded) => g.pending = None,
-            Some(Pending::Create | Pending::Join) => self.discard_unconfirmed(room),
-            None => {}
-        }
-    }
-
-    /// Applies a sealed commit the server passed on, made in `epoch`.
-    ///
-    /// The commit is checked first, and refused with an error if it does
-    /// more than Hermod devices ever do: a member's commit may only take
-    /// members out or renew its own keys, and a device joining (an
-    /// external commit) may only add itself. Whoever made it must hold a credential that checks out
-    /// ([`Member`]). Whether that member *should* be there is for the app to
-    /// say; such members are taken out afterwards by [`Device::tidy`].
-    /// After a refused commit this device is out of step with the others,
-    /// so the app joins the group afresh.
-    pub fn apply(&mut self, room: &RoomKey, epoch: u64, commit: &[u8]) -> anyhow::Result<Applied> {
-        let id = room.id();
-        let now = self.now();
-        let Device {
-            groups,
-            conn,
-            crypto,
-            windows,
-            removals,
-            joins,
-            ..
-        } = self;
-        let Some(g) = Self::load(groups, conn, crypto, &id) else {
-            return Ok(Applied::NotInGroup);
-        };
-        if g.unconfirmed() || !g.mls.is_active() {
-            return Ok(Applied::Stale);
-        }
-        let local = g.mls.epoch().as_u64();
-        if epoch < local {
-            return Ok(Applied::Stale);
-        }
-        if epoch > local {
-            return Ok(Applied::Behind);
-        }
-        // The places as this device saw them before the commit.
-        let noted = places(conn, &g.mls);
-        let provider = Provider::new(conn, crypto);
-        if g.pending == Some(Pending::Commit) {
-            // Someone else's change won; ours is turned away, and the
-            // server says so next.
-            g.mls.clear_pending_commit(provider.storage())?;
-            g.pending = Some(Pending::Superseded);
-        }
-        let commit = room
-            .unwrap(commit)
-            .context("a commit that does not open with the room key")?;
-        let message = MlsMessageIn::tls_deserialize_exact(&commit)
-            .context("unreadable commit")?
-            .try_into_protocol_message()
-            .map_err(|e| anyhow!("not a group message: {e:?}"))?;
-        let processed = g.mls.process_message(&provider, message)?;
-        let sender = processed.sender().clone();
-        let note = processed.aad().to_vec();
-        let ProcessedMessageContent::StagedCommitMessage(staged) = processed.into_content() else {
-            bail!("expected a commit");
-        };
-        // A member's commit says what backs each place it takes out, in
-        // what its signature covers. What does not read backs nothing.
-        let backing = match sender {
-            Sender::Member(_) => CommitBacking::from_bytes(&note).unwrap_or_default(),
-            _ => CommitBacking::default(),
-        };
-        let group = g.mls.group_id().as_slice().to_vec();
-        let judged =
-            |place: &openmls::group::Member, target: &Member, backing: Option<&Backing>| {
-                judge(
-                    (&id, &group),
-                    target,
-                    noted.get(&place_of(place)),
-                    backing,
-                    now,
-                )
-            };
-        let removed = check_commit(&id, &g.mls, (&sender, &backing), &staged, &judged)?;
-        // A device that comes in: who it is, what it said, and the group
-        // as it is before it does.
-        let joined = match (&sender, staged.update_path_leaf_node()) {
-            (Sender::NewMemberCommit, Some(leaf)) => {
-                Member::check_credential(&id, leaf.credential(), leaf.signature_key().as_slice(), 0)
-                    .map(|member| Joined {
-                        room: id.clone(),
-                        member,
-                        note,
-                        before: g
-                            .mls
-                            .members()
-                            .filter_map(|m| Member::check(&id, &m))
-                            .collect(),
-                    })
-            }
-            _ => None,
-        };
-        g.mls.merge_staged_commit(&provider, *staged)?;
-        removals.extend(removed);
-        joins.extend(joined);
-        if g.mls.is_active() {
-            g.refresh_keys(&id, crypto, now);
-            note_places(conn, &g.mls, now);
-            archive(conn, &id, g);
-            prune_archive(conn, *windows);
-            prune_heard(conn, g);
-            raise_seen(conn, g.mls.group_id(), g.mls.epoch().as_u64())?;
-            scrub(conn);
-            return Ok(Applied::Merged);
-        }
-        self.forget(&id);
-        Ok(Applied::Removed)
     }
 
     /// Seals a note for the room, padded ([`NOTE_PADDING`]) so that its
@@ -3766,7 +2573,7 @@ impl Device {
             ..
         } = self;
         let g = Self::load(groups, conn, crypto, room).ok_or_else(|| anyhow!("not in the room"))?;
-        if g.unconfirmed() || !g.mls.is_active() {
+        if !g.mls.is_active() {
             return Err(anyhow!("the room is not ready").into());
         }
         let message = MlsMessageIn::tls_deserialize_exact(data)

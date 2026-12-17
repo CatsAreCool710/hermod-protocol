@@ -1869,3 +1869,204 @@ async fn the_server_orders_commits_and_losers_catch_up() {
     hears(&mut kim, &mut sam);
     hears(&mut sam, &mut bo);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_exact_admission_and_signer_survive_loss_of_group_state() {
+    use hermod_proto::{
+        binding::{Admission, Group as Binding, Id, Pending},
+        keys::DeviceEntry,
+    };
+    let mut accounts = Accounts::default();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("member.db");
+    let mut kim = accounts.open(Some(&path), "kim@example.org").await;
+    let hub = Hub::create(&mut kim).await;
+    let account = hub.roster[0].account.clone();
+    let list = accounts.secret(&account.address).sign_device_list(
+        &account.address,
+        1,
+        vec![DeviceEntry {
+            device: kim.id.clone(),
+            key: kim.device_key(),
+        }],
+    );
+    let g = kim.group(&room()).unwrap();
+    let group = Binding {
+        room: room(),
+        generation: 1,
+        group: g.mls.group_id().as_slice().to_vec(),
+    };
+    let leaf = g.mls.own_leaf_node().unwrap();
+    let credential = leaf.credential().clone();
+    let membership_key = leaf.signature_key().as_slice().try_into().unwrap();
+    let place = Admission {
+        account: account.clone(),
+        group,
+        leaf: 0,
+        admitted: Some(0),
+        device: kim.id.clone(),
+        device_key: kim.device_key().try_into().unwrap(),
+        membership_key,
+    };
+    kim.retain_admission(&place).unwrap();
+    kim.forget(&room());
+    kim.close().await.unwrap();
+    let mut kim = accounts.open(Some(&path), "kim@example.org").await;
+    let retained = kim.retained(&place).unwrap();
+    assert_eq!(retained.credential.credential, credential);
+    assert_eq!(retained.signer.public(), place.membership_key);
+    let now = kim.now();
+    let pending = Pending::issue(
+        "hermod.test".into(),
+        "example.org".into(),
+        account,
+        room(),
+        Id::fresh(),
+        now,
+    )
+    .unwrap();
+    assert!(
+        retained
+            .proof(&kim, "example.net", pending.challenge(), &list)
+            .is_err()
+    );
+    let proof = retained
+        .proof(&kim, "hermod.test", pending.challenge(), &list)
+        .unwrap();
+    assert!(pending.accept(proof, &list, now).is_some());
+    let mut other = place.clone();
+    other.admitted = Some(4);
+    assert!(kim.retained(&other).is_err());
+    assert!(kim.retire_admission(&other).is_err());
+    assert!(kim.retained(&place).is_ok());
+    kim.retire_admission(&place).unwrap();
+    assert!(kim.retained(&place).is_err());
+    assert!(
+        SignatureKeyPair::read(
+            &Storage::new(&mut kim.conn),
+            &membership_key,
+            CIPHERSUITE.signature_algorithm()
+        )
+        .is_none()
+    );
+    let departure = kim.depart(&place).unwrap();
+    assert_eq!(departure.open(&place.device_key).unwrap().place, place);
+    other.device_key[0] ^= 1;
+    assert!(kim.depart(&other).is_none());
+    kim.close().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn devices_renew_their_own_keys() {
+    let (mut accounts, mut server) = (Accounts::default(), Server::default());
+    let mut bo = started(&mut accounts, &mut server, "bo@example.org").await;
+    let mut kim = accounts.device("kim@example.org").await;
+    join(&mut server, &mut kim);
+    server.catch_up(&mut bo);
+    let before = bo.groups[&room()].epochs.back().unwrap().base.clone();
+
+    // Kim renews her keys: a commit with nothing in it but her new path.
+    let base = server.hub().base();
+    let me = base.occupied.iter().find(|p| p.device == kim.id).unwrap();
+    let change = kim.renew_group(&lobby(), &base, me).unwrap();
+    assert!(kim.renew_group(&lobby(), &base, me).is_err());
+    server.accept(&mut kim, change);
+    server.catch_up(&mut bo);
+    assert!(bo.unresolved(&room()).unwrap().audits.is_empty());
+    assert_eq!(bo.epoch(&room()), Some(3));
+    assert_eq!(bo.members(&room()).len(), 2);
+    let after = bo.groups[&room()].epochs.back().unwrap().base.clone();
+    assert_ne!(before, after, "the group's keys are new");
+    hears(&mut kim, &mut bo);
+    hears(&mut bo, &mut kim);
+    let base = server.hub().base();
+    let lost = bo.renew_group(&lobby(), &base, &base.occupied[0]).unwrap();
+    renewed(&mut server, &mut kim);
+    assert!(
+        bo.settle(&super::Status {
+            current: server.hub().at.clone(),
+            attempt: lost.attempt().clone(),
+            submission: lost.submission(),
+            outcome: super::Outcome::Rejected {
+                reason: super::Reason::Stale
+            },
+            winner: None,
+        })
+        .unwrap()
+    );
+    server.catch_up(&mut bo);
+    hears(&mut bo, &mut kim);
+    // A device that joins later reads the GroupInfo an update left.
+    let mut sam = accounts.device("sam@example.org").await;
+    join(&mut server, &mut sam);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_device_that_renews_its_keys_is_not_idle() {
+    let (mut accounts, mut server) = (Accounts::default(), Server::default());
+    let mut kim = started(&mut accounts, &mut server, "kim@example.org").await;
+    let mut bo = accounts.device("bo@example.org").await;
+    join(&mut server, &mut bo);
+    let mut sam = accounts.device("sam@example.org").await;
+    join(&mut server, &mut sam);
+    server.catch_up(&mut kim);
+    server.catch_up(&mut bo);
+    assert!(kim.quiet_members(&room(), 30).is_empty());
+
+    // Age only Kim's observations. The live hub still has to supply
+    // current announcements signed by a key valid at the time of use.
+    sqlx::query("UPDATE hermod_places SET seen = seen - ?")
+        .bind(31 * 86_400)
+        .execute(&mut kim.conn)
+        .await
+        .unwrap();
+    let old = kim.observation(&room(), 1).unwrap();
+    assert_eq!(old.admitted, Some(2));
+    let mut quiet: Vec<String> = kim
+        .quiet_members(&room(), 30)
+        .into_iter()
+        .map(|m| m.address)
+        .collect();
+    quiet.sort();
+    assert_eq!(quiet, ["bo@example.org", "sam@example.org"]);
+    renewed(&mut server, &mut bo);
+    server.catch_up(&mut kim);
+    let quiet: Vec<String> = kim
+        .quiet_members(&room(), 30)
+        .into_iter()
+        .map(|m| m.address)
+        .collect();
+    assert_eq!(quiet, ["sam@example.org"]);
+    let current = kim.observation(&room(), 1).unwrap();
+    assert!(current.saw_change && current.since > old.since);
+    assert_eq!(current.admitted, old.admitted);
+
+    // A device that came in lately has seen nobody for long.
+    let mut lee = accounts.device("lee@example.org").await;
+    join(&mut server, &mut lee);
+    assert!(lee.quiet_members(&room(), 30).is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_device_needs_its_account_secret_to_join() {
+    let mut accounts = Accounts::default();
+    let mut kim = accounts.device("kim@example.org").await;
+    let hub = Hub::create(&mut kim).await;
+    let mut unlinked = Device::open(None).await.unwrap();
+    unlinked.bind("kim@example.org").await.unwrap();
+    assert!(unlinked.cert().is_none());
+    assert!(
+        unlinked
+            .enroll(&hub.roster[0].account, &hub.at.group)
+            .is_err()
+    );
+    unlinked
+        .set_secret(AccountSecret::generate())
+        .await
+        .unwrap();
+    assert!(
+        unlinked
+            .enroll(&hub.roster[0].account, &hub.at.group)
+            .is_err()
+    );
+}

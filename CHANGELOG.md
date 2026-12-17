@@ -12,6 +12,10 @@ Start each server with an empty database and log in again from each app, so that
 
 ### Versions and connections
 
+- Retire device-initiated removals, full tree uploads on ordinary
+  changes and the separate removal backing codec. Keep unanswered
+  attempts closed, including pre-adoption drafts after a restart.
+
 - Check every staged Add before the path and distinguish stale
   replay from a missing epoch during catch-up.
 

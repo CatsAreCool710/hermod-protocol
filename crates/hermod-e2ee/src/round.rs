@@ -123,6 +123,7 @@ fn draft_key(room: &str) -> String {
 }
 pub(crate) fn waiting(conn: &mut SqliteConnection, room: &str) -> bool {
     !matches!(block(get(conn, &draft_key(room))), Ok(None))
+        || !matches!(block(get(conn, &format!("pending:{room}"))), Ok(None))
 }
 
 /// Independently verified channel, group, key and admission records.
@@ -682,7 +683,7 @@ impl Device {
             }
             self.groups.insert(room.clone(), local);
         } else if accepted {
-            let local = Local::new(room, group, None, &self.crypto, now);
+            let local = Local::new(room, group, &self.crypto, now);
             archive(&mut self.conn, room, &local);
             self.groups.insert(room.clone(), local);
         }

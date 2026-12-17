@@ -1,34 +1,6 @@
-//! Changes to a room's encrypted group that its server says are due, and
-//! what backs each of them.
-//!
-//! The server handles logistics: policy, timing and order. It holds none
-//! of a group's keys and makes no change itself. It says a change is due
-//! ([`Due`], sent as [`crate::RoomEvent::Due`]), with the signed backing
-//! that calls for it, and asks one member's device to carry it out
-//! (`carry`). That device checks the backing for itself and makes an
-//! ordinary commit: removals by value, or an update of its own keys. It
-//! puts the backing of every removal into the commit's authenticated
-//! data ([`CommitBacking`]), which it signs and every member sees with
-//! the commit. So every member checks, from the commit alone, why each
-//! place was taken out, with no lookup and no trust in the server.
-//!
-//! A removal is called for only by one of these, each checked by the
-//! member's device itself:
-//!
-//! | Backing | Signed by | Covers |
-//! |---------|-----------|--------|
-//! | The channel's rules, at a version | An Admin or Owner, under the newest staff list | Bans |
-//! | A [`SignedChannelAction`] | One of the channel's staff, above the account | Kicks |
-//! | A guest's [`crate::JoinAccept`] | The guest | A guest pass that ended |
-//! | A [`crate::keys::SignedDeviceList`] | The account | A device that is no longer the account's |
-//! | A [`SignedLeave`] | The leaving device | A device that left |
-//! | A [`ServerAccountClosure`] | The account's own server | An account its server deleted or banned |
-//! | Nobody: a claim of idleness | The device's own clock | A device idle past the limit |
-//!
-//! A server can hold a change back, say it late, say it again or not at
-//! all, and send it to the device it likes: it can always keep a room
-//! from working. It cannot take anyone out, or let anyone in, that no
-//! signature calls for.
+//! Signed channel actions and the checks used to authorize an entry.
+//! See [`crate::proposed`] for removal causes, authenticated batches,
+//! and the exact evidence a member checks on live delivery and replay.
 
 use serde::{Deserialize, Serialize};
 
@@ -68,8 +40,7 @@ pub const MAX_CHANNEL_ACTION: usize = 2048;
 /// Most bytes of a group's id: a room id and 16 random bytes.
 pub const MAX_GROUP_ID: usize = 64;
 
-/// Most places one commit takes out ([`CommitBacking`]); more dues are
-/// carried out in more commits.
+/// Most places one commit removes. Additional targets remain held.
 pub const MOST_REMOVALS: usize = 64;
 
 /// Seconds a server waits for the commit that carries a due out before
@@ -403,98 +374,6 @@ pub fn used_backing(
     None
 }
 
-/// What backs one removal in a commit.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Backing {
-    /// The channel's rules at `version` or later ban the account.
-    Rules {
-        version: u64,
-    },
-    Kick {
-        action: Box<SignedChannelAction>,
-    },
-    GuestEnded {
-        accept: Box<JoinAccept>,
-    },
-    Devices {
-        address: String,
-        list: SignedDeviceList,
-    },
-    Left {
-        leave: SignedLeave,
-    },
-    Closed {
-        closure: ServerAccountClosure,
-    },
-    /// The committer saw the place's keys unchanged for `days`.
-    Idle {
-        days: u32,
-    },
-    /// The committer turned down the join that brought the place in: in
-    /// an invite-only channel, a join with no ticket, a ticket that does
-    /// not check out, or backing already used ([`used_backing`]). Every
-    /// member checks it against its own record of that join; no server
-    /// is asked.
-    Refused,
-}
-
-/// One place a commit takes out, and why.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Removal {
-    pub leaf: u32,
-    pub backing: Backing,
-}
-
-/// What a commit carries out, in its authenticated data: the backing of
-/// every place it takes out, and whether it is a scheduled refresh. The
-/// committer signs it with the commit; every member checks each removal
-/// by it.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct CommitBacking {
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub dues: Vec<Removal>,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub refresh: bool,
-}
-
-impl CommitBacking {
-    /// The bytes that go in the commit's authenticated data; empty for a
-    /// commit that carries nothing out.
-    pub fn to_bytes(&self) -> Vec<u8> {
-        if *self == CommitBacking::default() {
-            return Vec::new();
-        }
-        serde_json::to_vec(self).expect("backing always serializes")
-    }
-
-    /// Reads a commit's authenticated data: empty is nothing carried
-    /// out, and anything that does not read, or has more than
-    /// [`MOST_REMOVALS`] removals or one place twice, is `None`.
-    pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
-        if bytes.is_empty() {
-            return Some(CommitBacking::default());
-        }
-        if bytes.len() > crate::MAX_GROUP_MESSAGE {
-            return None;
-        }
-        let backing: CommitBacking = serde_json::from_slice(bytes).ok()?;
-        let mut leaves: Vec<u32> = backing.dues.iter().map(|d| d.leaf).collect();
-        leaves.sort_unstable();
-        leaves.dedup();
-        (backing.dues.len() <= MOST_REMOVALS && leaves.len() == backing.dues.len())
-            .then_some(backing)
-    }
-
-    /// The backing of the removal of `leaf`, if the commit carries one.
-    pub fn of(&self, leaf: u32) -> Option<&Backing> {
-        self.dues
-            .iter()
-            .find(|d| d.leaf == leaf)
-            .map(|d| &d.backing)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -660,70 +539,6 @@ mod tests {
             ..ours.clone()
         };
         assert!(!banned.holds("example.org", &keys));
-    }
-
-    /// The backing in a commit reads back as written; nothing at all is
-    /// empty, and too many removals or one place twice do not read.
-    #[test]
-    fn commit_backing_reads_back() {
-        let key = SigningKey::from_bytes(&[7; 32]);
-        let backing = CommitBacking {
-            dues: vec![
-                Removal {
-                    leaf: 2,
-                    backing: Backing::Kick {
-                        action: Box::new(signed(&key, action(ActionKind::Kick))),
-                    },
-                },
-                Removal {
-                    leaf: 5,
-                    backing: Backing::Idle { days: 90 },
-                },
-                Removal {
-                    leaf: 6,
-                    backing: Backing::Refused,
-                },
-            ],
-            refresh: true,
-        };
-        assert_eq!(
-            serde_json::to_string(&Backing::Refused).unwrap(),
-            r#""refused""#
-        );
-        let bytes = backing.to_bytes();
-        assert_eq!(CommitBacking::from_bytes(&bytes), Some(backing.clone()));
-        assert_eq!(backing.of(5), Some(&Backing::Idle { days: 90 }));
-        assert_eq!(backing.of(3), None);
-        assert!(CommitBacking::default().to_bytes().is_empty());
-        assert_eq!(
-            CommitBacking::from_bytes(&[]),
-            Some(CommitBacking::default())
-        );
-        assert_eq!(CommitBacking::from_bytes(b"{"), None);
-        let twice = CommitBacking {
-            dues: vec![
-                Removal {
-                    leaf: 2,
-                    backing: Backing::Idle { days: 90 },
-                },
-                Removal {
-                    leaf: 2,
-                    backing: Backing::Idle { days: 90 },
-                },
-            ],
-            refresh: false,
-        };
-        assert_eq!(CommitBacking::from_bytes(&twice.to_bytes()), None);
-        let many = CommitBacking {
-            dues: (0..=MOST_REMOVALS as u32)
-                .map(|leaf| Removal {
-                    leaf,
-                    backing: Backing::Idle { days: 90 },
-                })
-                .collect(),
-            refresh: false,
-        };
-        assert_eq!(CommitBacking::from_bytes(&many.to_bytes()), None);
     }
 
     /// A join on a pass that is over, a ticket from before a kick, or a

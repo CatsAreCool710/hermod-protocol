@@ -340,7 +340,7 @@ impl Device {
         let result = if active {
             let g = match self.groups.entry(name.clone()) {
                 std::collections::hash_map::Entry::Vacant(e) => {
-                    e.insert(Group::new(&name, group, None, &self.crypto, now))
+                    e.insert(Group::new(&name, group, &self.crypto, now))
                 }
                 std::collections::hash_map::Entry::Occupied(e) => {
                     let g = e.into_mut();

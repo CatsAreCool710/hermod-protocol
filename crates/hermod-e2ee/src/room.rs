@@ -139,9 +139,7 @@ impl RoomKey {
             && self.unwrap(sealed).is_ok_and(|bytes| bytes == commit)
     }
 
-    /// Seals an MLS commit the server will keep or pass on, padded
-    /// ([`pad_group_message`]) so that its size says little of how many
-    /// devices are in the group.
+    /// Seals a second copy of the exact public self-join commit.
     pub fn wrap(&self, plaintext: &[u8]) -> Vec<u8> {
         let padded = pad_group_message(plaintext, hermod_proto::MAX_GROUP_MESSAGE);
         seal(&self.part(WRAP_LABEL), self.id().as_bytes(), &padded)
@@ -154,7 +152,7 @@ impl RoomKey {
 
     /// Seals a GroupInfo together with the epoch it is for, so the server
     /// cannot pass an old one off under a newer epoch. It can still offer
-    /// an old one along with its own older epoch; [`crate::Device::join`]
+    /// an old one along with its own older epoch; [`crate::Device::join_group`]
     /// refuses epochs older than the device has seen. Padded as a commit
     /// is ([`RoomKey::wrap`]).
     pub fn wrap_info(&self, epoch: u64, info: &[u8]) -> Vec<u8> {
@@ -164,19 +162,6 @@ impl RoomKey {
 
     pub fn unwrap_info(&self, epoch: u64, sealed: &[u8]) -> anyhow::Result<Vec<u8>> {
         unpadded(open(&self.part(WRAP_LABEL), &self.info_aad(epoch), sealed)?)
-    }
-
-    /// Seals a group's ratchet tree together with the epoch it is for, as
-    /// [`RoomKey::wrap_info`] a GroupInfo. A joiner gets the two apart
-    /// ([`crate::Device::join`]), and MLS checks that they match. Padded
-    /// as a commit is, within [`hermod_proto::MAX_TREE`].
-    pub fn wrap_tree(&self, epoch: u64, tree: &[u8]) -> Vec<u8> {
-        let padded = pad_group_message(tree, hermod_proto::MAX_TREE);
-        seal(&self.part(WRAP_LABEL), &self.tree_aad(epoch), &padded)
-    }
-
-    pub fn unwrap_tree(&self, epoch: u64, sealed: &[u8]) -> anyhow::Result<Vec<u8>> {
-        unpadded(open(&self.part(WRAP_LABEL), &self.tree_aad(epoch), sealed)?)
     }
 
     /// Seals an epoch mark, padded already ([`crate::Device::seal_epoch_mark`]).
@@ -192,19 +177,12 @@ impl RoomKey {
         hermod_proto::keys::signed("epoch mark", &[self.id().as_bytes()])
     }
 
-    fn tree_aad(&self, epoch: u64) -> Vec<u8> {
-        hermod_proto::keys::signed(
-            "ratchet tree",
-            &[self.id().as_bytes(), &epoch.to_be_bytes()],
-        )
-    }
-
     fn info_aad(&self, epoch: u64) -> Vec<u8> {
         hermod_proto::keys::signed("group info", &[self.id().as_bytes(), &epoch.to_be_bytes()])
     }
 }
 
-/// Pads a commit, a GroupInfo or a ratchet tree to the next power of two,
+/// Pads a self-join or GroupInfo to the next power of two,
 /// at least 4 KiB, its length first: the number of devices in a group
 /// then shows only roughly. Never past what fits in `most` bytes once
 /// sealed; one longer than that is left as it is, for the server to
@@ -220,7 +198,7 @@ fn pad_group_message(data: &[u8], most: usize) -> Zeroizing<Vec<u8>> {
     Zeroizing::new(crate::padded_to(data, size))
 }
 
-/// The least a commit, GroupInfo or tree is padded to.
+/// The least a self-join or GroupInfo is padded to.
 const GROUP_MESSAGE_PADDING: usize = 4096;
 
 /// What [`pad_group_message`] padded.
@@ -283,8 +261,6 @@ mod tests {
         // At most what the server takes.
         let big = key.wrap_info(1, &[0; 200 * 1024]);
         assert_eq!(big.len(), hermod_proto::MAX_GROUP_MESSAGE);
-        let tree = key.wrap_tree(1, &[0; 3 * 1024 * 1024]);
-        assert_eq!(tree.len(), hermod_proto::MAX_TREE);
         // One sealed unpadded does not open.
         let unpadded = seal(&key.part(WRAP_LABEL), key.id().as_bytes(), b"commit");
         assert!(key.unwrap(&unpadded).is_err());

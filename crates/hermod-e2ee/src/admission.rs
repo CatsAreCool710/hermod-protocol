@@ -107,10 +107,7 @@ impl Device {
         let installed = base.installed.context("adoption required")?;
         let g = self.group(room).context("missing confirmed group")?;
         base.verify(g.mls.public_group())?;
-        ensure!(
-            g.mls.is_active() && !g.unconfirmed() && base.at.epoch > 0,
-            "inactive group"
-        );
+        ensure!(g.mls.is_active() && base.at.epoch > 0, "inactive group");
         let own = g.mls.own_leaf_index().u32();
         let actor = base
             .occupied
@@ -154,8 +151,7 @@ impl Device {
         ensure!(
             g.mls.epoch().as_u64() == base.at.epoch
                 && !g.mls.has_pending_proposals()
-                && g.mls.pending_commit().is_none()
-                && g.pending.is_none(),
+                && g.mls.pending_commit().is_none(),
             "unsettled change"
         );
         g.released = Some(base.at.epoch);

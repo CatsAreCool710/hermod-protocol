@@ -3,7 +3,7 @@
 All audio and text is end-to-end encrypted. It is sealed on the sender's
 device and opened only on the other members' devices. The server passes
 it on without being able to open it, and keeps the groups of devices in
-order without holding any key.
+order without holding content keys.
 
 The app side is in `crates/hermod-e2ee`. The server side is in
 `crates/hermod-server/src/rooms.rs` in the hermod-server repository.
@@ -64,10 +64,10 @@ calls it a turn (`turn`), and its id a turn id.
   vault's, so neither opens as the other, and padded to a multiple of
   1 KiB. A read note, what one device read or heard a moment ago for the
   others, is sealed with the same key apart from the marks, and is
-  always 256 bytes. Commits, GroupInfos and
-  ratchet trees are padded to the next power of two, at least 4 KiB,
-  within what the server takes, so their size says only roughly how
-  many devices are in a group. Epoch marks are sealed with a binding of
+  always 256 bytes. Sealed self-join copies and GroupInfo are
+  padded to a power of two starting at 4 KiB, within their size
+  limits. The tree and public handshake have visible sizes.
+  Epoch marks are sealed with a binding of
   their own, so a mark never opens as a commit. A channel's welcome
   message and its move note, which the server keeps, are padded to steps
   of 1 KiB, within what the server takes.
@@ -90,16 +90,12 @@ calls it a turn (`turn`), and its id a turn id.
 
 There is one group per conversation, in the conversation's room (see
 [Rooms](privacy.md#rooms)): a channel, or two contacts who added each
-other. The room key, which only members have, also seals every commit
-and GroupInfo the server keeps or passes on (XChaCha20-Poly1305, under a
-wrapping key derived with `"hermod room wrap v1"`).
-
-- For a contact room, whose key is random, the server cannot read the
-  group's member list. It does know which accounts have the room open
-  (see [Privacy design](privacy.md)).
-- A public channel's room key comes from its name, so the server can work
-  it out, open the sealed commits and GroupInfo, and read the member list
-  from them: which devices of which accounts are in it.
+other. The room key protects current joining material, admission notes
+and a second copy of every self-join (XChaCha20-Poly1305 under the
+room wrapping key). The hub and a federated follower can see member
+credentials, leaf positions and approximately when keys change, even
+for offline devices in contact rooms. A public channel's name also
+lets the server derive its room key.
 
 Audio and text stay sealed either way. Their keys come from the group's
 secrets, which no commit or GroupInfo gives away.
@@ -115,51 +111,31 @@ identity key.
 
 ## What the server does
 
-For each room the server keeps the epoch, the commits that got it there,
-the latest *GroupInfo* and the group's *ratchet tree*: together, the
-group's public half, which lets a device join without anyone else
-online. All of it is sealed with the room key. The tree holds every
-member device, so in a large group it is large; it is kept and sent
-apart from the GroupInfo, in parts (see [Limits](#limits)). Whoever
-changes the group hands the server both for the new epoch.
-Commits are kept for 30 days, and at most the newest 64 per room.
+The hosting server maintains the public tree with OpenMLS. It checks
+membership credentials and signed heads and refuses every Add, by value
+or reference. One external sender can propose only a Remove. The server
+has no MLS member secrets. It cannot check private seals, path decryption,
+membership tags or secret confirmation. Its acceptance alone never
+authorizes sending.
 
-- It lets a connection work on a group only if the connection proved it
-  holds the room key when it opened the room.
-- It accepts the first commit made in each epoch and turns the others
-  away, so every device sees the same history. The sender is told first,
-  then every other connection in the room.
-
-It does not know who belongs in a group. The members decide that, from
-the directory of identity keys, device certificates and signed device
-lists. The server cannot read audio or text, and the MLS messages it
-keeps give it nothing that opens them either.
+At creation and adoption the starting GroupInfo exposes a joining key.
+Freeze that epoch even on a failed upload. Permit only the mandatory
+member advance before joins or content. Keep the successor GroupInfo
+sealed. The latest public tree can be fetched separately. Regular
+changes do not upload another tree.
 
 ## What a device does
 
-When a device learns of a conversation (at login, or when the lists
-change), it fetches the group:
+A member verifies the old head and proposals, stages the commit, checks
+the resulting public state and applies it against its own secrets.
+Keep each draft until the exact attempt is settled. A later revision,
+late response or lost answer cannot confirm another change.
 
-- No group yet: it creates one with only itself in it. The server keeps
-  it unless someone else's arrived first.
-- It is already in the group, a few epochs behind: it applies the
-  commits it missed.
-- Otherwise (a new device, or too far behind): it joins with an
-  *external commit* from the GroupInfo and the tree.
-
-A group the device made or joined counts only once the server says it
-took it. Until then, the group the room had before is kept. If the
-server turns the new one away, or the app stops before the answer comes,
-the device carries on with the old one; the next start drops the
-unanswered group. Only when the server takes a new group is the old one
-left behind for good.
-
-Before joining, the device checks the GroupInfo and the tree. Each must
-be sealed with the room key for the epoch the server names. The
-GroupInfo must be for an epoch and group the device has not been past,
-the tree must be the one the GroupInfo names (MLS checks its hash), and
-at least one member's certificate must check out. A GroupInfo or tree
-that fails changes nothing.
+A joiner opens the room seal and checks the signed context, group,
+epoch, tree hash, credentials and external sender before it attempts
+an external commit. A device that kept its membership signer may
+replace its own exact admission. A fresh signer cannot displace it.
+If the snapshot fails, preserve the current group and request repair.
 
 ### Noticing a split group
 
@@ -248,31 +224,18 @@ under different labels. An MLS signing key stays with its membership.
 An unchanged account name alone proves neither device continuity nor
 authority to join.
 
+Before sending, a device checks every occupied place. A member belongs
+only if all applicable checks pass.
 
-Once current, a device checks every member and takes out any that do not
-belong, including an old place of its own from before it last joined. A
-member belongs if:
+- The account's published identity key signed the device certificate.
+- Its latest authenticated [device list](#devices-and-recovery)
+  includes both the device id and key.
+- A channel member has a valid place or invitation under current rules.
+- In a contact room, the device belongs to one of the two accounts.
 
-- its certificate was signed by the identity key its account publishes;
-- its device is on the account's newest **signed device list** (see
-  [Devices and recovery](#devices-and-recovery));
-- in a channel, the signed rules do not ban its account or its server;
-- in a room for two contacts, it is one of the two.
-
-Every member can get all of that data and check it alone, so honest
-members come to the same answer. Whichever device notices first makes
-the commit, and names in it what calls for each removal (its
-**backing**, see [Who may take whom out](#who-may-take-whom-out)). The
-others' identical commits are turned away, and they catch up.
-
-What the server learns first, such as a kick, a guest pass that ended, a
-leave or a closed account, it asks for as a **due**: it asks one device
-in the room at a time to carry it out, the one longest there, never one
-of the account the due is about, and another after 30 seconds or when
-that one refuses. The device checks the due's backing itself before it
-carries it out, and refuses one that does not check out. A due carried
-out reaches the other devices in the commit, and the server tells them
-the rest once the commit lands. See [Dues](protocol.md#dues).
+A refusal blocks output. A signed report can prompt a hub proposal.
+Members verify the cause for themselves. Unavailable evidence holds
+the room while the device fetches it. See [Dues](protocol.md#dues).
 
 What only one account knows does not take anyone out. Say a contact's
 identity key is not the one you trust for them: it changed, and you have
@@ -287,8 +250,8 @@ every device of the account shares the pins and a restart forgets none:
 the newest 4,096 accounts, the one used longest ago going first, with
 contacts kept apart. A key is pinned as the first 16 bytes of its
 SHA-256. When the directory gives another key for a pinned account, the
-app says so in every channel where the account is, and warns before its
-user next talks in an invite-only one. A member the user verified by
+app says so in every affected channel. Automated checks never establish
+personal verification. A member the user verified by
 safety words, contact or not, is held to the key verified, as a verified
 contact is. The server answers the directory, so without pins it could
 publish a new key for an account it hosts, come into a channel as that
@@ -296,22 +259,10 @@ account, and be taken for it in silence; with them it is said. The first
 key seen for an account is still taken on trust (see [Safety
 words](#safety-words)).
 
-Before applying any commit, a device checks it:
-
-- the credential of the member who made it must carry a device
-  certificate signed by the identity key it shows;
-- a member's commit may only take members out, or do nothing but renew
-  its maker's own keys;
-- a member's commit leaves the credential and the signing key of its
-  maker's place as they were, and one that puts another device there is
-  refused;
-- a joining device's commit may only add that device itself.
-
-Nobody adds anyone else. A commit that fails is not applied. The device
-joins the group afresh and then takes out whoever does not belong. So a
-member cannot quietly put in a device under someone else's name, and
-the server cannot put in one of its own: it has no identity key the
-members would accept.
+Every accepted change has a fresh path. Members keep their credentials
+and signing keys unchanged across path updates. Only self-join admits
+a device. A rejected change preserves the last good state. If devices
+disagree, sending pauses while they compare evidence.
 
 ### Ownership signatures
 
@@ -446,57 +397,30 @@ state is the sealed successor.
 
 ### Who may take whom out
 
-MLS lets any member propose and commit a removal. Hermod limits what
-that achieves, without letting groups split:
+Each removal requires an exact target and a signed cause. This also
+applies between devices of one account. Members independently check
+the relevant facts.
 
-- Every device applies every commit the server ordered that passes the
-  check above. It never refuses a removal on its own judgment. If it
-  did, members who judged differently (one has seen a new device list,
-  another has not yet) would be left in different groups that can never
-  be brought together again, since each epoch's keys come from the one
-  before.
-- After applying a removal made by another account's device, each member
-  judges it by the backing the commit names for it, which it checks
-  alone. A removal is called for by:
-  - the channel's signed rules, at a version that bans the account or
-    its server;
-  - a kick signed by one of the channel's staff, above the one kicked
-    (see [Staff actions](#staff-actions));
-  - the guest's own signature for a pass that is over (see [Guest
-    passes](#guest-passes));
-  - the account's own signed device list, newer than any the member
-    holds, without the device, or under the account's new identity key
-    after it changed its keys;
-  - the device's own signed leave;
-  - a closure signed by the account's own server, which its staff
-    deleted or disabled;
-  - in an invite-only channel, a join that this member's device refused
-    itself (see [Channels](#channels));
-  - a device that this member's device has itself seen unchanged for
-    longer than the server lets a device stay away (`idle_days`, 90
-    days to start with, never fewer than 30).
+- Resolve signed rules and the staff chain for a ban. For a kick,
+  check rank, room, group and which admissions existed at the action.
+- Check a guest's acceptance, issuer, ticket terms, expiry, renewal,
+  later admissions and exemptions.
+- Verify the current device list under the right account identity and
+  compare both device id and key. A changed identity needs resolution.
+- Check a departure against its exact place and signer. A closure must
+  come from the home server for that account incarnation. Suspension
+  does not close an account.
+- Check a refused admission against its sealed note and previous
+  entitlement. A private trust choice cannot remove another device.
+- Check signed idle policy and observation against an independently
+  observed interval of unchanged keys (30 to 365 days). Unknowns wait.
 
-  A removal with no backing, or one whose backing does not check out, is
-  not called for, even by one of the channel's staff. A device taking
-  out another device of its own account is always fine.
-- A removal that was not called for is reported to the user, naming who
-  made it, once for each person who made one in each conversation. The
-  device that was taken out joins again by itself (an external commit,
-  as any join), up to 30 times in each run of the app. A channel's Admins
-  and Owners can ban someone who keeps doing it. In a room for two
-  contacts, the other person is the only one who could.
-
-So an ordinary member cannot keep anyone out of a public channel or a
-room for two contacts. All they can do is make them join again, and
-everyone is told who did it.
-
-In an invite-only channel, a device joins again only with a ticket that
-still checks out (see [Channels](#channels)). A member whose every
-device another member took out comes back by itself if the ticket it
-joined with was made by one of the staff, or by a member who is still
-in the group, or if the channel moved since it joined. Otherwise that
-member needs a new invite link, from anyone who may invite. Everyone is
-still told who took them out.
+A structurally safe but disputed removal leaves a durable audit, even
+on the removed device. Report an unjustified removal and let an eligible
+device rejoin under the same admission rules, within the existing limit
+of 30 automatic rejoins per run. An unavailable signer requires
+independent proof of departure or delisting. See
+[Auditing an eviction](#auditing-an-eviction).
 
 ### Renewing keys
 
@@ -520,7 +444,7 @@ asks carries out by renewing its own place. A device refuses one that
 comes within 4 hours of the last it carried out, so a server that asks
 over and over makes no more work than that. With it, the server asks
 for devices idle longer than `idle_days` to be taken out. Each device
-takes out only those it has itself seen unchanged for that long, and
+requires its own evidence of that interval before committing and
 judges another's removal the same way, so a device in use is never
 taken out, and one that was comes back by itself when it is used
 again.
@@ -1164,13 +1088,9 @@ member's device signs for the ticket it joins with (`accept` in `open`),
 gets the ticket's signed record from the server, and puts the record and
 what it signed into every change that brings it into the encrypted
 group, under its own signature and sealed with the room's key. A
-member's device that applies such a change keeps the newcomer without a
-ticket only if the account had a device in the group just before, or is
-on the signed staff list with the key in its credential. An account that
-changed its keys had a device there all the same, and comes back into
-its own channels; every member's app then says that its keys changed,
-from the key it pinned, and holds its audio if it was verified. Anyone
-else stays only if all of these hold:
+member's device requires a valid ticket or verified continuing
+entitlement under the applicable rules. A matching address alone is
+insufficient. For a ticket, all of these must hold.
 
 - the record is for this room;
 - it was signed by an account that had a device in the group just
@@ -1258,9 +1178,9 @@ gives them this much:
   was used. Members' devices refuse a join backed by a guest's signature
   whose time is over, so even a hosting server that lets the guest open
   the room cannot get them into the group.
-- With a hostile hosting server, the guest could read the sealed commits
-  and GroupInfo, and so the list of devices in the group, never what is
-  said.
+- A hostile host can show a guest the public membership and changes.
+  Even with a room key the guest still needs a valid admission before
+  honest members release any content.
 
 An Admin who wants the room's key gone too uses
 [Kick and change key](#kick-and-change-key) on the guest who left,
@@ -1389,8 +1309,8 @@ An Admin or Owner of an invite-only channel can kick with a change of
 key instead: the device kicks the account, and at once moves the
 channel to a new key, as above. That also makes every old invite link
 to the channel stop working. It makes the move only once none of
-the account's devices is in the group, and takes them out itself if
-they still are. The move note is sealed for the group as it is then,
+the account's devices remains in the group. It waits for a backed
+removal before sealing the move note in the resulting epoch,
 so the kicked account cannot open it and gets neither the new key nor
 the ticket the note carries. The ticket it joined with names the room
 the channel left, and the members' devices take nobody into the new
@@ -1706,14 +1626,11 @@ the app opens them.
     every packet after it is again one size.
   - **Length.** How many packets a voice message has says how long it
     is, live and in stored history.
-- A device that leaves a channel signs its leave, and the first member
-  device the server asks takes it out. A device of the account that was
-  not connected when the account left sends its own leave when it next
-  connects. The server takes that for a week, so a device that stays
-  away longer stays in the group until it is idle for `idle_days`.
-- A device that is taken out of a group stops getting the audio from the
-  server at once. It can still decrypt until a remaining device commits
-  its removal, which happens as soon as one is online.
+- A device queues a signed departure until acknowledged. The hub
+  proposes its exact removal. Unresolved work survives disconnects,
+  refusal and restart. While it waits, the send barrier stays closed.
+- A target can still open traffic from epochs whose keys it holds.
+  This is why sending pauses before the removal commit.
 - A device that joins while someone is talking may miss the start of
   that voice message.
 - **Large groups.** Every device keeps the group's whole ratchet tree,
@@ -1722,18 +1639,10 @@ the app opens them.
   and a server keeps a tree of at most 4 MiB (`MAX_TREE`): about 7,300
   member devices. A larger group takes no one new, and says so. A
   GroupInfo or commit is at most 256 KiB (`MAX_GROUP_MESSAGE`).
-  Measured for a group of 2,000 member devices, built for release on a
-  desktop computer (`a_group_of_two_thousand` in hermod-e2ee's tests,
-  ignored by default; run it with `--release -- --ignored`):
-  - The sealed tree is 1,138,776 bytes, and the sealed GroupInfo 324
-    bytes. A GroupInfo with the tree in it would be 1,139,029 bytes.
-  - Joining from them takes about 370 ms.
-  - The join's commit is 81,167 bytes sealed, and a member applies it in
-    about 30 ms. A member's commit that removes someone is 85,083
-    bytes, made in about 20 ms. So commits stay under a third of their
-    cap.
-  - Whoever changes the group sends the server the new tree with each
-    commit: about 1.1 MB at 2,000 member devices.
+  At adoption or creation a member supplies a separate starting
+  tree. Later the hub derives each successor tree from the public
+  change. The test `a_group_of_two_thousand` measures a real adoption,
+  self-join and replay in release mode.
 - Someone who copies a device's keys from its key store can open
   everything in the current epoch, and everything after until that
   device next makes a commit: at most about a week and a day, or 100

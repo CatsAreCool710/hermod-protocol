@@ -382,21 +382,14 @@ messages, tagged with `"type"` in turn.
   `visibility` hides an invisible account's connection from the others
   in its rooms.
 - **The group.** Each room holds an MLS group (RFC 9420) of its members'
-  devices. The server keeps the group's epoch, the commits that got it
-  there, and its latest GroupInfo and ratchet tree, all sealed with the
-  wrapping key, and accepts the first commit made in each epoch (`fetch`,
-  `tree`, `create`, `commit`; `state`, `tree`, `accepted`, `rejected`,
-  `committed`). A GroupInfo or commit is at most 256 KiB
-  (`MAX_GROUP_MESSAGE`). The tree, which grows with the group, goes
-  apart from the GroupInfo, in parts of at most 256 KiB (`TREE_PART`),
-  and is at most 4 MiB (`MAX_TREE`).
-- **Dues.** The server says when a change to the group is due (`due`,
-  with an `id`), with what backs it, and asks one device to carry it
-  out (`carry`). That device checks the backing itself, and makes a
-  commit that lists the due's id (`commit`'s `dues`) and carries the
-  backing of each place it takes out in its authenticated data, or
-  says why not (`due_refused`). Every member checks each removal by
-  that backing (see [Dues](#dues)).
+  devices. The hub tracks the public tree and accepted changes.
+  Sealed GroupInfo, a sealed self-join copy and each public commit
+  have separate 256 KiB limits. The tree is at most 4 MiB, in parts
+  of at most 256 KiB. Initial GroupInfo is visible only for the
+  frozen starting epoch of a creation or adoption.
+- **Dues.** A signed state announces any removals. The nominee or
+  an eligible talker checks each cause before committing the
+  complete current batch by reference. See [Dues](#dues).
 - **Notes.** Sealed notes, such as presence, go to the room's other
   connections or to one of them (`post`, `posted`). A note is at most
   4,096 bytes (`MAX_NOTE`).
@@ -525,74 +518,25 @@ all this is in the [privacy design](privacy.md).
 
 ### Dues
 
-The server holds none of a group's keys, and makes no change to a group
-itself. It says a change is due, with what calls for it, and a member's
-device makes it. The types are in `crates/hermod-proto/src/due.rs`.
+For removals the host signs a state and the original MLS Remove
+proposals. It asks a non-target device to act with a short lease.
+A signed refusal leaves the cause and hold intact. An eligible device
+that wants to talk can commit the same batch first. Wait for the
+accepted change and recheck the new state before requesting the floor.
 
-`due` (`room`, `id`, `carry`, `due`) goes to every connection in the
-room. `id` numbers the due in the room. With `carry`, this device is the
-one asked to carry it out: it checks what backs the due and makes one
-commit for it, with the due's id in `commit`'s `dues`. One commit may
-carry out several dues. Or it answers `due_refused` (`room`, `id`,
-`reason`): `bad_backing` when what backs it does not check out,
-`not_in_group`, `too_old`, or `not_yet` for a refresh too soon or rules
-it has not fetched. A device not asked keeps the due, to judge the
-commit that carries it out.
+The signed commit AAD includes each distinct source once and binds
+each target admission to its reference and source. Replay provides
+the original proposals to resolve before staging. A repeated reference
+to one Remove is harmless. Missing references, two different proposals
+for one leaf and every Add are refused. A batch covers at most 64 leaves.
+Later targets stay held until resolved or verifiably canceled.
 
-While someone talks, the server asks nobody to carry a due, and holds
-the commit of a device that joins with the GroupInfo, so that no change
-lands in the voice message. It lets them through when the voice message
-ends, or once it has gone on for the room's talk time limit, whichever
-comes first, the joins in the order they came. A server
-that does not hold them only costs the listeners audio, which keeping
-past epochs for a while covers (see
-[Voice messages](encryption.md#voice-messages)).
-
-What a `due` says, and what backs a removal it calls for:
-
-| Due | What backs it | What comes out |
-|-----|---------------|----------------|
-| `guest_ended` (`account`, `accept`) | What the guest signed to join | The guest's devices that joined with it, once the pass is over by the device's own clock |
-| `banned` (`version`) | The channel's signed rules at that version | The devices of the accounts the rules ban |
-| `rules` | Nothing comes out | A device fetches the newest rules and staff list before it acts on any later due |
-| `kicked` (`action`) | A `SignedChannelAction` of kind `kick` by one of the channel's staff above the account | The account's devices that were in the group at the action's epoch |
-| `devices` (`address`, `list`) | The account's own signed list of its devices, under the identity key the member holds for it | Its devices that are not on the list, and its places under an older key after a change of keys |
-| `left` (`leave`) | A `SignedLeave`, by the leaving device's own key | That device's place |
-| `closed` (`closure`) | A `ServerAccountClosure`, by the server of the account's own domain | The account's devices |
-| `idle` (`days`) | The committer's own record of how long each place's keys stayed unchanged, at least 30 days | Places idle that long |
-| `refresh` | Nothing comes out | The carrier updates its own keys, no more than once in 4 hours |
-| `history` (`address`, `device`, `epoch`, `key`, `keep`) | Nothing comes out, and no commit carries it | The carrier hands the joiner the keys of the history the channel's rules allow, in `history_bundle` (see [History for newcomers](encryption.md#history-for-newcomers)) |
-
-One more backing has no due: `refused`. In an invite-only channel, a
-device takes out a place whose join it turned down: a join with no
-ticket, with a ticket that does not check out, on a guest pass whose
-time is over, on a ticket made before a kick of the account, or of a
-device not on its account's newest list. No server is asked. Each
-member counts the removal as called for only if it turned down the
-same join itself, by its own record of the join.
-
-For `idle`, the carrier takes out only places it has itself seen with
-unchanged keys for `days`: a device that came into the group later
-takes out nobody. Another member counts the removal as not called for
-only if it saw that place come in or change its keys within `days`. A
-place that was there when it came in, unchanged since, it has no word
-of, and does not count against the carrier.
-
-A commit carries the backing of each place it takes out in its
-authenticated data, as a `CommitBacking`, which the committer signs
-with the commit. Every member checks each removal by it. A server can
-hold a change back or send it late: it can always keep a room from
-working. It cannot take anyone out of a group, or keep a device in,
-against what the members' own devices check.
-
-A `SignedChannelAction` is bound to the room, the group's id and the
-epoch the signer's device was at, under the label `channel action`. A
-`SignedLeave` names the room, the group and the device's place, under
-the label `leave`. A `ServerAccountClosure` is signed with one of the
-server keys the server publishes, and sends in `welcome`'s
-`server_keys`; it holds only for an account on that server's own
-domain. A server puts the closure in the account's `directory_entry`
-too, as `closed`.
+The signed authority and membership checks for bans, kicks, delistings,
+departures, guest expiry, account closure, idle devices and refused
+joins apply on replay too. See [Who may take whom out](encryption.md#who-may-take-whom-out).
+Room-key refresh, rules fetch and history delivery remain separate
+tasks. A refresh renews the actor's own keys, at most once in four
+hours. An authorized history transfer uses a separate handoff key.
 
 ### Reports
 
@@ -1030,17 +974,12 @@ The server keeps `accept` and the ticket's record with the membership.
 `opened` carries both for such an account, at every open: `ticket`,
 the record, with the ticket's `hash` and `key`, its terms, `by` (the
 maker's address), `made` and the maker's `signature`, and `accept`.
-The device
-puts both into every change that brings it into the encrypted group,
-as that change's authenticated data: JSON,
-`{"ticket":{...},"accept":{...}}`, at most 2,048 bytes, under the
-device's own signature and sealed with the room's key like the rest of
-the change. No server reads it, and no server can take it out: the
-change does not check out without it. The server also sends `accept`
-along with every change such an account's devices make to the group:
-`committed` has `accept`, and so has each of the `commits` in `state`.
-A device keeps it to know who joined to listen only. It does not need
-it to judge the join.
+The device seals the exact signed invitation note (at most 2,048
+bytes before padding) with the room key before putting it into the
+public self-join's authenticated data. Members require a separate
+room-sealed copy of that same commit and verify both on replay.
+They independently check the admission and any listener restrictions.
+The host enforces access from the separate request.
 
 In a room that a channel moved to, the ticket a device shows is the
 one the move carried. The Admin whose device moves a channel to an
