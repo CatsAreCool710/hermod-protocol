@@ -1541,6 +1541,13 @@ The private receipt binds the approval digest and travels with the
 approval for independent verification. Public restarts retain their
 room id and carry no approval.
 
+Return the requester's signed continuing place with the frozen state.
+An accepted private invitation can outlast the last device in the tree.
+Bind its original room, issuer, account lifetime and signed acceptance
+by digest. Both parties verify the original evidence independently.
+The review carries this same signed place. A public channel refuses an
+invitation basis. Recover the winning receipt by exact attempt.
+
 ## Staff decisions
 
 `PublicChannelAction` can suppress or restore discovery, lock or unlock

@@ -159,6 +159,9 @@ impl Signed<Head> {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Basis {
+    Invitation {
+        proof: Digest,
+    },
     Admission {
         place: Admission,
         head: Digest,
@@ -179,6 +182,37 @@ pub struct Place {
     pub listener: bool,
     pub guest_until: Option<i64>,
 }
+impl Basis {
+    /// The account can keep its place after its last device leaves the
+    /// tree. Establish the issuer's authority in the original room first.
+    pub fn invitation(
+        room: &str,
+        account: &Account,
+        issuer: &[u8],
+        ticket: &crate::TicketRecord,
+        accepted: &crate::JoinAccept,
+    ) -> Option<Self> {
+        (crate::same_address(&accepted.address, &account.address)
+            && accepted.holds(room, &account.identity)
+            && ticket.holds(room, issuer)
+            && ticket.taken_with(room, accepted))
+        .then(|| Self::Invitation {
+            proof: Digest::of(
+                "private continuing place",
+                &[
+                    room.as_bytes(),
+                    issuer,
+                    &ticket.signature,
+                    &account.identity,
+                    &account.incarnation.0,
+                    &accepted.signature,
+                    &accepted.proof,
+                ],
+            ),
+        })
+    }
+}
+
 impl Sealed for Place {}
 impl Statement for Place {
     const PURPOSE: &'static str = "channel place";
@@ -191,6 +225,7 @@ impl Signed<Place> {
     pub fn confirms(&self, expected: &Place, issuer: &[u8; 32]) -> bool {
         self.open(issuer).as_ref() == Some(expected)
             && match &expected.basis {
+                Basis::Invitation { .. } => expected.authority.private,
                 Basis::Admission { place, .. } => {
                     place.account == expected.account && place.group.valid()
                 }
@@ -283,6 +318,7 @@ impl Coverage {
             && current.account == device.account
             && current.guest_until.is_none_or(|expiry| now < expiry)
             && match &current.basis {
+                Basis::Invitation { .. } => authority.private,
                 Basis::Admission { place, .. } => place.account == device.account,
                 Basis::Owner { assignment, .. } => {
                     device.account.at_home(&authority.channel.host)

@@ -119,6 +119,22 @@ async fn private_restart(starter: &str, holder: &str) {
         policy: Some(rules_hash(&policy)),
         transition: None,
     };
+    let ticket = hermod_proto::JoinTicket::random();
+    let issued = ana.sign_ticket(
+        &old_key.id(),
+        holder,
+        (&ticket.hash(), &ticket.key()),
+        &hermod_proto::TicketTerms {
+            label: Some("evening guest".into()),
+            ..Default::default()
+        },
+        1,
+    );
+    let accepted = secret.sign_join_accept(&old_key.id(), starter, &ticket, 0, false, 2);
+    let invitation =
+        |room: &str, issuer: &[u8]| Basis::invitation(room, account, issuer, &issued, &accepted);
+    assert!(invitation(&RoomKey::random().id(), &ana.identity_key()).is_none());
+    assert!(invitation(&old_key.id(), &admin.identity_key()).is_none());
     let place = Place {
         account: account.clone(),
         authority: authority.clone(),
@@ -130,15 +146,16 @@ async fn private_restart(starter: &str, holder: &str) {
                 acceptance: Digest([7; 32]),
             }
         } else {
-            Basis::Admission {
-                place: old_place.clone(),
-                head: hub.head.as_ref().unwrap().0.digest(),
-                acceptance: Digest([7; 32]),
-            }
+            invitation(&old_key.id(), &ana.identity_key()).unwrap()
         },
     };
-    let owner = Signed::sign(&place, &old.device_key).unwrap();
-    let issuer = old_place.device_key;
+    assert!(
+        !serde_json::to_string(&place)
+            .unwrap()
+            .contains("evening guest")
+    );
+    let owner = Signed::sign(&place, &server).unwrap();
+    let issuer = server.verifying_key().to_bytes();
     let right = Right {
         place: &place,
         signed: &owner,

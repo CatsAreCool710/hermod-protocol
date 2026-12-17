@@ -130,6 +130,8 @@ gets no new room key.
 The host can tell when the private channel Owner approves the prepared
 restart. The signed decision binds existing authority and the fresh
 room id. It contains neither a room key nor invitation labels.
+The continuing-place proof refers to the original ticket and
+acceptance by digest. It does not publish either record.
 
 ## Restart recipients
 

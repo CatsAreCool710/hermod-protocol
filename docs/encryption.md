@@ -303,6 +303,9 @@ the channel Owner's independent approval agree with that exact draft.
 Check both signatures and the unchanged policy before requesting,
 issuing or accepting a restart key. The old room cannot release this
 wait. A delayed approval never resumes microphone capture.
+An original signed invitation and acceptance can prove a continuing
+private place even when the account has no current leaf. Verify both
+against their original room and recheck the current restrictions.
 
 Use a fresh device-signed `RestartKeyRequest` with an independent HPKE
 recipient key, a challenge, the channel, new group and receipt digest.

@@ -136,6 +136,13 @@ fn a_new_phone_can_replace_a_delisted_phone_but_cannot_evade_an_account_ban() {
     assert!(!covered.allows(&authority, &new, &member, 100));
     member.listener = false;
     assert!(!accepted.confirms(&member, &key(9).verifying_key().to_bytes()));
+    member.guest_until = None;
+    member.basis = Basis::Invitation { proof: digest(3) };
+    assert!(covered.allows(&authority, &new, &member, 100));
+    member.authority.private = false;
+    let public = Signed::sign(&member, &key(9)).unwrap();
+    assert!(!public.confirms(&member, &key(9).verifying_key().to_bytes()));
+    assert!(!covered.allows(&member.authority, &new, &member, 100));
 }
 
 #[test]

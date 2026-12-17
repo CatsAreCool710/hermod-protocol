@@ -239,6 +239,9 @@ pub enum Request {
     RestartReview {
         position: Position,
     },
+    RestartResult {
+        attempt: Attempt,
+    },
     ApproveRestart {
         approval: crate::restart::approval::Approval,
     },
@@ -337,6 +340,7 @@ pub enum Event {
     },
     RestartState {
         state: Signed<RestartState>,
+        place: Signed<crate::restart::Place>,
     },
     WaitingForOwner {
         position: Position,
@@ -346,6 +350,7 @@ pub enum Event {
         request: Signed<StartOver>,
         head: Signed<Head>,
         starter: crate::restart::Device,
+        place: Signed<crate::restart::Place>,
     },
     Restarted {
         receipt: Signed<Restarted>,
@@ -443,6 +448,7 @@ pub enum Forwarded {
     },
     Restart {
         receipt: Signed<Restarted>,
+        approval: Option<crate::restart::approval::Approval>,
     },
     Notice {
         account: Account,
