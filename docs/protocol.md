@@ -1542,6 +1542,18 @@ again when reading the queue. In a removal commit compare distinct
 resolved references, reject another reference targeting an already
 covered leaf and reject removal of the committing member.
 
+## Checking staged commits
+
+Both validators check the exact group, epoch, suite and installed sender,
+every occupied credential and the acting device before accepting a
+staged commit. Require a new encryption key on the path. A renewal or
+first update has no proposals. An adoption or rotation has one inline
+member settings proposal. An external join has one ExternalInit and
+may replace only that device’s exact existing credential and signer.
+A removal must pass the distinct-reference and backing checks. Reject
+all Adds, including an Add already in storage. A missing proposal must
+be fetched before staging.
+
 ## Versioning
 
 `PROTOCOL_VERSION` goes up whenever the wire format changes

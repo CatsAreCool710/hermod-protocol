@@ -12,6 +12,9 @@ Start each server with an empty database and log in again from each app, so that
 
 ### Versions and connections
 
+- Check public group bindings, fresh paths and every staged proposal on
+  both sides, including a member being removed.
+
 - Share OpenMLS credential and proposal checks and the SQLite provider
   between the public observer and members.
 

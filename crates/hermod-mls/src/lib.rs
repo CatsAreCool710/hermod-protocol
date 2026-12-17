@@ -2,6 +2,7 @@
 //! neither creates member secrets nor holds a proposal signing key.
 
 pub mod intake;
+pub mod policy;
 pub mod storage;
 
 use hermod_proto::binding::Membership;

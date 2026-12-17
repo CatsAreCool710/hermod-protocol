@@ -359,6 +359,14 @@ Members and the observer check the same BasicCredential, device
 certificate and possession of the room membership signer. A valid
 signature does not establish directory continuity or room authority.
 
+### Separating a bad shape from a disputed removal
+
+A forbidden proposal or bad path prevents a merge. When proof is disputed
+for an otherwise valid removal, preserve the exact pre-change admissions
+and signed commit for review. Only the observer and a local carrier can
+prevent acceptance before publication. A receiver records the discrepancy
+and follows the structurally valid transition.
+
 ### Who may take whom out
 
 MLS lets any member propose and commit a removal. Hermod limits what
