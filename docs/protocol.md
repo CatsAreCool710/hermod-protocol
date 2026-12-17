@@ -1921,6 +1921,17 @@ and epoch may submit adoption. Preserve unknown arrival times and
 verify every credential against trusted account records. A verified
 open keeps the room past the 30-day deadline.
 
+Use an ordinary binding to read the frozen position. That binding
+cannot stop retirement. For an existing open, sign a fresh challenge
+with both keys over the old MLS group, generation, leaf and local
+epoch, plus the cutover time and frozen epoch. Use the confirmed
+signer loaded from the device's OpenMLS store. No other device's
+directory lookup is needed for this step. Never claim an unanswered
+change. Check access and the account lifetime at cutover. Count
+the open only when both proof and room access have succeeded, in
+either order. A stale claim can keep the room open but cannot supply
+the starting tree. Adoption requires an exact current claim.
+
 ### Public commit rejection
 
 A pathless Add is still an Add. Both validators reject it before

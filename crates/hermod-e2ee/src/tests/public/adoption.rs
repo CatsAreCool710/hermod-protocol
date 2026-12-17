@@ -58,6 +58,45 @@ async fn adopt(kim: &mut Device, other: &Device, members: usize) -> Hub {
     };
     let mut stale = frozen.clone();
     stale.epoch += 1;
+    let pending = hermod_proto::binding::Pending::issue(
+        "example.org".into(),
+        "example.org".into(),
+        maker.clone(),
+        room(),
+        Id::fresh(),
+        now,
+    )
+    .unwrap();
+    let list = kim.secret().unwrap().sign_device_list(
+        &maker.address,
+        1,
+        vec![hermod_proto::keys::DeviceEntry {
+            device: kim.id().into(),
+            key: kim.device_key(),
+        }],
+    );
+    let ch = pending.challenge().clone();
+    assert!(
+        first
+            .proof(kim, "example.org", &ch, &list)
+            .unwrap()
+            .binding
+            .opening
+            .is_none()
+    );
+    let proof = kim
+        .adoption_proof(&stale, "example.org", &ch, &list)
+        .unwrap();
+    let claim = proof.binding.opening.as_ref().unwrap();
+    assert!(claim.matches(&stale));
+    assert!(!claim.matches(&frozen));
+    assert_eq!(claim.epoch, epoch);
+    assert_eq!(claim.group, binding);
+    assert_eq!(
+        proof.binding.membership_key.as_slice(),
+        first.signer.public()
+    );
+    assert!(pending.accept(proof, &list, now).is_some());
     let resolve = |m: &crate::Member| {
         Some(if m.address == maker.address {
             maker.clone()
@@ -116,6 +155,10 @@ async fn adopt(kim: &mut Device, other: &Device, members: usize) -> Hub {
     assert_eq!(hub.at.epoch, epoch + 1);
     assert!(!kim.is_ready(&room()));
     assert!(kim.candidate(&frozen, resolve).is_err());
+    assert!(
+        kim.adoption_proof(&stale, "example.org", &ch, &list)
+            .is_err()
+    );
     hub
 }
 

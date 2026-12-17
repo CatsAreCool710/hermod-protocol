@@ -107,8 +107,20 @@ impl Enrollment {
         challenge: &Challenge,
         current: &SignedDeviceList,
     ) -> Result<Proof> {
+        self.prove(device, hub, challenge, current, None)
+    }
+
+    pub(crate) fn prove(
+        &self,
+        device: &Device,
+        hub: &str,
+        challenge: &Challenge,
+        current: &SignedDeviceList,
+        opening: Option<hermod_proto::binding::Opening>,
+    ) -> Result<Proof> {
         let b = Binding {
             challenge: challenge.clone(),
+            opening,
             membership: serde_json::from_slice(self.credential.credential.serialized_content())?,
             membership_key: self.signer.public().try_into()?,
             list_version: current

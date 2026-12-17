@@ -152,6 +152,13 @@ all admission pages for that snapshot with the occupied OpenMLS leaves.
 A page alone gives no right to join or receive history. Regular
 changes do not upload another tree.
 
+An existing device signs its opening claim with its certified key
+and its previous MLS membership signer. The host can check possession
+and independent admission records. It cannot read the old sealed
+tree to prove when the signer entered it. Where no roster exists,
+an authorized claimant can delay retirement. Members still check
+continuity against their own saved state before accepting adoption.
+
 ## What a device does
 
 A member verifies the old head and proposals, stages the commit, checks

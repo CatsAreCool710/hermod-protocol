@@ -3,7 +3,11 @@
 
 use super::*;
 use crate::{Member, Storage};
-use hermod_proto::{binding::Account, wire::Adoption};
+use hermod_proto::{
+    binding::{Account, Challenge, Opening},
+    keys::SignedDeviceList,
+    wire::Adoption,
+};
 
 pub struct Candidate {
     pub epoch: u64,
@@ -12,6 +16,64 @@ pub struct Candidate {
 }
 
 impl Device {
+    /// An existing device can prove its own place before it has resolved
+    /// the other accounts in a stale tree. Never mint a new signer here.
+    pub fn adoption_proof(
+        &mut self,
+        frozen: &Adoption,
+        hub: &str,
+        challenge: &Challenge,
+        current: &SignedDeviceList,
+    ) -> Result<Proof> {
+        let room = &frozen.room;
+        ensure!(
+            challenge.room == *room && challenge.hub == hub,
+            "wrong room or host"
+        );
+        self.hold_output(room);
+        ensure!(!waiting(&mut self.conn, room), "unresolved former change");
+        let id = current_group_id(&mut self.conn, room).context("missing earlier group")?;
+        let mls = MlsGroup::load(&Storage::new(&mut self.conn), &id)?
+            .context("missing active membership")?;
+        let opening = Opening {
+            group: Group {
+                room: room.clone(),
+                generation: frozen.generation,
+                group: id.as_slice().to_vec(),
+            },
+            epoch: mls.epoch().as_u64(),
+            leaf: mls.own_leaf_index().u32(),
+            cutover: frozen.cutover,
+            frozen_epoch: frozen.epoch,
+        };
+        ensure!(
+            opening.matches(frozen)
+                && mls.is_active()
+                && mls.pending_commit().is_none()
+                && mls
+                    .public_group()
+                    .group_context()
+                    .extensions()
+                    .iter()
+                    .next()
+                    .is_none(),
+            "not a confirmed earlier state"
+        );
+        let leaf = mls.own_leaf_node().context("missing local membership")?;
+        let actor = Admission {
+            group: opening.group.clone(),
+            leaf: opening.leaf,
+            admitted: None,
+            account: challenge.account.clone(),
+            device: self.id.clone(),
+            device_key: self.device_key().as_slice().try_into()?,
+            membership_key: leaf.signature_key().as_slice().try_into()?,
+        };
+        self.retain_admission(&actor)?;
+        self.retained(&actor)?
+            .prove(self, hub, challenge, current, Some(opening))
+    }
+
     /// Resolve each existing credential against trusted account history.
     /// A missing arrival epoch stays unknown. A signature-key refresh
     /// does not supply an earlier arrival time.
