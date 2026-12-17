@@ -5,7 +5,7 @@
 use crate::{
     binding::{Account, Attempt, Authorization, Challenge, Id, Operation, Proof, Session},
     control::{
-        AccountStanding, Origin, OwnerChange, OwnershipDecision,
+        AccountStanding, Origin, OwnerChange,
         settlement::*,
         transfer::{ContinueRoster, TransferComplete},
     },
@@ -324,14 +324,7 @@ impl Adoption {
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "message", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Forwarded {
-    Registration {
-        registration: Registration,
-    },
     Standing {
-        event: Signed<AccountStanding>,
-    },
-    Ownership {
-        decision: Signed<OwnershipDecision>,
         event: Signed<AccountStanding>,
     },
     Devices {
@@ -358,9 +351,7 @@ pub enum Forwarded {
 impl Forwarded {
     pub fn purpose(&self) -> Purpose {
         match self {
-            Self::Registration { .. } => Purpose::Registration,
             Self::Standing { .. } => Purpose::Standing,
-            Self::Ownership { .. } => Purpose::Ownership,
             Self::Devices { .. } => Purpose::Devices,
             Self::Closure { .. } => Purpose::Closure,
             Self::Case { .. } => Purpose::Case,

@@ -74,6 +74,7 @@ Start each server with an empty database and log in again from each app, so that
 
 - Bind recovery to a member-signed head, exact coverage and a fresh group.
 
+- Require local Owners and one Owner per private channel. Check current membership and consent for a private handoff or succession. Remote moderators keep their role.
 - Keep bans and other roles intact through ownership changes.
 
 - Verify the hosting server's current MLS proposer against its key log.

@@ -1307,6 +1307,16 @@ the record's purpose and length-delimited bytes. A change binds its
 operation, acting account, uninterrupted assignment, channel creation,
 host, control revision and roster, rules and predecessor proof digests.
 A new holding gets a new assignment even for a returning Owner.
+Bind private or public visibility to this head. Owners have accounts at
+the channel host. Public channels may have several Owners. A private
+channel has exactly one. Moderators may be remote. Check every roster
+against the host and visibility, including creation and a change of key.
+A plain roster edit cannot substitute for a signed transfer.
+For private channels independently check the incoming account still
+holds a place in this channel at offer, acceptance and execution.
+A contact, old account lifetime or place elsewhere gives no right.
+Leaving the channel or server lapses the offer and triggers a durable
+`SuccessorLapsed` notice to the Owner. Rejoining cannot revive it.
 An offer to become a successor confers no rights. Accept the exact
 grant and keep its receipt. Cancellation, withdrawal or loss of place
 invalidates it. A transfer now needs its own separate acceptance.
@@ -1316,17 +1326,16 @@ generation and effective time against the historical key. Ask for
 missing sequence numbers before releasing a hold. Disable and
 suspension keep ownership in place. Resumption matches the original
 hold. Only final closure permits a disposition. Verify the home's
-instruction for this host, event, registration, revision and current
+signed local disposition for this head, event, assignment and current
 grant. Remove the closed Owner. Keep the other Owners, or apply the
 last Owner's valid, accepted successor. With no successor, delete a
 sole Owner's channel. Unknown eligibility waits for evidence.
 
 ### Settlement and delivery
 
-The home registers an opaque assignment before a host activates
-ownership. Pending reservations stay unsettled until the host confirms
-activation or cancellation. Reconcile with known hosts before allowing
-deletion. Show the account holder up to 32 assignments per page.
+The host indexes its own accounts only. Ownership never travels over
+a federation link. A remote moderator creates no obligation. Show the
+account holder up to 32 local assignments per page.
 Reject mixed snapshots and repeat the lookup when a revision changes.
 Resolve private titles from the account holder's own device.
 
@@ -1334,7 +1343,7 @@ Freeze new grants for the final check. Require fresh authentication
 and a signed confirmation over the plan, subject, revision, snapshot,
 challenge and request id. Check the complete sorted assignment index
 in the closing transaction. Each row must have a verified settlement
-receipt. A host outage, new holding, unconfirmed transfer, uncertainty
+receipt. A new holding, unconfirmed transfer, uncertainty
 or stale confirmation prevents deletion. Keep completed actions when
 canceling. A repeat request uses the original result.
 
@@ -1407,7 +1416,7 @@ the key actually installed at the relevant epoch.
 Owner’s signed next roster and the incoming Owner’s signed copy of
 the existing policy under the next index. Check the hash, predecessor,
 origin and every role. Only the accepted change may occur. Keep policy
-version, bans and all other terms. Verify registration and current
+version, bans and all other terms. Verify the local assignment and current
 eligibility before installing the pair together.
 
 After a final closure, retain the original signed roster and rules with

@@ -141,7 +141,9 @@ impl Signed<Place> {
                     place.account == expected.account && place.group.valid()
                 }
                 Basis::Owner { assignment, .. } => {
-                    assignment.owner == expected.account && expected.guest_until.is_none()
+                    expected.account.at_home(&expected.authority.channel.host)
+                        && assignment.owner == expected.account
+                        && expected.guest_until.is_none()
                 }
             }
     }
@@ -229,9 +231,12 @@ impl Coverage {
             && match &current.basis {
                 Basis::Admission { place, .. } => place.account == device.account,
                 Basis::Owner { assignment, .. } => {
-                    assignment.owner == device.account && current.guest_until.is_none()
+                    device.account.at_home(&authority.channel.host)
+                        && assignment.owner == device.account
+                        && current.guest_until.is_none()
                 }
             }
+            && current.authority.private == authority.private
             && current.authority.channel == authority.channel
             && current.authority.revision <= authority.revision
             && authority.revision == self.position.control_revision

@@ -25,6 +25,7 @@ fn account(a: &Account) -> bool {
 #[serde(deny_unknown_fields)]
 pub struct Authority {
     pub channel: Channel,
+    pub private: bool,
     pub revision: u64,
     pub roster: Digest,
     pub policy: Option<Digest>,
@@ -35,7 +36,34 @@ pub fn rules_hash(r: &SignedPolicy) -> Digest {
     Digest::of("channel signed rules", &[&r.policy, &r.by, &r.signature])
 }
 
+/// Apply to an authenticated roster using the host and visibility from
+/// the channel record. An unsigned public directory entry has no roster.
+pub fn valid_owners(admins: &[Admin], host: &str, private: bool) -> bool {
+    let mut count = 0;
+    for a in admins.iter().filter(|a| a.level == Level::Owner) {
+        if a.key.len() != 32 || crate::account_of_server(&a.address, host).is_none() {
+            return false;
+        }
+        count += 1;
+    }
+    domain(host) && count > 0 && (!private || count == 1)
+}
+
+/// Resolve independently from the current admission and account lifetime.
+/// Never deserialize an assertion of membership from the parties.
+#[derive(Clone, Copy)]
+pub struct CurrentMember<'a> {
+    pub channel: &'a Channel,
+    pub account: &'a Account,
+}
+
 impl Authority {
+    pub fn eligible(&self, candidate: &Account, member: Option<CurrentMember<'_>>) -> bool {
+        candidate.at_home(&self.channel.host)
+            && (!self.private
+                || member.is_some_and(|m| m.channel == &self.channel && m.account == candidate))
+    }
+
     pub fn binds(&self, roster: &SignedRoster, rules: Option<&SignedPolicy>) -> bool {
         domain(&self.channel.host)
             && self.roster == Digest(roster.hash())
@@ -49,7 +77,7 @@ impl Authority {
 #[serde(deny_unknown_fields)]
 pub struct Assignment {
     pub owner: Account,
-    pub registration: Id,
+    pub holding: Id,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -128,8 +156,8 @@ impl Signed<OwnerChange> {
         assignment: &Assignment,
     ) -> Option<OwnerChange> {
         let statement = self.open(&actor.identity)?;
-        if !account(actor)
-            || !account(&assignment.owner)
+        if !actor.at_home(&expected.channel.host)
+            || !assignment.owner.at_home(&expected.channel.host)
             || !domain(&expected.channel.host)
             || statement.assignment != *assignment
             || statement.actor != *actor
@@ -139,19 +167,22 @@ impl Signed<OwnerChange> {
         }
         let owner = actor == &assignment.owner;
         let other = |a: &Account| {
-            account(a)
+            a.at_home(&expected.channel.host)
                 && a.address != assignment.owner.address
                 && a.identity != assignment.owner.identity
         };
         let valid = match &statement.change {
-            Change::SuccessorOffer { candidate }
-            | Change::HandoverOffer { candidate, .. }
-            | Change::PromoteOwner { candidate, .. } => owner && other(candidate),
-            Change::SuccessorReply { .. }
-            | Change::HandoverReply { .. }
-            | Change::AcceptPromotion { .. } => other(actor),
+            Change::SuccessorOffer { candidate } | Change::HandoverOffer { candidate, .. } => {
+                owner && other(candidate)
+            }
+            Change::PromoteOwner { candidate, .. } => {
+                !expected.private && owner && other(candidate)
+            }
+            Change::SuccessorReply { .. } | Change::HandoverReply { .. } => other(actor),
+            Change::AcceptPromotion { .. } => !expected.private && other(actor),
             Change::LeaveWithOwners { remaining } => {
                 owner
+                    && !expected.private
                     && !remaining.is_empty()
                     && remaining.len() < MAX_ADMINS
                     && remaining.iter().all(other)
@@ -205,8 +236,13 @@ impl Consent {
         candidate: &Account,
         offer_head: &Authority,
         reply_head: &Authority,
+        member: Option<CurrentMember<'_>>,
     ) -> Option<Accepted> {
-        if offer_head.channel != reply_head.channel || offer_head.revision > reply_head.revision {
+        if !reply_head.eligible(candidate, member)
+            || offer_head.private != reply_head.private
+            || offer_head.channel != reply_head.channel
+            || offer_head.revision > reply_head.revision
+        {
             return None;
         }
         let offer = self
@@ -271,6 +307,7 @@ pub enum Successor<'a> {
     Unknown,
     Designated {
         candidate: &'a Account,
+        member: Option<CurrentMember<'a>>,
         consent: &'a Consent,
         active: Digest,
         offered: &'a Authority,
@@ -292,7 +329,10 @@ pub fn on_closure(
     successor: Successor<'_>,
 ) -> Disposition {
     let assignment = &decision.assignment;
-    if !survivors_known || !admins.iter().any(|a| is_owner(a, &assignment.owner)) {
+    if !survivors_known
+        || !valid_owners(admins, &decision.channel.host, decision.private)
+        || !admins.iter().any(|a| is_owner(a, &assignment.owner))
+    {
         return Disposition::Wait;
     }
     let mut remaining: Vec<_> = admins
@@ -309,6 +349,7 @@ pub fn on_closure(
         Successor::None => Disposition::Wait,
         Successor::Designated {
             candidate,
+            member,
             consent,
             active,
             offered,
@@ -316,9 +357,10 @@ pub fn on_closure(
         } => {
             if decision.grant != Some(active)
                 || active != consent.digest()
+                || offered.private != decision.private
                 || offered.channel != decision.channel
                 || accepted.revision > decision.revision
-                || consent.check(assignment, candidate, offered, accepted)
+                || consent.check(assignment, candidate, offered, accepted, member)
                     != Some(Accepted::Successor)
             {
                 return Disposition::Wait;
@@ -465,15 +507,14 @@ impl Signed<AccountStanding> {
     }
 }
 
-/// Only an opaque registration crosses to the home. No private channel
-/// identity, membership list, rules or successor address travel with it.
+/// The channel host attests which local holding a final closure ends.
+/// Members can verify this disposition against their own channel head.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct OwnershipDecision {
     pub issuer: Issuance,
-    pub destination: String,
-    pub registration: Id,
-    pub revision: u64,
+    pub authority: Authority,
+    pub holding: Id,
     pub event: Digest,
     pub grant: Option<Digest>,
     pub operation: Id,
@@ -487,11 +528,12 @@ impl Statement for OwnershipDecision {
 pub struct FinalClosure {
     assignment: Assignment,
     channel: Channel,
+    private: bool,
     revision: u64,
     grant: Option<Digest>,
 }
 
-/// The current host registration and accepted designation. Resolve this
+/// The current local assignment and accepted designation. Resolve this
 /// under the channel lock, separately from the received instruction.
 pub struct Holding<'a> {
     pub assignment: &'a Assignment,
@@ -512,11 +554,10 @@ impl Signed<OwnershipDecision> {
         let instruction = self.open(&origin.key.key)?;
         if !origin.issued(&instruction.issuer, now)
             || origin.domain != event_origin.domain
-            || instruction.destination != current.head.channel.host
-            || !domain(&instruction.destination)
+            || origin.domain != current.head.channel.host
+            || instruction.authority != *current.head
             || instruction.event != event.digest()
-            || instruction.registration != current.assignment.registration
-            || instruction.revision != current.head.revision
+            || instruction.holding != current.assignment.holding
             || instruction.grant != current.grant
         {
             return None;
@@ -532,6 +573,7 @@ impl Signed<OwnershipDecision> {
         Some(FinalClosure {
             assignment: current.assignment.clone(),
             channel: current.head.channel.clone(),
+            private: current.head.private,
             revision: current.head.revision,
             grant: current.grant,
         })

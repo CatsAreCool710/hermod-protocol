@@ -14,13 +14,14 @@ pub(super) fn person(name: &str, n: u8) -> Account {
 fn owner() -> Assignment {
     Assignment {
         owner: person("kim", 1),
-        registration: Id([3; 16]),
+        holding: Id([3; 16]),
     }
 }
 fn head() -> Authority {
     Authority {
+        private: true,
         channel: Channel {
-            host: "hub.hermod.test".into(),
+            host: "example.org".into(),
             creation: Id([4; 16]),
             origin_hash: Digest::of("origin", &[b"created"]).0,
         },
@@ -101,9 +102,8 @@ fn closed(standing: Standing, grant: Option<Digest>) -> Option<FinalClosure> {
     let event = Signed::sign(&event(standing, 1), &key(7)).unwrap();
     let instruction = OwnershipDecision {
         issuer: issuer(),
-        destination: head().channel.host,
-        registration: owner().registration,
-        revision: head().revision,
+        authority: head(),
+        holding: owner().holding,
         event: event.digest(),
         grant,
         operation: Id::fresh(),
@@ -131,7 +131,31 @@ fn closed(standing: Standing, grant: Option<Digest>) -> Option<FinalClosure> {
 fn succession_requires_two_matching_signatures_and_the_current_assignment() {
     let candidate = person("sam", 2);
     let ok = consent(Reply::Accept);
-    let check = |c: &Consent| c.check(&owner(), &candidate, &head(), &head());
+    let channel = head().channel;
+    let member = Some(CurrentMember {
+        channel: &channel,
+        account: &candidate,
+    });
+    let check = |c: &Consent| c.check(&owner(), &candidate, &head(), &head(), member);
+    assert!(
+        ok.check(&owner(), &candidate, &head(), &head(), None)
+            .is_none()
+    );
+    let mut wrong = channel.clone();
+    wrong.creation = Id::fresh();
+    assert!(
+        ok.check(
+            &owner(),
+            &candidate,
+            &head(),
+            &head(),
+            Some(CurrentMember {
+                channel: &wrong,
+                account: &candidate
+            })
+        )
+        .is_none()
+    );
     assert_eq!(check(&ok), Some(Accepted::Successor));
     assert_eq!(check(&consent(Reply::Decline)), None);
     assert_eq!(check(&consent(Reply::Withdraw)), None);
@@ -152,17 +176,32 @@ fn succession_requires_two_matching_signatures_and_the_current_assignment() {
             .is_none()
     );
     let mut reassigned = owner();
-    reassigned.registration = Id::fresh();
+    reassigned.holding = Id::fresh();
     assert!(
-        ok.check(&reassigned, &candidate, &head(), &head())
+        ok.check(&reassigned, &candidate, &head(), &head(), member)
             .is_none()
     );
     let mut other = head();
     other.channel.creation = Id::fresh();
-    assert!(ok.check(&owner(), &candidate, &head(), &other).is_none());
+    assert!(
+        ok.check(&owner(), &candidate, &head(), &other, member)
+            .is_none()
+    );
     let mut recycled = candidate.clone();
     recycled.incarnation = Id::fresh();
-    assert!(ok.check(&owner(), &recycled, &head(), &head()).is_none());
+    assert!(
+        ok.check(
+            &owner(),
+            &recycled,
+            &head(),
+            &head(),
+            Some(CurrentMember {
+                channel: &channel,
+                account: &recycled
+            })
+        )
+        .is_none()
+    );
     let mut transfer = ok.clone();
     transfer.reply = decision(
         candidate.clone(),
@@ -200,6 +239,10 @@ fn closing_an_owner_preserves_coowners_then_uses_only_the_last_owners_successor(
     let candidate = person("sam", 2);
     let expected = head();
     let choice = || Successor::Designated {
+        member: Some(CurrentMember {
+            channel: &expected.channel,
+            account: &candidate,
+        }),
         candidate: &candidate,
         consent: &c,
         active: c.digest(),
@@ -234,6 +277,14 @@ fn closing_an_owner_preserves_coowners_then_uses_only_the_last_owners_successor(
     admins.push(roster(person("rae", 3), Level::Owner));
     assert_eq!(
         on_closure(&final_event, &admins, true, choice()),
+        Disposition::Wait
+    );
+    let public = FinalClosure {
+        private: false,
+        ..final_event
+    };
+    assert_eq!(
+        on_closure(&public, &admins, true, Successor::None),
         Disposition::Continue(admins[1..].to_vec())
     );
 }
@@ -374,7 +425,7 @@ fn deletion_is_fenced_by_the_complete_settled_index_and_fresh_step_up() {
     use super::settlement::*;
     let challenge = Id::fresh();
     let mut row = OwnedChannel {
-        registration: owner().registration,
+        holding: owner().holding,
         host: head().channel.host,
         revision: 5,
         public_name: None,
@@ -425,7 +476,6 @@ fn deletion_is_fenced_by_the_complete_settled_index_and_fresh_step_up() {
     for state in [
         AssignmentState::Pending,
         AssignmentState::Active,
-        AssignmentState::Offline,
         AssignmentState::AwaitingConsent,
         AssignmentState::Unknown,
         AssignmentState::Disputed,
@@ -451,9 +501,9 @@ fn deletion_is_fenced_by_the_complete_settled_index_and_fresh_step_up() {
         rows: vec![row],
         total: 2,
     };
-    assert_eq!(page.next(&query).unwrap().unwrap().offset, 1);
+    assert_eq!(page.next(&query, "example.org").unwrap().unwrap().offset, 1);
     page.query.snapshot = Digest([0; 32]);
-    assert!(page.next(&query).is_err());
+    assert!(page.next(&query, "example.org").is_err());
 }
 
 #[test]
@@ -544,7 +594,7 @@ fn even_a_willing_pair_cannot_edit_rules_or_staff_during_a_handover() {
         roster: 2,
         ..original
     };
-    for change in 0..5 {
+    for change in 0..6 {
         let mut next = new.clone();
         let mut r = carried.clone();
         match change {
@@ -575,7 +625,11 @@ fn even_a_willing_pair_cannot_edit_rules_or_staff_during_a_handover() {
             &head,
             Change::HandoverReply {
                 offer: offer.digest(),
-                answer: Reply::Accept,
+                answer: if change == 5 {
+                    Reply::Decline
+                } else {
+                    Reply::Accept
+                },
                 carried_rules: next.rules.as_ref().map(rules_hash),
             },
         );
@@ -583,8 +637,17 @@ fn even_a_willing_pair_cannot_edit_rules_or_staff_during_a_handover() {
             consent: Consent { offer, reply },
             next,
         };
+        assert!(!done.valid(&current, &head, &sam, None));
         assert_eq!(
-            done.valid(&current, &head, &sam),
+            done.valid(
+                &current,
+                &head,
+                &sam,
+                Some(CurrentMember {
+                    channel: &head.channel,
+                    account: &sam
+                })
+            ),
             change == 0,
             "change {change}"
         );
@@ -592,7 +655,7 @@ fn even_a_willing_pair_cannot_edit_rules_or_staff_during_a_handover() {
 
     let incoming = Assignment {
         owner: sam.clone(),
-        registration: Id::fresh(),
+        holding: Id::fresh(),
     };
     let mut after = head.clone();
     after.revision += 1;
@@ -625,4 +688,66 @@ fn even_a_willing_pair_cannot_edit_rules_or_staff_during_a_handover() {
         authority: &changed,
         ..now
     }));
+}
+
+#[test]
+fn owners_are_local_even_when_moderators_are_remote() {
+    let mut foreign = person("sam", 2);
+    foreign.address = "sam@hermod.test".into();
+    let mut admins = vec![
+        Admin {
+            key: owner().owner.identity.to_vec(),
+            address: owner().owner.address,
+            level: Level::Owner,
+        },
+        Admin {
+            key: foreign.identity.to_vec(),
+            address: foreign.address.clone(),
+            level: Level::Moderator,
+        },
+    ];
+    assert!(valid_owners(&admins, "example.org", true));
+    admins[1].level = Level::Owner;
+    for private in [false, true] {
+        assert!(!valid_owners(&admins, "example.org", private));
+        let h = Authority { private, ..head() };
+        assert!(!h.eligible(
+            &foreign,
+            Some(CurrentMember {
+                channel: &h.channel,
+                account: &foreign
+            })
+        ));
+        for change in [
+            Change::HandoverOffer {
+                candidate: foreign.clone(),
+                next_roster: Digest([0; 32]),
+            },
+            Change::SuccessorOffer {
+                candidate: foreign.clone(),
+            },
+            Change::PromoteOwner {
+                candidate: foreign.clone(),
+                next_roster: Digest([0; 32]),
+            },
+        ] {
+            let op = OwnerChange {
+                authority: h.clone(),
+                assignment: owner(),
+                actor: owner().owner,
+                operation: Id::fresh(),
+                change,
+            };
+            assert!(
+                Signed::sign(&op, &key(1))
+                    .unwrap()
+                    .decision(&owner().owner, &h, &owner())
+                    .is_none()
+            );
+        }
+    }
+    admins[1].address = person("sam", 2).address;
+    assert!(valid_owners(&admins, "example.org", false));
+    assert!(!valid_owners(&admins, "example.org", true));
+    assert!(!valid_owners(&[], "example.org", true));
 }

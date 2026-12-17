@@ -1,7 +1,6 @@
-//! Signed delivery and account settlement. A home stores only opaque
-//! registrations for its own accounts. Staff views never serialize these.
+//! Signed delivery and local account settlement. Staff never see the index.
 
-use super::{Assignment, Issuance, Origin, domain};
+use super::{Issuance, Origin, domain};
 use crate::{
     binding::{Account, Channel, Id},
     moderation::MAX_ADMINS,
@@ -16,9 +15,7 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Purpose {
-    Registration,
     Standing,
-    Ownership,
     Devices,
     Closure,
     Case,
@@ -84,9 +81,6 @@ pub struct ControlReceipt {
 #[serde(tag = "result", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Receipt {
     Stored,
-    Registered { revision: u64 },
-    Applied { revision: u64 },
-    Released { revision: u64 },
     Conflict { revision: u64 },
 }
 
@@ -116,50 +110,17 @@ impl Signed<ControlReceipt> {
         {
             return None;
         }
-        match (sent.purpose, &reply.result) {
-            (Purpose::Registration, Receipt::Registered { .. } | Receipt::Released { .. })
-            | (Purpose::Ownership, Receipt::Applied { .. })
-            | (
-                Purpose::Devices
-                | Purpose::Closure
-                | Purpose::Standing
-                | Purpose::Case
-                | Purpose::Withdrawal
-                | Purpose::Notice
-                | Purpose::Restart,
-                Receipt::Stored,
-            ) => Some(reply.result),
-            _ => None,
-        }
+        (reply.result == Receipt::Stored).then_some(reply.result)
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Registration {
-    pub host: String,
-    pub assignment: Assignment,
-    pub revision: u64,
-    pub operation: Id,
-    pub action: RegistrationAction,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "phase", rename_all = "snake_case", deny_unknown_fields)]
-pub enum RegistrationAction {
-    Reserve { expires: i64 },
-    Activate { reservation: Digest },
-    Cancel { reservation: Digest },
-    Release { disposition: Digest },
-}
-
 /// A field on a subject-only page. Resolve a private name on the device.
-/// A home's index never requires a private title, roster or room id.
+/// The host derives every assignment from its own local index.
 #[derive(derive_more::Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 #[debug("OwnedChannel(<redacted>)")]
 pub struct OwnedChannel {
-    pub registration: Id,
+    pub holding: Id,
     pub host: String,
     pub revision: u64,
     pub public_name: Option<String>,
@@ -173,10 +134,19 @@ pub enum AssignmentState {
     Pending,
     Active,
     AwaitingConsent,
-    Offline,
     Disputed,
     Unknown,
     Settled { receipt: Digest },
+}
+
+impl OwnedChannel {
+    fn valid(&self, host: &str) -> bool {
+        self.host == host
+            && domain(host)
+            && self.other_owners.len() < MAX_ADMINS
+            && (self.public_name.is_some() || self.other_owners.is_empty())
+            && self.other_owners.iter().all(|a| a.at_home(host))
+    }
 }
 
 pub const PAGE_SIZE: usize = 32;
@@ -197,7 +167,11 @@ pub struct OwnedPage {
 }
 
 impl OwnedPage {
-    pub fn next(&self, expected: &OwnedChannels) -> Result<Option<OwnedChannels>, &'static str> {
+    pub fn next(
+        &self,
+        expected: &OwnedChannels,
+        host: &str,
+    ) -> Result<Option<OwnedChannels>, &'static str> {
         let end = expected
             .offset
             .checked_add(self.rows.len() as u64)
@@ -206,10 +180,7 @@ impl OwnedPage {
             || self.rows.len() > PAGE_SIZE
             || end > self.total
             || (self.rows.is_empty() && end != self.total)
-            || self
-                .rows
-                .iter()
-                .any(|r| !domain(&r.host) || r.other_owners.len() >= MAX_ADMINS)
+            || self.rows.iter().any(|r| !r.valid(host))
         {
             return Err("invalid ownership page");
         }
@@ -244,7 +215,7 @@ impl Statement for DeleteAccount {
     const PURPOSE: &'static str = "final account deletion";
 }
 
-/// Compute from the complete home index in registration order. Public
+/// Compute from the complete home index in holding order. Public
 /// labels and names shown by a device do not enter the home snapshot.
 impl AccountDeletionPlan {
     pub fn from_index(
@@ -254,11 +225,7 @@ impl AccountDeletionPlan {
         reconciled: bool,
         rows: &[OwnedChannel],
     ) -> Option<Self> {
-        if !super::account(&account)
-            || !rows
-                .windows(2)
-                .all(|w| w[0].registration.0 < w[1].registration.0)
-        {
+        if !super::account(&account) || !rows.windows(2).all(|w| w[0].holding.0 < w[1].holding.0) {
             return None;
         }
         let mut snapshot = Digest::of(
@@ -272,15 +239,17 @@ impl AccountDeletionPlan {
             ],
         );
         for row in rows {
-            if !domain(&row.host) {
+            if !account.at_home(&row.host) || !row.valid(&row.host) {
                 return None;
             }
-            let state = serde_json::to_vec(&row.state).ok()?;
+            let state =
+                serde_json::to_vec(&(&row.state, &row.other_owners, row.public_name.is_some()))
+                    .ok()?;
             snapshot = Digest::of(
                 "deletion assignment",
                 &[
                     &snapshot.0,
-                    &row.registration.0,
+                    &row.holding.0,
                     row.host.as_bytes(),
                     &row.revision.to_be_bytes(),
                     &state,
@@ -357,6 +326,9 @@ pub enum ChannelNotice {
         until: Option<i64>,
         reason: MemberReason,
     },
+    SuccessorLapsed {
+        offer: Digest,
+    },
     ChannelEnded {
         generation: u64,
     },
@@ -364,7 +336,6 @@ pub enum ChannelNotice {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum MemberReason {
-    Ownership,
     Rules,
     JoinLimit,
     Suspension,

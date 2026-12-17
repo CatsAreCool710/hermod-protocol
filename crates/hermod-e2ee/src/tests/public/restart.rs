@@ -59,6 +59,7 @@ async fn the_replacement_phone_checks_every_leaf_and_starts_a_fresh_private_grou
     let origin = origin(&key);
     let snapshot = Id::fresh();
     let authority = Authority {
+        private: true,
         channel: hub.channel.clone(),
         revision: hub.at.control_revision,
         roster: Digest([9; 32]),
@@ -73,7 +74,7 @@ async fn the_replacement_phone_checks_every_leaf_and_starts_a_fresh_private_grou
         basis: Basis::Owner {
             assignment: Assignment {
                 owner: account.clone(),
-                registration: Id::fresh(),
+                holding: Id::fresh(),
             },
             acceptance: Digest([7; 32]),
         },

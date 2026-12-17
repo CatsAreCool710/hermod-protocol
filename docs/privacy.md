@@ -20,9 +20,9 @@ authorizes no access to message, voice or history keys.
 ## Ownership records
 
 A host needs the signed grant, candidate, consent and account status
-to check a change of ownership. A home can associate its own account
-with a host, opaque assignment and grant digest. A home instruction
-carries no private channel title, rules or membership list. Retain the
+to check a change of ownership. Ownership is local. Peers do not receive
+an ownership index or reserve accounts. Resolve private titles on the
+member's device. Retain the
 authority needed to verify the current roster. Keep signatures and
 records out of diagnostic output.
 

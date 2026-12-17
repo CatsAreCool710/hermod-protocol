@@ -29,7 +29,15 @@ pub struct Carried {
 
 impl Current<'_> {
     fn carries(&self, next: &Carried, signer: &Account, expected: &[Admin]) -> bool {
-        if !self.authority.binds(self.roster, self.policy)
+        if !super::valid_owners(
+            self.effective,
+            &self.authority.channel.host,
+            self.authority.private,
+        ) || !super::valid_owners(
+            expected,
+            &self.authority.channel.host,
+            self.authority.private,
+        ) || !self.authority.binds(self.roster, self.policy)
             || !self
                 .effective
                 .iter()
@@ -74,10 +82,16 @@ pub struct TransferComplete {
     pub next: Carried,
 }
 impl TransferComplete {
-    /// Caller checks a current eligible incoming place, standing and
-    /// registration with its home. An unexecuted transition first needs
+    /// Supply current local standing and independently verified membership.
+    /// An unexecuted transition first needs
     /// its continuation link, even for a handover to a co-owner.
-    pub fn valid(&self, current: &Current<'_>, offered: &Authority, incoming: &Account) -> bool {
+    pub fn valid(
+        &self,
+        current: &Current<'_>,
+        offered: &Authority,
+        incoming: &Account,
+        member: Option<super::CurrentMember<'_>>,
+    ) -> bool {
         let head = current.authority;
         if head.transition.is_some()
             || offered.roster != head.roster
@@ -85,7 +99,7 @@ impl TransferComplete {
             || offered.transition != head.transition
             || self
                 .consent
-                .check(current.assignment, incoming, offered, head)
+                .check(current.assignment, incoming, offered, head, member)
                 != Some(Accepted::Handover {
                     next_roster: Digest(self.next.roster.hash()),
                     carried_rules: self.next.rules.as_ref().map(rules_hash),

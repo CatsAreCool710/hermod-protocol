@@ -34,7 +34,7 @@ fn leaf(n: u8) -> Admission {
         leaf: n.into(),
         admitted: Some(3),
         account: Account {
-            address: "sam@example.org".into(),
+            address: "sam@hermod.test".into(),
             incarnation: Id([2; 16]),
             identity: key(8).verifying_key().to_bytes(),
         },
@@ -57,6 +57,7 @@ fn place() -> Place {
         listener: true,
         guest_until: None,
         authority: Authority {
+            private: true,
             channel: channel(),
             revision: 4,
             roster: digest(2),
@@ -66,7 +67,7 @@ fn place() -> Place {
         basis: Basis::Owner {
             assignment: Assignment {
                 owner: account,
-                registration: Id::fresh(),
+                holding: Id::fresh(),
             },
             acceptance: digest(8),
         },
@@ -313,6 +314,11 @@ fn a_start_cannot_switch_snapshot_or_revision_or_reuse_the_private_room() {
         evidence: vec![make(Object::RestartEvidence)],
     };
     assert!(state.binds(&anchor, &hub, 51));
+    let foreign = crate::control::Origin {
+        domain: "example.org",
+        ..hub
+    };
+    assert!(!state.binds(&anchor, &foreign, 51));
     let mut bad = state.clone();
     bad.snapshot = Id::fresh();
     assert!(!bad.binds(&anchor, &hub, 51));
