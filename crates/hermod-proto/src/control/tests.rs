@@ -291,3 +291,167 @@ fn status_is_scoped_ordered_and_terminal() {
         Progress::Reject
     );
 }
+
+#[test]
+fn only_the_destination_can_receipt_the_exact_event() {
+    use super::settlement::*;
+    let sender = server();
+    let remote_key = key(9).verifying_key().to_bytes();
+    let receiver = ServerKey {
+        id: key_id(&remote_key),
+        key: remote_key.to_vec(),
+        expires: 500,
+    };
+    let from = origin(&sender);
+    let to = Origin {
+        domain: "example.net",
+        key: &receiver,
+        since: 10,
+        generation: 3,
+    };
+    let mut req = Delivery {
+        issuer: issuer(),
+        purpose: Purpose::Case,
+        destination: to.domain.into(),
+        id: Id::fresh(),
+        body: Delivery::body(b"reviewed"),
+    };
+    let signed = Signed::sign(&req, &key(7)).unwrap();
+    assert!(
+        signed
+            .received(&from, to.domain, Purpose::Case, b"reviewed", 100)
+            .is_some()
+    );
+    assert!(
+        signed
+            .received(&from, to.domain, Purpose::Withdrawal, b"reviewed", 100)
+            .is_none()
+    );
+    assert!(
+        signed
+            .received(&from, to.domain, Purpose::Case, b"edited", 100)
+            .is_none()
+    );
+    assert!(
+        signed
+            .received(&from, "hermod.test", Purpose::Case, b"reviewed", 100)
+            .is_none()
+    );
+    let mut answer = ControlReceipt {
+        issuer: Issuance {
+            at: 102,
+            key: receiver.id.clone(),
+            generation: 3,
+            domain: to.domain.into(),
+        },
+        id: req.id,
+        destination: from.domain.into(),
+        request: signed.digest(),
+        result: Receipt::Stored,
+    };
+    let receipt = Signed::sign(&answer, &key(9)).unwrap();
+    assert_eq!(
+        receipt.acknowledges(&to, &from, &signed, 103),
+        Some(Receipt::Stored)
+    );
+    assert_eq!(receipt.acknowledges(&from, &to, &signed, 103), None);
+    req.body = Delivery::body(b"different");
+    assert_eq!(
+        receipt.acknowledges(&to, &from, &Signed::sign(&req, &key(7)).unwrap(), 103),
+        None
+    );
+    answer.result = Receipt::Conflict { revision: 2 };
+    assert_eq!(
+        Signed::sign(&answer, &key(9))
+            .unwrap()
+            .acknowledges(&to, &from, &signed, 103),
+        None
+    );
+}
+
+#[test]
+fn deletion_is_fenced_by_the_complete_settled_index_and_fresh_step_up() {
+    use super::settlement::*;
+    let challenge = Id::fresh();
+    let mut row = OwnedChannel {
+        registration: owner().registration,
+        host: head().channel.host,
+        revision: 5,
+        public_name: None,
+        other_owners: vec![],
+        state: AssignmentState::Settled {
+            receipt: Digest([7; 32]),
+        },
+    };
+    let make = |r: &OwnedChannel, done| {
+        AccountDeletionPlan::from_index(
+            owner().owner,
+            Id([4; 16]),
+            12,
+            done,
+            std::slice::from_ref(r),
+        )
+        .unwrap()
+    };
+    let current = make(&row, true);
+    let request = Id::fresh();
+    let confirm = |reviewed| {
+        Signed::sign(
+            &DeleteAccount {
+                reviewed,
+                request,
+                challenge,
+                confirmed: true,
+            },
+            &key(1),
+        )
+        .unwrap()
+    };
+    let signed = confirm(current.clone());
+    assert_eq!(
+        signed.confirmed(&current, challenge, std::slice::from_ref(&row)),
+        Some(request)
+    );
+    assert_eq!(
+        signed.confirmed(&current, Id::fresh(), std::slice::from_ref(&row)),
+        None
+    );
+    assert_eq!(signed.confirmed(&current, challenge, &[]), None);
+    let unknown = make(&row, false);
+    assert_eq!(
+        confirm(unknown.clone()).confirmed(&unknown, challenge, std::slice::from_ref(&row)),
+        None
+    );
+    for state in [
+        AssignmentState::Pending,
+        AssignmentState::Active,
+        AssignmentState::Offline,
+        AssignmentState::AwaitingConsent,
+        AssignmentState::Unknown,
+        AssignmentState::Disputed,
+    ] {
+        row.state = state;
+        let next = make(&row, true);
+        assert_eq!(
+            signed.confirmed(&next, challenge, std::slice::from_ref(&row)),
+            None
+        );
+        assert_eq!(
+            confirm(next.clone()).confirmed(&next, challenge, std::slice::from_ref(&row)),
+            None
+        );
+    }
+    let query = OwnedChannels {
+        plan: current.plan,
+        snapshot: current.snapshot,
+        offset: 0,
+    };
+    let mut page = OwnedPage {
+        query: query.clone(),
+        rows: vec![row],
+        total: 2,
+    };
+    assert_eq!(page.next(&query).unwrap().unwrap().offset, 1);
+    page.query.snapshot = Digest([0; 32]);
+    assert!(page.next(&query).is_err());
+}

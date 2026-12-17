@@ -12,6 +12,8 @@ Start each server with an empty database and log in again from each app, so that
 
 ### Versions and connections
 
+- Bound final account deletion to the reviewed holdings, fresh confirmation and durable host receipts. Added private case delivery without room identifiers.
+
 - Added signed owner offers, consent, home decisions and separate reversible and final account states.
 
 - Documented distinct Remove reference comparison and added a signed replay test for repeated references across member and observer views.

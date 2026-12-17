@@ -1382,6 +1382,30 @@ grant. Remove the closed Owner. Keep the other Owners, or apply the
 last Owner's valid, accepted successor. With no successor, delete a
 sole Owner's channel. Unknown eligibility waits for evidence.
 
+### Settlement and delivery
+
+The home registers an opaque assignment before a host activates
+ownership. Pending reservations stay unsettled until the host confirms
+activation or cancellation. Reconcile with known hosts before allowing
+deletion. Show the account holder up to 32 assignments per page.
+Reject mixed snapshots and repeat the lookup when a revision changes.
+Resolve private titles from the account holder's own device.
+
+Freeze new grants for the final check. Require fresh authentication
+and a signed confirmation over the plan, subject, revision, snapshot,
+challenge and request id. Check the complete sorted assignment index
+in the closing transaction. Each row must have a verified settlement
+receipt. A host outage, new holding, unconfirmed transfer, uncertainty
+or stale confirmation prevents deletion. Keep completed actions when
+canceling. A repeat request uses the original result.
+
+The original sender signs the destination, purpose, id and digest of
+the exact delivery body. The recipient stores the outcome with that
+request before signing its receipt. Verify both domains, key periods,
+purpose, id, result and exact request digest before releasing an outbox
+entry. Conflicts remain pending. Process a withdrawal even if the
+matching report has yet to arrive.
+
 ## Versioning
 
 `PROTOCOL_VERSION` goes up whenever the wire format changes

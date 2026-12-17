@@ -197,6 +197,22 @@ impl AccountSecret {
         SignedDeviceList { list, signature }
     }
 
+    /// Sign the reviewed deletion plan with the subject's identity key.
+    pub fn confirm_deletion(
+        &self,
+        request: &hermod_proto::control::settlement::DeleteAccount,
+    ) -> Option<hermod_proto::record::Signed<hermod_proto::control::settlement::DeleteAccount>>
+    {
+        let key = self.identity();
+        if !request.confirmed
+            || !request.reviewed.reconciled
+            || request.reviewed.account.identity != key.verifying_key().to_bytes()
+        {
+            return None;
+        }
+        hermod_proto::record::Signed::sign(request, &key)
+    }
+
     /// Only the actor's account can sign a change or accept an offer.
     pub fn sign_owner_change(
         &self,

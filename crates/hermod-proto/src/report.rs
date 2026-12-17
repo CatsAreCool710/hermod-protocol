@@ -950,6 +950,33 @@ mod tests {
     }
 
     #[test]
+    fn forwarding_a_private_case_sends_only_the_reviewed_copy_and_an_opaque_binding() {
+        use crate::{binding::Id, control::settlement::CaseSubmission};
+        let mut r = report();
+        let room = "x".repeat(43);
+        r.about = ReportAbout::PrivateChannel { room: room.clone() };
+        r.room = Some(room.clone());
+        r.hub = Some("example.net".into());
+        let send = |r: &Report, host: &str| {
+            CaseSubmission::reviewed(r, Id::fresh(), "example.org", host, Some(Id::fresh()))
+        };
+        let mut sent = send(&r, "example.net").unwrap();
+        let wire = serde_json::to_string(&sent).unwrap();
+        for redacted in [&room, &r.id, &r.note, &r.from, &"bo@example.com".to_owned()] {
+            assert!(!wire.contains(redacted));
+        }
+        assert!(sent.evidence.items.iter().all(|i| i.seq.is_none()));
+        assert!(send(&r, "other.hermod.test").is_none());
+        sent.evidence.items[0].from = r.from.clone();
+        assert!(!sent.valid());
+        r.forward = false;
+        assert!(send(&r, "example.net").is_none());
+        r.forward = true;
+        r.forwarded_by = Some("hermod.test".into());
+        assert!(send(&r, "example.net").is_none());
+    }
+
+    #[test]
     fn private_cases_have_no_staff_routing_or_log_identifiers() {
         let room = "x".repeat(43);
         let mut r = report();

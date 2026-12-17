@@ -26,6 +26,15 @@ carries no private channel title, rules or membership list. Retain the
 authority needed to verify the current roster. Keep signatures and
 records out of diagnostic output.
 
+### Forwarding a private case
+
+Only the verified host may receive an opaque case binding. Its service
+can correlate that reference with its own admission record. Staff see
+only the submitted evidence. The sender's name and note have separate
+consent choices. Remove item numbers, bystander names and private
+routing data from the reviewed copy. A receipt acknowledges storage
+without disclosing whether an actionable channel was found.
+
 ## What staff can see
 
 Staff tools list hosted public channels only. An invite-only channel

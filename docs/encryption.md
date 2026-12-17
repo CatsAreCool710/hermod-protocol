@@ -321,6 +321,13 @@ standing separately. These purposes use distinct Hermod signature
 labels. A staff role supplies no account key. Succession yields no
 prior history, group key or special admission.
 
+### Account settlement
+
+A final deletion signature covers the account's own reviewed snapshot.
+It has a different purpose from ownership changes. A delivery signature
+binds a server to a particular request. It provides no proof that the
+author of reported content signed it. No MLS secret goes in a receipt.
+
 ### Who may take whom out
 
 MLS lets any member propose and commit a removal. Hermod limits what
