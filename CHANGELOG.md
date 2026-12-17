@@ -12,6 +12,9 @@ Start each server with an empty database and log in again from each app, so that
 
 ### Versions and connections
 
+- Separate leaving a channel from disposing of ownership or deleting
+  the channel. An empty count cannot authorize deletion.
+
 - Persist the device's channel binding when it accepts a head. Erase
   retired MLS and history keys together and resume interrupted cleanup.
 

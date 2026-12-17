@@ -3726,12 +3726,9 @@ pub enum RoomRequest {
     /// An app sends it when its user leaves the channel. One that only
     /// closes the room, or disconnects the channel, sends `leave`.
     ///
-    /// When the last member of an invite-only channel leaves, the server
-    /// deletes the channel, as [`RoomRequest::CloseChannel`] does: nobody
-    /// is left to let anyone in. A public channel stays for others to
-    /// find. An app never leaves a channel without an Owner among its
-    /// members: its only Owner first makes another member an Owner, or
-    /// deletes it.
+    /// Leaving ends participation. Even the last capacity row cannot
+    /// settle ownership or authorize deletion. An Owner must separately
+    /// settle the holding by consent or explicitly delete the channel.
     ///
     /// `leave` is what the device signed to leave the encrypted group
     /// ([`due::SignedLeave`]). The server hands it to the room
