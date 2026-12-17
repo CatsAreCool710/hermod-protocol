@@ -1434,7 +1434,18 @@ version, bans and all other terms. Verify the local assignment and current
 eligibility before installing the pair together.
 
 After a final closure, retain the original signed roster and rules with
-the verified transition. The effective Owner signs `ContinueRoster`
+the verified transition. `ClosureProof` pairs the signed account event
+with the host's signed decision. Include both signatures on a designation
+only for the last Owner's accepted successor. Verify the account sequence,
+uninterrupted holding, current membership, standing, earlier heads and
+live designation independently. A suspension preserves a place.
+An unknown answer defers the change. A continuing co-owner takes
+precedence over a designation.
+
+Advance the control revision once and record the signed decision's digest
+as the transition. That signature covers the previous transition, roster,
+rules, holding, event and applicable grant. Preserve this link across
+consecutive closures. The effective Owner signs `ContinueRoster`
 against that proof and the old roster hash. The new roster must match
 the exact effective roles before ordinary editing resumes.
 

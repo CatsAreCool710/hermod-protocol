@@ -289,7 +289,14 @@ impl Consent {
                     offer,
                     answer: Reply::Accept,
                 },
-            ) if c == *candidate && offer == exact => Some(Accepted::Successor),
+            ) if c == *candidate
+                && offer == exact
+                && member.is_some_and(|m| {
+                    m.account == candidate && m.channel == &reply_head.channel
+                }) =>
+            {
+                Some(Accepted::Successor)
+            }
             (
                 Change::HandoverOffer {
                     candidate: c,
@@ -633,6 +640,7 @@ impl Signed<OwnershipDecision> {
     }
 }
 
+pub mod closure;
 pub mod settlement;
 pub mod transfer;
 

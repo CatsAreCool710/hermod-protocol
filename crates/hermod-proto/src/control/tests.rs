@@ -223,6 +223,227 @@ fn succession_requires_two_matching_signatures_and_the_current_assignment() {
 }
 
 #[test]
+fn a_verified_closure_carries_only_the_accepted_role_delta_and_binds_the_next_one() {
+    use closure::{Before, ClosureProof, Designation, Resolution};
+    let k = server();
+    let at = origin(&k);
+    let signed = |a: &Assignment, h: &Authority, grant: Option<Consent>| {
+        let mut closed = event(Standing::Closed, 1);
+        closed.account = a.owner.clone();
+        let event = Signed::sign(&closed, &key(7)).unwrap();
+        let decision = Signed::sign(
+            &OwnershipDecision {
+                issuer: issuer(),
+                authority: h.clone(),
+                holding: a.holding,
+                event: event.digest(),
+                grant: grant.as_ref().map(Consent::digest),
+                operation: Id::fresh(),
+            },
+            &key(7),
+        )
+        .unwrap();
+        ClosureProof {
+            event,
+            decision,
+            consent: grant,
+        }
+    };
+    let kim = owner();
+    let sam = Assignment {
+        owner: person("sam", 2),
+        holding: Id::fresh(),
+    };
+    let staff = |a: &Account, level| Admin {
+        key: a.identity.to_vec(),
+        address: a.address.clone(),
+        level,
+    };
+    let moderator = staff(&person("rae", 3), Level::Moderator);
+    let prior = [staff(&kim.owner, Level::Owner), moderator.clone()];
+    let h = head();
+    let accepted = consent(Reply::Accept);
+    let grant = accepted.digest();
+    let proof = signed(&kim, &h, Some(accepted));
+    let bytes = serde_json::to_vec(&proof).unwrap();
+    let proof: ClosureProof = serde_json::from_slice(&bytes).unwrap();
+    assert!(!format!("{proof:?}").contains("example.org"));
+    let before = || Before {
+        holding: Holding {
+            assignment: &kim,
+            head: &h,
+            grant: Some(grant),
+        },
+        effective: &prior,
+        standing: None,
+        resolved: true,
+        successor: Some(Designation {
+            member: CurrentMember {
+                channel: &h.channel,
+                account: &sam.owner,
+            },
+            offered: &h,
+            accepted: &h,
+        }),
+    };
+    let apply = |p: &ClosureProof, b| p.resolve(b, &at, &at, 101);
+    assert!(
+        apply(
+            &proof,
+            Before {
+                resolved: false,
+                ..before()
+            }
+        )
+        .is_none()
+    );
+    assert!(
+        apply(
+            &proof,
+            Before {
+                successor: None,
+                ..before()
+            }
+        )
+        .is_none()
+    );
+    let mut revoked = before();
+    revoked.holding.grant = None;
+    assert!(apply(&proof, revoked).is_none());
+    // Even a correctly signed host instruction cannot name a substitute.
+    let mut forged = proof.clone();
+    forged.consent = Some(consent(Reply::Decline));
+    assert!(apply(&forged, before()).is_none());
+    let declined = consent(Reply::Decline);
+    let mut b = before();
+    b.holding.grant = Some(declined.digest());
+    assert!(apply(&signed(&kim, &h, Some(declined)), b).is_none());
+    let mut skipped = proof.clone();
+    skipped.event = Signed::sign(&event(Standing::Closed, 2), &key(7)).unwrap();
+    assert!(apply(&skipped, before()).is_none());
+    let mut instruction = skipped.decision.open(&k.key).unwrap();
+    instruction.event = skipped.event.digest();
+    skipped.decision = Signed::sign(&instruction, &key(7)).unwrap();
+    assert!(apply(&skipped, before()).is_none());
+    let prior_hold = event(Standing::Disabled, 1);
+    let mut ordered = before();
+    ordered.standing = Some(&prior_hold);
+    assert!(matches!(
+        apply(&skipped, ordered),
+        Some(Resolution::Inherit { .. })
+    ));
+    let Some(Resolution::Inherit {
+        head: next,
+        effective,
+    }) = apply(&proof, before())
+    else {
+        panic!()
+    };
+    assert_eq!(effective, [moderator, staff(&sam.owner, Level::Owner)]);
+    assert_eq!(next.revision, h.revision + 1);
+    assert_eq!(next.transition, Some(proof.decision.digest()));
+    assert_eq!((next.roster, next.policy), (h.roster, h.policy));
+    let last = signed(&sam, &next, None);
+    let follow = |current: &Authority| {
+        last.resolve(
+            Before {
+                holding: Holding {
+                    assignment: &sam,
+                    head: current,
+                    grant: None,
+                },
+                effective: &effective,
+                standing: None,
+                resolved: true,
+                successor: None,
+            },
+            &at,
+            &at,
+            101,
+        )
+    };
+    assert_eq!(follow(&next), Some(Resolution::End));
+    let mut missing = next;
+    missing.transition = None;
+    assert!(follow(&missing).is_none());
+    let public = Authority {
+        private: false,
+        ..h.clone()
+    };
+    let nominate = |actor: Account, n, change| {
+        Signed::sign(
+            &OwnerChange {
+                actor,
+                assignment: kim.clone(),
+                authority: public.clone(),
+                operation: Id::fresh(),
+                change,
+            },
+            &key(n),
+        )
+        .unwrap()
+    };
+    let offer = nominate(
+        kim.owner.clone(),
+        1,
+        Change::SuccessorOffer {
+            candidate: sam.owner.clone(),
+        },
+    );
+    let reply = nominate(
+        sam.owner.clone(),
+        2,
+        Change::SuccessorReply {
+            offer: offer.digest(),
+            answer: Reply::Accept,
+        },
+    );
+    let designation = Consent { offer, reply };
+    assert!(
+        designation
+            .check(&kim, &sam.owner, &public, &public, None)
+            .is_none()
+    );
+    assert_eq!(
+        designation.check(
+            &kim,
+            &sam.owner,
+            &public,
+            &public,
+            Some(CurrentMember {
+                channel: &public.channel,
+                account: &sam.owner,
+            })
+        ),
+        Some(Accepted::Successor)
+    );
+    let coowners = [
+        staff(&kim.owner, Level::Owner),
+        staff(&sam.owner, Level::Owner),
+    ];
+    let co = signed(&kim, &public, None);
+    let result = co.resolve(
+        Before {
+            holding: Holding {
+                assignment: &kim,
+                head: &public,
+                grant: None,
+            },
+            effective: &coowners,
+            standing: None,
+            resolved: true,
+            successor: None,
+        },
+        &at,
+        &at,
+        101,
+    );
+    assert!(
+        matches!(result, Some(Resolution::Inherit{effective,..}) if effective == coowners[1..])
+    );
+}
+
+#[test]
 fn closing_an_owner_preserves_coowners_then_uses_only_the_last_owners_successor() {
     let c = consent(Reply::Accept);
     let grant = Some(c.digest());
