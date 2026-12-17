@@ -68,6 +68,12 @@ async fn private_restart(starter: &str, holder: &str) {
         }],
     );
     let item = hub.leave(&old_place);
+    let prior = Current {
+        at: &hub.at,
+        occupied: &hub.roster,
+        installed: Some(&hub.key),
+    };
+    let observer = Observer::load(&Storage::new(&mut hub.db), &prior).unwrap();
     let (server, key, state) = announcement(&hub.base());
     let origin = origin(&key);
     let snapshot = Id::fresh();
@@ -212,6 +218,11 @@ async fn private_restart(starter: &str, holder: &str) {
         owner: &owner,
     };
     let verified = recovery.verify(&phone, &mut check).unwrap();
+    let hosted = observer
+        .coverage(&prior, &frozen, phone.now(), &mut check)
+        .unwrap();
+    assert_eq!(hosted.frozen(), verified.frozen());
+    assert_eq!(hosted.state(), verified.state());
     assert!(
         !verified
             .coverage()

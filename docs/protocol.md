@@ -1527,6 +1527,8 @@ every page and compare the covered admissions to every occupied leaf. An
 empty tree, an uncovered leaf or an unverifiable cause cannot authorize
 recovery. Account-wide exclusions include replacement devices. A device
 exclusion covers its id and its key independently.
+The host performs the same coverage check against its stored public
+tree. It checks the sealed GroupInfo by digest alone.
 
 Sign `StartOver` for the frozen manifest and one fresh creation with the
 next generation and a new group id. Change private room ids and preserve

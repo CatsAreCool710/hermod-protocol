@@ -235,6 +235,23 @@ impl Observer {
         View::check(&self.0, current.at, current.installed, current.occupied)
     }
 
+    /// Recheck every signed Remove against the stored public tree. The
+    /// host has no joining key and cannot open the sealed GroupInfo.
+    pub fn coverage(
+        &self,
+        current: &Current<'_>,
+        frozen: &crate::coverage::Frozen<'_>,
+        now: i64,
+        review: &mut impl crate::coverage::Review,
+    ) -> Result<crate::coverage::Verified> {
+        self.view(current)?.coverage(
+            &openmls_rust_crypto::RustCrypto::default(),
+            frozen,
+            now,
+            review,
+        )
+    }
+
     pub fn tree(&self) -> Result<Vec<u8>> {
         let tree = self.0.export_ratchet_tree().tls_serialize_detached()?;
         ensure!(tree.len() <= MAX_TREE, "public tree too large");

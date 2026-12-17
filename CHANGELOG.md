@@ -4,6 +4,8 @@ What changed in each release of the Hermod protocol, the wire protocol and end-t
 
 ## [0.1.0] Unreleased
 
+- Recheck restart evidence on the stored public tree with the same OpenMLS checks as a recovering member.
+
 - End a suspended Owner's private channels on final account closure. Apply ordinary succession after a release or expiry.
 
 - Verify a continuing private place from the original signed ticket and acceptance without copying a label into a restart.
