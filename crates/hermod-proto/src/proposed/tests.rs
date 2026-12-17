@@ -97,6 +97,54 @@ fn a_departure_requires_the_exact_group_and_signing_device_even_after_reuse() {
 }
 
 #[test]
+fn a_kick_of_an_adopted_leaf_requires_independent_prior_observation() {
+    use crate::{binding::Channel, due::ChannelAction};
+    use ed25519_dalek::Signer;
+    let (at, backing) = example();
+    let mut place = backing.targets[0].place.clone();
+    place.admitted = None;
+    let action = ChannelAction {
+        room: at.group.room.clone(),
+        group: at.group.group.clone(),
+        account: place.account.address.clone(),
+        epoch: 10,
+        kind: ActionKind::Kick,
+        at: 1000,
+    };
+    let by = key(6);
+    let kick = Cause::Kick {
+        action: SignedChannelAction {
+            by: by.verifying_key().to_bytes().to_vec(),
+            signature: by.sign(&action.signed_message()).to_bytes().to_vec(),
+            action,
+        },
+        authority: Authority {
+            channel: Channel {
+                host: "example.org".into(),
+                creation: Id::fresh(),
+                origin_hash: first_link(&at.group.room),
+            },
+            private: true,
+            revision: 1,
+            roster: Digest([1; 32]),
+            policy: None,
+            transition: None,
+        },
+    };
+    assert!(!kick.covers_kick(&place, &at, None));
+    assert!(!kick.covers_kick(&place, &at, Some((&place, 11))));
+    assert!(kick.covers_kick(&place, &at, Some((&place, 10))));
+    assert!(kick.covers_kick(&place, &at, Some((&place, 8))));
+    let mut other = place.clone();
+    other.membership_key = key(7).verifying_key().to_bytes();
+    assert!(!kick.covers_kick(&place, &at, Some((&other, 8))));
+    place.admitted = Some(11);
+    assert!(!kick.covers_kick(&place, &at, Some((&place, 8))));
+    place.admitted = Some(10);
+    assert!(kick.covers_kick(&place, &at, None));
+}
+
+#[test]
 fn only_the_same_reference_for_the_same_admission_can_repeat() {
     let (at, mut b) = example();
     let place = b.targets[0].place.clone();

@@ -4,6 +4,8 @@ What changed in each release of the Hermod protocol, the wire protocol and end-t
 
 ## [0.1.0] Unreleased
 
+- Retire requests for a device to choose whom to remove for a ban or kick. Verify the host's proposed targets against signed rules or the staff action at its epoch.
+
 - Retire bare guest, departure and idle removal requests. A device signs a departure for its exact group admission separately from leaving the channel.
 
 - Verify an expired guest pass after a long outage against the exact signed admission. Keep the one-day limit on a bare acceptance.

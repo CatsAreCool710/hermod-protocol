@@ -212,13 +212,9 @@ impl ServerAccountClosure {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Due {
-    /// The channel's rules at `version` ban someone in the group.
-    Banned { version: u64 },
     /// New rules or a new staff list: every device fetches them before
     /// it acts on any due with a higher id.
     Rules,
-    /// One of the channel's staff kicked an account.
-    Kicked { action: Box<SignedChannelAction> },
     /// An account's newest list of its devices: its devices not on it
     /// come out.
     Devices {
@@ -577,27 +573,18 @@ mod tests {
         );
         assert_eq!(json(&Due::Rules), r#""rules""#);
         for retired in [
+            r#"{"banned":{"version":41}}"#,
             r#"{"idle":{"days":90}}"#,
             r#"{"guest_ended":{"account":"sam@example.org","accept":{"address":"sam@example.org","ticket":"__8","seconds":3600,"at":1700000000,"signature":"__8","proof":"_v4"}}}"#,
             r#"{"left":{"leave":{"room":"r","group":"_w","leaf":3,"at":1000,"signature":"_w"}}}"#,
         ] {
             assert!(serde_json::from_str::<Due>(retired).is_err());
         }
-        assert_eq!(
-            json(&Due::Banned { version: 41 }),
-            r#"{"banned":{"version":41}}"#
-        );
         let key = SigningKey::from_bytes(&[7; 32]);
-        let kicked = Due::Kicked {
-            action: Box::new(signed(&key, action(ActionKind::Kick))),
-        };
-        let text = json(&kicked);
-        assert!(
-            text.starts_with(r#"{"kicked":{"action":{"action":{"room":"r","group":""#),
-            "{text}"
-        );
-        assert!(text.contains(r#""kind":"kick""#), "{text}");
-        assert_eq!(serde_json::from_str::<Due>(&text).unwrap(), kicked);
+        let kick = signed(&key, action(ActionKind::Kick));
+        assert!(kick.open("r").is_some());
+        let retired = serde_json::json!({"kicked":{"action":kick}});
+        assert!(serde_json::from_value::<Due>(retired).is_err());
         let closure = ServerAccountClosure {
             account: "sam@example.org".into(),
             kind: ClosureKind::Banned,

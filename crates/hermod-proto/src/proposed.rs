@@ -242,7 +242,16 @@ impl Cause {
                 l.address == account.address && !l.has(&place.device, &place.device_key)
             })
     }
-    pub fn covers_kick(&self, place: &Admission, position: &Position) -> bool {
+    /// For an adopted leaf with an unknown entry epoch the verifier
+    /// needs its own record of the same uninterrupted admission in a
+    /// verified tree at or before the kick. Never take the observation
+    /// from the proposer. An exact entry epoch takes precedence.
+    pub fn covers_kick(
+        &self,
+        place: &Admission,
+        position: &Position,
+        observed: Option<(&Admission, u64)>,
+    ) -> bool {
         let Self::Kick { action, .. } = self else {
             return false;
         };
@@ -252,7 +261,10 @@ impl Cause {
                     && same_address(&k.account, &place.account.address)
                     && k.group == place.group.group
                     && k.epoch <= position.epoch
-                    && place.admitted.is_some_and(|at| at <= k.epoch)
+                    && place
+                        .admitted
+                        .or_else(|| observed.and_then(|(seen, at)| (seen == place).then_some(at)))
+                        .is_some_and(|at| at <= k.epoch)
             })
     }
     pub fn covers_closure(&self, place: &Admission, home: &Origin<'_>, now: i64) -> bool {

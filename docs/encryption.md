@@ -1322,8 +1322,11 @@ and cannot open what was sent in the new room before that: see Limits.
 
 A kick is an action one of the channel's staff signs, naming the room,
 its group as the signer saw it, the account and the time. The server
-forgets the membership and asks one member's device to take the
-account's devices out of the group, with the signed kick as backing.
+ends the private membership and proposes Removes for the account's
+occupied admissions covered by the signed kick. Members check the
+signature, staff rank and admission at the action's epoch. A kick
+cannot remove a device admitted later. A current signed ban covers
+every occupied admission it excludes, including at adoption.
 Every member's device keeps the kicks it hears of, in the saved lists,
 for as long as a ticket made before one can last, and refuses a join by
 that account with a ticket made before the kick, counted in whole

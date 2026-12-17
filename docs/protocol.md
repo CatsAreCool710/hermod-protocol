@@ -828,18 +828,23 @@ every connection of it. `action` is a `SignedChannelAction` of kind
 `kick`, signed by one of the channel's staff for this room, the
 group's id and its epoch on the signer's device, and the account's
 address as servers compare addresses. The server takes it within five
-minutes of its time (`at`), and hands it to the room as a `kicked`
-due. The server refuses it for an account of the signer's own
+minutes of its time (`at`). The server refuses it for an account of the signer's own
 level or above, with "You cannot kick someone with the same or a
 higher role in this channel." Each connection that is put out gets
 `kicked` (`room`). In a
-public channel that is all: the account opens the channel again. In an
+public channel the account can open the channel again. In an
 invite-only channel the account is no member from then on, whether or
 not it was connected. Its place is free, and it opens the channel
-again only with a join ticket it has not used before. The staff
-member's device also takes the account's devices out of the encrypted
-group, and the members' devices let none of them back in without a
-ticket (below).
+again only with a fresh join ticket.
+
+For an occupied group the host proposes Removes for admissions
+covered by the signed action at its epoch. A later admission is
+separate. If an adopted leaf's entry epoch is unknown, each verifier
+needs an independent observation of the same uninterrupted admission
+at or before the kick. For a ban the host checks the current signed policy against the
+tree, including at adoption. Every member checks the backing and
+the exact targets on delivery and replay. A change of rules alone
+never authorizes a device to choose removals.
 
 `create_ticket` is answered with `ticket_created` (`room`, `id`,
 `hash`). `list_tickets`

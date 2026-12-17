@@ -3904,12 +3904,9 @@ pub enum RoomRequest {
     /// the tickets it made end: it comes back only with a join ticket
     /// it has not used before.
     ///
-    /// The server hands the action to the room ([`due::Due::Kicked`]),
-    /// and a member's device takes out of the encrypted group the
-    /// account's devices that were in it at the action's epoch. Members
-    /// check the action themselves: a server cannot kick anyone, nor
-    /// keep a kicked device in the group once a member's device has
-    /// the action.
+    /// The host proposes a Remove for each occupied admission covered
+    /// at the action's epoch. A member commits the batch. Every member
+    /// checks the action and its signed roster on receipt and replay.
     Kick {
         #[debug("<redacted>")]
         room: String,
