@@ -291,6 +291,36 @@ mod tests {
                     .collect(),
             };
             assert!(commit.valid());
+            let snapshot = Id::fresh();
+            let mut record = crate::proposed::RoomCommit {
+                commit: commit.clone(),
+                replay: Manifest::describe(
+                    a.clone(),
+                    Transfer::Fetch { snapshot },
+                    Object::ReplayEvidence,
+                    b"side",
+                )
+                .unwrap(),
+                sequence: a.base + 1,
+            };
+            assert_eq!(
+                record.fetch(Object::Commit).unwrap().transfer,
+                Transfer::Fetch { snapshot }
+            );
+            assert_eq!(
+                record.fetch(Object::SealedJoin).is_some(),
+                op == Operation::Join
+            );
+            for hidden in [
+                Object::PublicTree,
+                Object::InitialInfo,
+                Object::SealedInfo,
+                Object::RestartEvidence,
+            ] {
+                assert!(record.fetch(hidden).is_none());
+            }
+            record.replay.scope.revision += 1;
+            assert!(record.fetch(Object::Commit).is_none());
             if op == Operation::StartOver {
                 let extra = Manifest::describe(
                     a.clone(),

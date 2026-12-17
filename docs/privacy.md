@@ -598,8 +598,10 @@ report is passed on.
   is padded to steps of 16 KiB, so its size says only roughly how many
   contacts and channels an account has. Sealed joining snapshots
   and join copies use power-of-two padding starting at 4 KiB.
-  The public tree shows exact occupied positions, certified device
-  keys, account identities and MLS signing keys. Commits identify
+  A device with room access can request the occupied positions in
+  pages tied to one snapshot. These pages carry no staff references
+  or usable invitation. The public tree shows exact occupied positions,
+  certified device keys, account identities and MLS signing keys. Commits identify
   the actor, joins, exits and roughly when a device renews keys.
   Welcome messages and move notes use 1 KiB steps.
 - Reports, and announcements and the message of the day, which are not

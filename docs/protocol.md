@@ -1472,7 +1472,24 @@ through the link. For `Submit`, verify the session signature against the
 exact mutation body and complete attempt before decoding the change.
 Compare the signed head to that session’s device and MLS membership key.
 A departure has its own signature and remains deliverable while suspended.
+Its outer admission is a routing hint. Check the signed target against
+the exact occupied leaf before acting. A preparation reply identifies
+the channel creation, generation, revisions and any frozen group for
+the member's first change. It cannot confer access.
 Snapshots and replay use bounded object fetches. A gap stays explicit.
+Request a snapshot at the signed position. Fetch its public tree and
+sealed GroupInfo using the returned manifests. Read admissions at the
+same position and snapshot in ascending leaf order, starting with no
+cursor. Each page echoes the previous last leaf and carries up to 64
+places. Restart the read if the snapshot or revision changes. Check
+the complete set against the authenticated tree, the head against its
+signer's leaf and the account records against their own authorities.
+An accepted commit keeps its original manifest. Rebind only the public
+commit and any matching sealed self-join copy to the replay snapshot.
+Fetch the actor, installed key, settings successor and original signed
+proposal bytes as separate evidence. Verify the log history and every
+signature. A replay never serves an initial export or an obsolete
+sealed joining key.
 
 `ControlPart` carries a server delivery, length and part index. Limit a
 logical delivery to one MiB and each part to 256 KiB. Check the final

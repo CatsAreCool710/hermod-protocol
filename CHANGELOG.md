@@ -12,6 +12,10 @@ Start each server with an empty database and log in again from each app, so that
 
 ### Versions and connections
 
+- Bind admission pages to the exact snapshot, room position and last requested leaf. Check the full set against the public tree.
+- Limit replay reads to the original commit, its sealed join copy and public evidence for the same change.
+- Return the starting generation and channel authority with the adoption deadline. Route a signed departure by its exact admission even after closing a room.
+
 - Verify a frozen adoption tree in disposable OpenMLS storage and resolve every earlier leaf against trusted account history.
 - Publish the signing key generation and the start of its validity alongside its expiry. Check these independently of incoming control messages.
 - Separate leaving a channel from disposing of ownership or deleting

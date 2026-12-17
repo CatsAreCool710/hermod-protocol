@@ -3,7 +3,9 @@
 //! before checking it or record a successful delivery on a partial read.
 
 use crate::{
-    binding::{Account, Attempt, Authorization, Challenge, Id, Operation, Proof, Session},
+    binding::{
+        Account, Admission, Attempt, Authorization, Challenge, Id, Operation, Proof, Session,
+    },
     control::{
         AccountStanding, Assignment, Authority, Origin, OwnerChange,
         settlement::*,
@@ -178,7 +180,18 @@ pub enum Request {
     State {
         room: String,
     },
+    Snapshot {
+        position: Position,
+    },
+    Admissions {
+        position: Position,
+        snapshot: Id,
+        after: Option<u32>,
+    },
     Leave {
+        /// Lookup hint only. Match the signed departure against the
+        /// exact occupied admission, even for a device opening no room.
+        place: Box<Admission>,
         departure: Signed<Departure>,
     },
     RemoveWanted {
@@ -252,8 +265,13 @@ pub enum Event {
         session: Id,
         expires: i64,
     },
-    AwaitingAdoption {
-        frozen: Adoption,
+    Preparation {
+        room: String,
+        channel: Option<crate::binding::Channel>,
+        generation: u64,
+        revision: u64,
+        control_revision: u64,
+        frozen: Option<Adoption>,
     },
     Retired {
         generation: u64,
@@ -285,10 +303,15 @@ pub enum Event {
         head: Signed<Head>,
     },
     Snapshot {
+        position: Position,
         snapshot: Id,
         tree: Box<Manifest>,
         sealed_info: Box<Manifest>,
         head: Signed<Head>,
+        signer_leaf: u32,
+    },
+    Admissions {
+        page: Box<Admissions>,
     },
     ReplayEnd {
         snapshot: Id,
@@ -313,6 +336,37 @@ pub enum Event {
     RestartKeyGranted {
         grant: Signed<RestartKeyGrant>,
     },
+}
+
+/// Public metadata only. The signed head and the verified snapshot must
+/// independently cover every credential before using any of these places.
+pub const ADMISSION_PAGE: usize = 64;
+
+#[derive(derive_more::Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[debug("Admissions(<redacted>)")]
+#[serde(deny_unknown_fields)]
+pub struct Admissions {
+    pub position: Position,
+    pub snapshot: Id,
+    pub after: Option<u32>,
+    pub places: Vec<Admission>,
+    pub more: bool,
+}
+
+impl Admissions {
+    pub fn answers(&self, position: &Position, snapshot: Id, after: Option<u32>) -> bool {
+        self.position == *position
+            && self.snapshot == snapshot
+            && self.after == after
+            && !self.places.is_empty()
+            && self.places.len() <= ADMISSION_PAGE
+            && (!self.more || self.places.len() == ADMISSION_PAGE)
+            && self
+                .places
+                .iter()
+                .all(|p| position.contains(p) && after.is_none_or(|leaf| p.leaf > leaf))
+            && self.places.windows(2).all(|p| p[0].leaf < p[1].leaf)
+    }
 }
 
 pub const ADOPTION_SECONDS: i64 = 30 * 86400;
@@ -436,6 +490,68 @@ mod tests {
     use ed25519_dalek::SigningKey;
 
     #[test]
+    fn admission_pages_bind_the_read_and_do_not_repeat_a_leaf() {
+        let room = crate::to_b64(&[1; 32]);
+        let position = Position {
+            group: crate::binding::Group {
+                group: [room.as_bytes(), &[0], &[2; 16]].concat(),
+                room,
+                generation: 1,
+            },
+            epoch: 7,
+            revision: 3,
+            control_revision: 1,
+        };
+        let snapshot = Id::fresh();
+        let place = Admission {
+            group: position.group.clone(),
+            leaf: 5,
+            admitted: Some(3),
+            account: Account {
+                address: "kim@example.org".into(),
+                incarnation: Id::fresh(),
+                identity: [3; 32],
+            },
+            device: "kim-pc-00001".into(),
+            device_key: [4; 32],
+            membership_key: [5; 32],
+        };
+        let mut page = Admissions {
+            position: position.clone(),
+            snapshot,
+            after: Some(4),
+            places: vec![place.clone()],
+            more: false,
+        };
+        assert!(page.answers(&position, snapshot, Some(4)));
+        assert!(!page.answers(&position, Id::fresh(), Some(4)));
+        assert!(!page.answers(&position, snapshot, None));
+        let mut revised = position.clone();
+        revised.revision += 1;
+        assert!(!page.answers(&revised, snapshot, Some(4)));
+        page.places.push(place.clone());
+        assert!(!page.answers(&position, snapshot, Some(4)));
+        page.places = (5..5 + ADMISSION_PAGE as u32)
+            .map(|leaf| Admission {
+                leaf,
+                ..place.clone()
+            })
+            .collect();
+        page.more = true;
+        assert!(page.answers(&position, snapshot, Some(4)));
+        let reply = ServerMessage::Room {
+            event: RoomEvent::Group {
+                answer: Box::new(Event::Admissions {
+                    page: Box::new(page),
+                }),
+            },
+        };
+        assert!(fits(&reply));
+        assert_eq!(ServerMessage::from_json(&reply.to_json()).unwrap(), reply);
+        assert!(!format!("{reply:?}").contains("kim@example.org"));
+    }
+
+    #[test]
     fn adoption_uses_the_original_deadline_and_verified_opens_survive_restart() {
         let mut frozen = Adoption {
             room: crate::to_b64(&[1; 32]),
@@ -451,7 +567,14 @@ mod tests {
         assert!(frozen.admit_open(end - 1));
         let reply = ServerMessage::Room {
             event: RoomEvent::Group {
-                answer: Box::new(Event::AwaitingAdoption { frozen }),
+                answer: Box::new(Event::Preparation {
+                    room: frozen.room.clone(),
+                    generation: frozen.generation,
+                    channel: None,
+                    revision: 3,
+                    control_revision: 0,
+                    frozen: Some(frozen),
+                }),
             },
         };
         let encoded = reply.to_json();
@@ -462,9 +585,18 @@ mod tests {
         else {
             panic!()
         };
-        let Event::AwaitingAdoption { mut frozen } = *answer else {
+        let Event::Preparation {
+            frozen: Some(mut frozen),
+            generation,
+            revision,
+            room,
+            ..
+        } = *answer
+        else {
             panic!()
         };
+        assert_eq!((generation, revision), (1, 3));
+        assert_eq!(room, frozen.room);
         assert!(!frozen.retire(end + 1));
         assert!(frozen.admit_open(end + 1));
         assert_eq!(frozen.opened, Some(end - 1));

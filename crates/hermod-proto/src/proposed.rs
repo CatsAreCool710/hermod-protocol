@@ -580,5 +580,52 @@ pub struct RoomCommit {
     pub sequence: u64,
 }
 
+/// Exact public evidence used for a single accepted transition. The
+/// installed generation applies before the commit. A setting change
+/// carries its successor separately. Signed source facts remain in the
+/// original commit's authenticated data.
+#[derive(derive_more::Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[debug("ReplayEvidence(<redacted>)")]
+#[serde(deny_unknown_fields)]
+pub struct ReplayEvidence {
+    pub actor: Admission,
+    pub installed: Option<crate::keylog::Proposer>,
+    pub successor: Option<crate::keylog::Proposer>,
+    pub proposals: Vec<Proposed>,
+}
+
+impl RoomCommit {
+    /// Rebind the original digest to this read. No part of a clear
+    /// start or a superseded joining export is available on replay.
+    pub fn fetch(&self, kind: crate::objects::Object) -> Option<Manifest> {
+        use crate::objects::{Object, Transfer};
+        let Transfer::Fetch { snapshot } = self.replay.transfer else {
+            return None;
+        };
+        if self.replay.object != Object::ReplayEvidence
+            || !self.replay.valid()
+            || self.replay.scope != self.commit.attempt
+            || !self.commit.valid()
+            || self.commit.attempt.base.checked_add(1) != Some(self.sequence)
+        {
+            return None;
+        }
+        if kind == Object::ReplayEvidence {
+            return Some(self.replay.clone());
+        }
+        if !matches!(kind, Object::Commit | Object::SealedJoin) {
+            return None;
+        }
+        let mut m = self
+            .commit
+            .objects
+            .iter()
+            .find(|m| m.object == kind)?
+            .clone();
+        m.transfer = Transfer::Fetch { snapshot };
+        m.valid().then_some(m)
+    }
+}
+
 #[cfg(test)]
 mod tests;

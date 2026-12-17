@@ -121,7 +121,9 @@ authorizes sending.
 At creation and adoption the starting GroupInfo exposes a joining key.
 Freeze that epoch even on a failed upload. Permit only the mandatory
 member advance before joins or content. Keep the successor GroupInfo
-sealed. The latest public tree can be fetched separately. Regular
+sealed. The latest public tree can be fetched separately. Compare
+all admission pages for that snapshot with the occupied OpenMLS leaves.
+A page alone gives no right to join or receive history. Regular
 changes do not upload another tree.
 
 ## What a device does
