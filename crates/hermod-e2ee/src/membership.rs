@@ -262,6 +262,21 @@ impl Device {
     }
 }
 
+pub(crate) fn replace(conn: &mut SqliteConnection, old: &Admission, new: &Admission) -> Result<()> {
+    let mut saved = Saved::read(conn, old)?;
+    ensure!(
+        old.group == new.group
+            && old.membership_key == new.membership_key
+            && old.account == new.account
+            && old.device == new.device
+            && old.device_key == new.device_key
+            && new.admitted > old.admitted,
+        "unrelated admission"
+    );
+    saved.place = new.clone();
+    block(set(conn, &name(new), &serde_json::to_string(&saved)?))
+}
+
 pub(crate) fn retained_key(conn: &mut SqliteConnection, leaf: &LeafNode) -> bool {
     let key = format!(
         "admission:{}",

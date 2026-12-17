@@ -22,6 +22,8 @@ use hermod_proto::{
     wire::{Change, Mutation},
 };
 use openmls::prelude::tls_codec::Serialize as _;
+mod joining;
+pub use joining::{Join, Snapshot};
 use openmls::prelude::*;
 use serde::{Deserialize, Serialize};
 use sqlx::{Connection, SqliteConnection};
@@ -40,6 +42,10 @@ pub struct Draft {
     commit: Commit,
     head: Signed<Head>,
     actor: Admission,
+    /// On rejection restore a displaced local group, and retain the
+    /// confirmed signer of a returning device.
+    parked: bool,
+    replaced: Option<Admission>,
     #[serde(with = "serde_with::As::<hermod_proto::B64>")]
     body: Vec<u8>,
     objects: Vec<Bytes>,
@@ -201,6 +207,8 @@ impl Build<'_> {
             commit,
             head: signed,
             actor: self.actor.clone(),
+            parked: false,
+            replaced: None,
             body,
             objects,
         })
@@ -557,6 +565,9 @@ impl Device {
                 group.epoch().as_u64() == status.current.epoch,
                 "tentative epoch mismatch"
             );
+            if draft.attempt().operation == Operation::Join {
+                joining::accept(&mut tx, &draft, &group, now)?;
+            }
             if let Some(old) = current_group_id(&mut tx, room)
                 && old != id
             {
@@ -572,6 +583,10 @@ impl Device {
             note_places(&mut tx, &group, now);
         } else {
             match draft.attempt().operation {
+                Operation::Join => {
+                    group.delete(provider.storage())?;
+                    joining::reject(&mut tx, &draft)?;
+                }
                 Operation::Create | Operation::StartOver => {
                     group.delete(provider.storage())?;
                     crate::membership::erase(&mut tx, &draft.actor)?;
@@ -597,4 +612,28 @@ impl Device {
         crate::scrub(&mut self.conn);
         Ok(true)
     }
+}
+
+/// A replacement at the same index with the same signer is still a
+/// new admission. A normal path update never calls this function.
+fn arrival(
+    conn: &mut SqliteConnection,
+    group: &MlsGroup,
+    actor: &Admission,
+    now: i64,
+) -> Result<()> {
+    let member = group
+        .members()
+        .find(|m| m.index.u32() == actor.leaf)
+        .context("missing new member")?;
+    ensure!(
+        member.signature_key == actor.membership_key
+            && actor.admitted == Some(group.epoch().as_u64()),
+        "wrong admission"
+    );
+    let grp = base16ct::lower::encode_string(group.group_id().as_slice());
+    block(sqlx::query("INSERT OR REPLACE INTO hermod_places (grp,place,keys,epoch,seen,heard) VALUES (?,?,?,?,?,1)")
+        .bind(grp).bind(crate::place_of(&member)).bind(crate::keys_of(&member))
+        .bind(i64::try_from(group.epoch().as_u64())?).bind(now).execute(conn))?;
+    Ok(())
 }

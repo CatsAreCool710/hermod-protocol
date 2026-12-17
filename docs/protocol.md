@@ -1628,6 +1628,16 @@ cannot cancel a cause. The sending device checks the accepted head,
 current access, every admission and the latest signed device lists
 before releasing output.
 
+## Joining and replacing a place
+
+Verify the sealed GroupInfo against the public tree, signed head,
+verified occupants and installed proposer. Authenticate the exact join
+note inside the external commit and seal a matching copy of the whole
+commit. Check the new path and proposals before submitting. An old
+place for this device must be replaced with the original credential
+and membership signer. Confirming the join starts a new admission,
+including when the same leaf number is assigned.
+
 ## Versioning
 
 `PROTOCOL_VERSION` goes up whenever the wire format changes

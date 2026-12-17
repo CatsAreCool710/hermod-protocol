@@ -80,6 +80,13 @@ start. No joins or content use that epoch. Drop the clear import material
 on completion or staging expiry and keep only the sealed successor
 GroupInfo for subsequent joins.
 
+## Returning devices
+
+A returning device that still occupies a place reuses its exact
+membership signing key. This links its old and new admissions in
+the public tree. The invitation note and the successor GroupInfo
+remain room-sealed.
+
 ## What staff can see
 
 Staff tools list hosted public channels only. An invite-only channel

@@ -1476,10 +1476,10 @@ impl MlsExporter for BaseKey<'_> {
 fn external_join<P: OpenMlsProvider>(
     room: &str,
     provider: &P,
+    verified_replacement: bool,
     info: openmls::messages::group_info::VerifiableGroupInfo,
     tree: RatchetTreeIn,
-    credential: CredentialWithKey,
-    signer: &SignatureKeyPair,
+    (credential, signer): (CredentialWithKey, &SignatureKeyPair),
     note: &[u8],
 ) -> anyhow::Result<(MlsGroup, CommitMessageBundle)> {
     // The storage's errors differ by provider: said with Debug.
@@ -1496,9 +1496,10 @@ fn external_join<P: OpenMlsProvider>(
         .finalize(provider)
         .map_err(|e| anyhow!("could not join: {e:?}"))?;
     let own = mls.own_leaf_index();
-    if !mls
-        .members()
-        .any(|m| m.index != own && Member::check(room, &m).is_some())
+    if !verified_replacement
+        && !mls
+            .members()
+            .any(|m| m.index != own && Member::check(room, &m).is_some())
     {
         let _ = mls.delete(provider.storage());
         bail!("the GroupInfo is for a group with no member whose certificate checks out");
@@ -2890,10 +2891,10 @@ impl Device {
             external_join(
                 &id,
                 &scratch,
+                false,
                 info.clone(),
                 tree.clone(),
-                credential,
-                &signer,
+                (credential, &signer),
                 note,
             )?;
             self.forget(&id);
@@ -2901,20 +2902,27 @@ impl Device {
         let (signer, credential) = self.new_signer(&id)?;
         set_unconfirmed(&mut self.conn, &id, &group)?;
         let provider = Provider::new(&mut self.conn, &self.crypto);
-        let (mls, bundle) =
-            match external_join(&id, &provider, info, tree, credential, &signer, note) {
-                Ok(done) => done,
-                Err(e) => {
-                    let _ = SignatureKeyPair::delete(
-                        &Storage::new(&mut self.conn),
-                        signer.public(),
-                        CIPHERSUITE.signature_algorithm(),
-                    );
-                    let _ = clear_unconfirmed(&mut self.conn, &id);
-                    scrub(&mut self.conn);
-                    return Err(e);
-                }
-            };
+        let (mls, bundle) = match external_join(
+            &id,
+            &provider,
+            false,
+            info,
+            tree,
+            (credential, &signer),
+            note,
+        ) {
+            Ok(done) => done,
+            Err(e) => {
+                let _ = SignatureKeyPair::delete(
+                    &Storage::new(&mut self.conn),
+                    signer.public(),
+                    CIPHERSUITE.signature_algorithm(),
+                );
+                let _ = clear_unconfirmed(&mut self.conn, &id);
+                scrub(&mut self.conn);
+                return Err(e);
+            }
+        };
         // The epoch is only counted as seen once the server takes the
         // join (`accepted`): anyone with the room key can seal a GroupInfo
         // of this group at a made-up epoch, and counting that would bar

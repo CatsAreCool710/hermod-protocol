@@ -399,6 +399,14 @@ gone. Opening the store always requires a new review. The same check
 covers receipts, notes, audio, text, moves, welcomes and history
 keys. Key verification and removal work can continue while waiting.
 
+### Losing a replacement attempt
+
+OpenMLS finalizes an external join immediately. The device keeps
+the prior group separately in its protected store until a matched
+answer. Rejection restores that group. Acceptance retires the old
+copy and updates the admission while retaining its signer. A
+timeout leaves the decision open.
+
 ### Who may take whom out
 
 MLS lets any member propose and commit a removal. Hermod limits what
