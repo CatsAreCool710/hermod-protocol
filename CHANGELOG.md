@@ -12,6 +12,8 @@ Start each server with an empty database and log in again from each app, so that
 
 ### Versions and connections
 
+- Documented distinct Remove reference comparison and added a signed replay test for repeated references across member and observer views.
+
 - Added version 1 device proofs, scoped account and group identities and signed attempts for local and federated room changes. A retry can renew its session without changing what it submitted.
 
 - The protocol version on the wire is 1 (`PROTOCOL_VERSION`). Until version 1.0, messages and encryption can change between releases while it stays 1, and nothing is kept for a peer of another release. Build a server and the apps that use it against the same release. A mismatch the version does not catch fails when a message does not decode.

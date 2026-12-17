@@ -1344,6 +1344,23 @@ hold or evidence invalidates the old revision even at the same epoch.
 To query or retry after reconnect, keep the original attempt and body
 and prove the new session. A signature alone grants no access.
 
+### Repeated Remove references
+
+Compare the distinct Remove references OpenMLS resolves with the
+active batch. Repeating a reference in a signed member commit has one
+effect on the tree. Keep the original bytes for replay. Reject two
+distinct proposals for one leaf and every Add. A missing reference
+blocks staging until its original proposal arrives. Never infer the
+number of wire entries from a staged queue or use private Serde fields.
+
+The sender, path, exact targets, attempt, revision and authenticated
+backing still have to match. One proof mapping per distinct reference
+is required. The signed example in `hermod-e2ee/tests/repeated_remove.rs`
+checks the sender's tree against independent observer, live and offline
+processing. Both copies of the receiving member derive the same epoch
+authenticator. Only public MLS messages and the public result tree
+are in the fixture.
+
 ## Versioning
 
 `PROTOCOL_VERSION` goes up whenever the wire format changes
