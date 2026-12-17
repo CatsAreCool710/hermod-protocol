@@ -3437,8 +3437,7 @@ pub enum RoomRequest {
     /// one public channel of a name, whatever its reach.
     ChannelCreate {
         name: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        roster: Option<moderation::SignedRoster>,
+        roster: moderation::SignedRoster,
         /// Its first rules, signed by the creator under that roster, so
         /// it starts with them: its talk time limit, history and welcome.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -9044,18 +9043,6 @@ mod tests {
         assert!(json.contains(r#""local":true"#), "{json}");
         assert_eq!(serde_json::from_str::<RoomEvent>(&json).unwrap(), local);
         assert!(!serde_json::to_string(&channel).unwrap().contains("local"));
-        // A new channel is local unless its maker says otherwise.
-        let create: RoomRequest =
-            serde_json::from_str(r#"{"type":"channel_create","name":"General"}"#).unwrap();
-        assert_eq!(
-            create,
-            RoomRequest::ChannelCreate {
-                name: "General".into(),
-                roster: None,
-                rules: None,
-                federated: false,
-            }
-        );
         let find = RoomRequest::ChannelFind {
             name: "General".into(),
             reach: Some(Reach::Local),
@@ -9066,6 +9053,43 @@ mod tests {
         let json = serde_json::to_string(&channel).unwrap();
         assert!(json.contains(r#""problem":"unreachable""#), "{json}");
         assert_eq!(serde_json::from_str::<RoomEvent>(&json).unwrap(), channel);
+    }
+
+    #[test]
+    fn a_public_channel_requires_a_first_roster_and_defaults_to_local() {
+        use ed25519_dalek::{Signer, SigningKey};
+        use moderation::{Admin, Level, NextRoster, SignedRoster};
+
+        let owner = SigningKey::from_bytes(&[7; 32]);
+        let by = owner.verifying_key().to_bytes().to_vec();
+        let room = channel_room_id("General", "example.org", Reach::Local);
+        let roster = NextRoster::first(&room).roster(vec![Admin {
+            address: "ana@example.org".into(),
+            key: by.clone(),
+            level: Level::Owner,
+        }]);
+        let roster = serde_json::to_vec(&roster).unwrap();
+        let signature = owner.sign(&SignedRoster::signed_message(&roster));
+        let create = RoomRequest::ChannelCreate {
+            name: "General".into(),
+            roster: SignedRoster {
+                roster,
+                by,
+                signature: signature.to_bytes().to_vec(),
+            },
+            rules: None,
+            federated: false,
+        };
+        let mut json = serde_json::to_value(&create).unwrap();
+        assert!(json.get("federated").is_none());
+        assert_eq!(
+            serde_json::from_value::<RoomRequest>(json.clone()).unwrap(),
+            create
+        );
+        json["roster"] = serde_json::Value::Null;
+        assert!(serde_json::from_value::<RoomRequest>(json.clone()).is_err());
+        json.as_object_mut().unwrap().remove("roster");
+        assert!(serde_json::from_value::<RoomRequest>(json).is_err());
     }
 
     #[test]
