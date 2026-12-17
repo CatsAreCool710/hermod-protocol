@@ -103,6 +103,13 @@ prior public tree, signed evidence and still-sealed GroupInfo.
 A reviewer needs independent continuity evidence. The former group
 gets no new room key.
 
+## Restart recipients
+
+The host can see which device asks for a private restart grant, its
+temporary public key, the granting device and expiry. Expire pending
+delivery within seven days. The new room key goes only to the
+authorized device.
+
 ## What staff can see
 
 Staff tools list hosted public channels only. An invite-only channel

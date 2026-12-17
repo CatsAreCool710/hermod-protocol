@@ -1660,6 +1660,16 @@ head and frozen manifest in the new creator's immediate self-update.
 The signed request covers every sealed review page in order. Each
 page has a distinct digest and its own 4 MiB ceiling.
 
+## Private restart delivery
+
+Check the receipt against the prior head, accepted starter request
+and first signed successor head. The recipient signs a fresh HPKE
+key for that receipt and group. A verified member checks the
+recipient's place, current signed device list and exclusion set again
+before replying. Repeat the access checks on delivery. Cancellation,
+use and expiry retire the private half. Neither the request nor the
+grant admits a device.
+
 ## Versioning
 
 `PROTOCOL_VERSION` goes up whenever the wire format changes

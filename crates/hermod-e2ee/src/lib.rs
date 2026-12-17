@@ -47,6 +47,7 @@
 pub mod account;
 pub mod admission;
 pub mod audience;
+pub mod grant;
 pub mod handoff;
 pub mod membership;
 pub mod profile;
@@ -2277,6 +2278,17 @@ impl Device {
         .execute(&mut conn)
         .await?;
 
+        sqlx::query(
+            "CREATE TABLE IF NOT EXISTS hermod_restart_keys (
+            room TEXT PRIMARY KEY, request BLOB NOT NULL UNIQUE, signed TEXT NOT NULL,
+            secret BLOB NOT NULL, expires INTEGER NOT NULL)",
+        )
+        .execute(&mut conn)
+        .await?;
+        sqlx::query("DELETE FROM hermod_restart_keys WHERE expires<=?")
+            .bind(now_secs())
+            .execute(&mut conn)
+            .await?;
         let crypto = RustCrypto::default();
         let address = get(&mut conn, "address").await?.unwrap_or_default();
         let id = match get(&mut conn, "id").await? {

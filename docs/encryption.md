@@ -423,6 +423,14 @@ place and every external Remove. Missing evidence stops recovery.
 The new group begins with one authorized device. No old path secret,
 history key or old member signer is used to create it.
 
+### One key for one recipient
+
+Use the OpenMLS provider's HPKE operation with a purpose separate
+from history hand-off. Bind the exact signed request to the sealed
+room key. Verify the signer, transition and current place before
+opening. Check the resulting room id. A grant carries no history or
+MLS epoch secrets and does not release the admission wait.
+
 ### Who may take whom out
 
 MLS lets any member propose and commit a removal. Hermod limits what

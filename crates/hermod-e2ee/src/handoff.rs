@@ -31,7 +31,7 @@ const SIGN_LABEL: &str = "history bundle";
 /// keeps the sealed part under [`MAX_HISTORY_BUNDLE`].
 const PART_BUDGET: usize = MAX_HISTORY_BUNDLE - 4 * 1024;
 
-fn hpke() -> HpkeConfig {
+pub(crate) fn hpke() -> HpkeConfig {
     HpkeConfig(
         CIPHERSUITE.hpke_kem_algorithm(),
         CIPHERSUITE.hpke_kdf_algorithm(),

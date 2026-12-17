@@ -293,6 +293,130 @@ async fn the_replacement_phone_checks_every_leaf_and_starts_a_fresh_private_grou
             .is_err()
     );
     assert!(!phone.is_ready(&room.id()));
+    use crate::{
+        admission::{Gate, Review as AdmissionReview},
+        grant::Transition,
+    };
+    use hermod_proto::restart::{Device as Recipient, GRANT_SECONDS, Restarted};
+    let mut sibling = accounts.device("kim@example.org").await;
+    let devices = vec![
+        DeviceEntry {
+            device: phone.id.clone(),
+            key: phone.device_key(),
+        },
+        DeviceEntry {
+            device: sibling.id.clone(),
+            key: sibling.device_key(),
+        },
+    ];
+    let latest = secret.sign_device_list(&account.address, 3, devices);
+    let allowed = Right {
+        current: &latest,
+        ..right
+    };
+    let recipient = Recipient {
+        account: account.clone(),
+        id: sibling.id.clone(),
+        key: sibling.device_key.verifying_key().to_bytes(),
+    };
+    let receipt = Restarted {
+        issuer: state.issuer.clone(),
+        channel: hub.channel.clone(),
+        previous: head.digest(),
+        accepted: request.digest(),
+        next: draft.head().digest(),
+        attempt: draft.attempt().clone(),
+    };
+    let receipt = Signed::sign(&receipt, &server).unwrap();
+    let transition = Transition {
+        verified: &verified,
+        origin: &origin,
+        receipt: &receipt,
+        start: &request,
+        next: draft.head(),
+        starter: draft.actor(),
+    };
+    assert!(old.request_restart_key(&transition, &old_right).is_err());
+    assert!(sibling.request_restart_key(&transition, &right).is_err());
+    let ask = sibling.request_restart_key(&transition, &allowed).unwrap();
+    assert_eq!(
+        sibling.request_restart_key(&transition, &allowed).unwrap(),
+        ask
+    );
+    let first = draft.head().open(&draft.actor().device_key).unwrap();
+    let live = Base {
+        at: &accepted.current,
+        channel: &hub.channel,
+        occupied: std::slice::from_ref(draft.actor()),
+        installed: Some(&hub.key),
+        previous: Some((draft.head(), &first)),
+    };
+    assert!(
+        phone
+            .grant_restart_key(&transition, &live, &room, &ask, &recipient, &allowed)
+            .is_err()
+    );
+    let (_, _, clean) = announcement(&live);
+    phone
+        .synchronize(
+            &live,
+            &origin,
+            &Signed::sign(&clean, &server).unwrap(),
+            |_, _| false,
+        )
+        .unwrap();
+    assert_eq!(
+        phone
+            .review(&live, true, |_| AdmissionReview::Authorized(&latest))
+            .unwrap(),
+        Gate::Released
+    );
+    let grant = phone
+        .grant_restart_key(&transition, &live, &room, &ask, &recipient, &allowed)
+        .unwrap();
+    assert!(
+        phone
+            .grant_restart_key(&transition, &live, &room, &ask, &recipient, &right)
+            .is_err()
+    );
+    assert!(
+        old.open_restart_key(&transition, &old_right, &ask, draft.actor(), &grant)
+            .is_err()
+    );
+    assert!(
+        sibling
+            .open_restart_key(&transition, &allowed, &ask, &old_place, &grant)
+            .is_err()
+    );
+    assert_eq!(
+        sibling
+            .open_restart_key(&transition, &allowed, &ask, draft.actor(), &grant)
+            .unwrap(),
+        room
+    );
+    assert!(
+        sibling
+            .open_restart_key(&transition, &allowed, &ask, draft.actor(), &grant)
+            .is_err()
+    );
+    assert!(!sibling.is_ready(&room.id()));
+    let other = sibling.request_restart_key(&transition, &allowed).unwrap();
+    assert_ne!(other, ask);
+    let another = phone
+        .grant_restart_key(&transition, &live, &room, &other, &recipient, &allowed)
+        .unwrap();
+    sibling.skew = GRANT_SECONDS + 1;
+    assert!(
+        sibling
+            .open_restart_key(&transition, &allowed, &other, draft.actor(), &another)
+            .is_err()
+    );
+    sibling.skew = 0;
+    assert!(
+        sibling
+            .open_restart_key(&transition, &allowed, &other, draft.actor(), &another)
+            .is_err()
+    );
     phone.restart_saved(draft.attempt()).unwrap();
     assert!(phone.restart_room(draft.attempt()).is_err());
 }

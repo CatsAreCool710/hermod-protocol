@@ -1,0 +1,281 @@
+//! A private restart grant carries only the fresh room key. It never
+//! supplies membership, an MLS secret or a history hand-off.
+
+use crate::{
+    Device, RoomKey,
+    account::random32,
+    block,
+    handoff::hpke,
+    round::{Base, restart::Right},
+};
+use anyhow::{Context, Result, anyhow, ensure};
+use hermod_mls::coverage::Verified;
+use hermod_proto::{
+    binding::{Admission, Id, Operation},
+    control::Origin,
+    keys,
+    record::{Digest, Signed},
+    restart::{
+        Device as Recipient, GRANT_SECONDS, Head, RestartKeyGrant, RestartKeyRequest, Restarted,
+        StartOver,
+    },
+};
+use openmls::prelude::{
+    HpkeCiphertext, OpenMlsCrypto,
+    tls_codec::{Deserialize as _, Serialize as _},
+};
+use zeroize::Zeroizing;
+
+/// The caller also verifies the new epoch and its successors against
+/// public state, and checks current access on each use of this record.
+pub struct Transition<'a> {
+    pub verified: &'a Verified,
+    pub receipt: &'a Signed<Restarted>,
+    pub origin: &'a Origin<'a>,
+    pub start: &'a Signed<StartOver>,
+    pub next: &'a Signed<Head>,
+    pub starter: &'a Admission,
+}
+
+impl Transition<'_> {
+    fn check(&self, now: i64) -> Result<Restarted> {
+        let receipt = self
+            .receipt
+            .open(&self.origin.key.key)
+            .context("invalid restart receipt")?;
+        let state = self.verified.state();
+        let first = self
+            .next
+            .open(&self.starter.device_key)
+            .context("invalid restart head")?;
+        let start = self
+            .start
+            .open(&self.starter.device_key)
+            .context("invalid restart signature")?;
+        let a = &receipt.attempt;
+        let old = &state.position;
+        ensure!(
+            self.origin.issued(&receipt.issuer, now)
+                && self.origin.domain == receipt.channel.host
+                && receipt.channel == state.authority.channel
+                && receipt.previous == state.head.digest()
+                && receipt.accepted == self.start.digest()
+                && receipt.next == self.next.digest()
+                && start.frozen == self.verified.frozen()
+                && start.previous == receipt.previous
+                && start.starter == Recipient::from(self.starter)
+                && start.create.valid()
+                && start.create.attempt == *a
+                && a.operation == Operation::StartOver
+                && a.revision == old.revision
+                && a.control_revision == old.control_revision
+                && a.group.room != old.group.room
+                && old.group.generation.checked_add(1) == Some(a.group.generation)
+                && a.base == 0
+                && first.epoch == 1
+                && first.previous == Some(receipt.previous)
+                && first.channel == receipt.channel
+                && first.attempt == *a
+                && first.actor == *self.starter
+                && self.starter.group == a.group
+                && self.starter.leaf == 0
+                && self.starter.admitted == Some(0),
+            "unrelated private restart"
+        );
+        Ok(receipt)
+    }
+
+    fn recipient(
+        &self,
+        request: &Signed<RestartKeyRequest>,
+        device: &Recipient,
+        right: &Right<'_>,
+        now: i64,
+    ) -> Result<RestartKeyRequest> {
+        let receipt = self.check(now)?;
+        ensure!(
+            right.allows(self.verified, device, now),
+            "ineligible recipient"
+        );
+        request
+            .recipient(
+                device,
+                &receipt.channel,
+                &receipt.attempt.group,
+                self.receipt.digest(),
+                now,
+            )
+            .context("invalid recipient request")
+    }
+}
+
+fn scope(r: &Signed<RestartKeyRequest>) -> Vec<u8> {
+    keys::signed("private restart grant", &[&r.digest().0])
+}
+
+impl Device {
+    fn recipient(&self, right: &Right<'_>) -> Result<Recipient> {
+        let account = right.place.account.clone();
+        ensure!(
+            self.address == account.address
+                && self
+                    .secret
+                    .as_ref()
+                    .is_some_and(|s| s.identity_key() == account.identity),
+            "wrong recipient account"
+        );
+        Ok(Recipient {
+            account,
+            id: self.id.clone(),
+            key: self.device_key.verifying_key().to_bytes(),
+        })
+    }
+
+    pub fn request_restart_key(
+        &mut self,
+        transition: &Transition<'_>,
+        right: &Right<'_>,
+    ) -> Result<Signed<RestartKeyRequest>> {
+        self.expire_restart_keys()?;
+        let now = self.now();
+        let receipt = transition.check(now)?;
+        let recipient = self.recipient(right)?;
+        ensure!(
+            right.allows(transition.verified, &recipient, now),
+            "ineligible recipient"
+        );
+        let group = receipt.attempt.group;
+        let saved: Option<String> = block(
+            sqlx::query_scalar("SELECT signed FROM hermod_restart_keys WHERE room=?")
+                .bind(&group.room)
+                .fetch_optional(&mut self.conn),
+        )?;
+        if let Some(s) = saved {
+            let request = serde_json::from_str(&s)?;
+            transition.recipient(&request, &recipient, right, now)?;
+            return Ok(request);
+        }
+        let seed = Zeroizing::new(random32());
+        let pair = self
+            .crypto
+            .derive_hpke_keypair(hpke(), seed.as_slice())
+            .map_err(|_| anyhow!("recipient key generation failed"))?;
+        let r = RestartKeyRequest {
+            channel: receipt.channel,
+            group,
+            receipt: transition.receipt.digest(),
+            recipient,
+            challenge: Id::fresh(),
+            issued: now,
+            expires: now.checked_add(GRANT_SECONDS).context("expiry overflow")?,
+            hpke: pair.public.as_slice().try_into()?,
+        };
+        let request = Signed::sign(&r, &self.device_key).context("request too large")?;
+        transition.recipient(&request, &r.recipient, right, now)?;
+        let secret = Zeroizing::new(pair.private.to_vec());
+        block(sqlx::query("INSERT INTO hermod_restart_keys(room,request,signed,secret,expires) VALUES(?,?,?,?,?)")
+            .bind(&r.group.room).bind(request.digest().0.as_slice()).bind(serde_json::to_string(&request)?)
+            .bind(secret.as_slice()).bind(r.expires).execute(&mut self.conn))?;
+        Ok(request)
+    }
+
+    pub fn grant_restart_key(
+        &mut self,
+        transition: &Transition<'_>,
+        base: &Base<'_>,
+        room: &RoomKey,
+        request: &Signed<RestartKeyRequest>,
+        recipient: &Recipient,
+        right: &Right<'_>,
+    ) -> Result<Signed<RestartKeyGrant>> {
+        let now = self.now();
+        let r = transition.recipient(request, recipient, right, now)?;
+        ensure!(
+            r.channel == *base.channel && r.group == base.at.group && room.id() == r.group.room,
+            "wrong recipient group"
+        );
+        crate::admission::confirmed(&mut self.conn, base)?;
+        let g = self.group(&room.id()).context("no current group")?;
+        base.verify(g.mls.public_group())?;
+        ensure!(g.ready(), "membership not cleared");
+        let by = base
+            .occupied
+            .iter()
+            .find(|p| p.leaf == g.mls.own_leaf_index().u32())
+            .context("missing grant signer")?;
+        self.retained(by)?;
+        let key = Zeroizing::new(room.to_bytes());
+        let sealed = self
+            .crypto
+            .hpke_seal(hpke(), &r.hpke, &scope(request), &[], key.as_slice())
+            .map_err(|_| anyhow!("restart key sealing failed"))?;
+        let grant = RestartKeyGrant {
+            request: request.digest(),
+            by: by.clone(),
+            expires: r.expires,
+            sealed_key: sealed.tls_serialize_detached()?,
+        };
+        Signed::sign(&grant, &self.device_key).context("grant too large")
+    }
+
+    /// The sender must be independently authenticated in the current
+    /// group. Consuming a grant never opens a device's admission gate.
+    pub fn open_restart_key(
+        &mut self,
+        transition: &Transition<'_>,
+        right: &Right<'_>,
+        request: &Signed<RestartKeyRequest>,
+        signer: &Admission,
+        grant: &Signed<RestartKeyGrant>,
+    ) -> Result<RoomKey> {
+        self.expire_restart_keys()?;
+        let now = self.now();
+        let r = transition.recipient(request, &self.recipient(right)?, right, now)?;
+        let g = grant
+            .grant(signer, request, &r, now)
+            .context("invalid private grant")?;
+        let secret: Vec<u8> = block(
+            sqlx::query_scalar(
+                "SELECT secret FROM hermod_restart_keys WHERE room=? AND request=? AND expires>?",
+            )
+            .bind(&r.group.room)
+            .bind(g.request.0.as_slice())
+            .bind(now)
+            .fetch_optional(&mut self.conn),
+        )?
+        .context("missing recipient key")?;
+        let secret = Zeroizing::new(secret);
+        let cipher = HpkeCiphertext::tls_deserialize_exact(g.sealed_key)?;
+        let key = Zeroizing::new(
+            self.crypto
+                .hpke_open(hpke(), &cipher, &secret, &scope(request), &[])
+                .map_err(|_| anyhow!("grant does not open"))?,
+        );
+        let room = RoomKey::from_bytes(key.as_slice().try_into()?);
+        ensure!(room.id() == r.group.room, "wrong granted key");
+        self.cancel_restart_key(g.request)?;
+        Ok(room)
+    }
+
+    pub fn cancel_restart_key(&mut self, request: Digest) -> Result<()> {
+        block(
+            sqlx::query("DELETE FROM hermod_restart_keys WHERE request=?")
+                .bind(request.0.as_slice())
+                .execute(&mut self.conn),
+        )?;
+        crate::scrub(&mut self.conn);
+        Ok(())
+    }
+
+    pub fn expire_restart_keys(&mut self) -> Result<()> {
+        let changed = block(
+            sqlx::query("DELETE FROM hermod_restart_keys WHERE expires<=?")
+                .bind(self.now())
+                .execute(&mut self.conn),
+        )?;
+        if changed.rows_affected() > 0 {
+            crate::scrub(&mut self.conn);
+        }
+        Ok(())
+    }
+}
