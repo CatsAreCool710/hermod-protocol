@@ -1773,3 +1773,11 @@ retirement check. A current host signing key authenticates the reply.
 A digest of the OpenMLS group id distinguishes an adopted instance.
 Never infer that digest from a sealed group or reuse a closure notice
 as permission to erase another copy.
+
+## Finishing local retirement
+
+At retirement remove matching group state through OpenMLS, including
+any parked join, pending draft and retained membership keys. Delete
+history, handoff and restart keys in the same device transaction.
+Retain the group retirement floor. The encrypted store also records
+whether local app cleanup still has to finish after a crash.

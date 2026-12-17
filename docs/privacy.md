@@ -624,3 +624,9 @@ the person's decision stay on the device. The host retains a lookup
 digest, creation, signed origin digest, generation and, where known,
 a digest of the MLS group id for late checks. This holds no member
 list, content, tree or room secret.
+
+## Finishing local retirement
+
+A question about an old copy, its answer and the random id used to
+finish cleanup stay in the device's encrypted store. Other devices
+settle their own copies independently.

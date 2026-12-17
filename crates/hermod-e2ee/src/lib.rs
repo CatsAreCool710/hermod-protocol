@@ -47,6 +47,7 @@ pub mod membership;
 pub mod profile;
 mod queue;
 pub mod replay;
+pub mod retirement;
 pub mod room;
 pub mod round;
 

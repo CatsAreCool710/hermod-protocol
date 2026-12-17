@@ -296,6 +296,21 @@ pub(crate) fn retained_key(conn: &mut SqliteConnection, leaf: &LeafNode) -> bool
     !matches!(block(get(conn, &key)), Ok(None))
 }
 
+pub(crate) fn in_room(conn: &mut SqliteConnection, room: &str) -> Result<Vec<Admission>> {
+    let saved: Vec<String> = block(
+        sqlx::query_scalar("SELECT value FROM hermod_device WHERE key LIKE 'admission:%'")
+            .fetch_all(conn),
+    )?;
+    let mut found = Vec::new();
+    for json in saved {
+        let record: Saved = serde_json::from_str(&json)?;
+        if record.place.group.room == room {
+            found.push(record.place);
+        }
+    }
+    Ok(found)
+}
+
 pub(crate) fn erase(conn: &mut SqliteConnection, a: &Admission) -> Result<()> {
     Saved::read(conn, a)?;
     SignatureKeyPair::delete(

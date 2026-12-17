@@ -12,6 +12,9 @@ Start each server with an empty database and log in again from each app, so that
 
 ### Versions and connections
 
+- Persist the device's channel binding when it accepts a head. Erase
+  retired MLS and history keys together and resume interrupted cleanup.
+
 - Verify the signed roster and unchanged rules when a local account
   accepts promotion to co-owner of a public channel.
 

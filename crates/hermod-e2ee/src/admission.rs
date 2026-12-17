@@ -104,6 +104,10 @@ impl Device {
     ) -> Result<Gate> {
         let room = &base.at.group.room;
         self.hold_output(room);
+        ensure!(
+            self.retirement_state(room)? == crate::retirement::Action::Keep,
+            "channel copy is closed"
+        );
         let installed = base.installed.context("adoption required")?;
         let g = self.group(room).context("missing confirmed group")?;
         base.verify(g.mls.public_group())?;

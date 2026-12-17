@@ -1,0 +1,308 @@
+//! Device-local channel lifetime. No closure event or failed open is
+//! permission to forget a channel. Recheck the copy inside the key-store
+//! transaction and leave a durable instruction for app storage.
+use crate::{
+    CIPHERSUITE, Device, RoomKey, Storage, block, get, membership, round, scrub, set, set_left,
+    unhex,
+};
+use anyhow::{Context, Result, ensure};
+use hermod_proto::{
+    binding::{Channel, Group, Id, Operation},
+    federation::ServerKey,
+    record::Signed,
+    retirement::{Answer, CopyState, Decision, End, Pending, Query},
+};
+use openmls::prelude::{GroupId, MlsGroup};
+use openmls_basic_credential::SignatureKeyPair;
+use serde::{Deserialize, Serialize};
+use sqlx::{Connection, SqliteConnection};
+
+#[derive(Serialize, Deserialize)]
+struct Local {
+    host: String,
+    copy: CopyState,
+    // Persist the id of the question or cleanup in the encrypted
+    // device database. Never share it through the account vault.
+    cleanup: Option<Id>,
+}
+
+fn load(conn: &mut SqliteConnection, room: &str) -> Result<Option<Local>> {
+    block(get(conn, &format!("copy:{room}")))?
+        .map(|s| serde_json::from_str(&s))
+        .transpose()
+        .map_err(Into::into)
+}
+fn save(conn: &mut SqliteConnection, room: &str, local: &Local) -> Result<()> {
+    block(set(
+        conn,
+        &format!("copy:{room}"),
+        &serde_json::to_string(local)?,
+    ))
+}
+
+/// Called in the acceptance transaction, both on replay and on an
+/// originating device. A later creation gets a fresh instance.
+pub(crate) fn bind(conn: &mut SqliteConnection, channel: &Channel, group: &Group) -> Result<()> {
+    let room = &group.room;
+    let end = End::observed(channel.clone(), group).context("invalid group binding")?;
+    if let Some(old) = load(conn, room)? {
+        ensure!(
+            old.cleanup.is_none() && !old.copy.closed(),
+            "channel copy is closed"
+        );
+        if old.copy.binding() == Some(&end) {
+            return Ok(());
+        }
+    }
+    save(
+        conn,
+        room,
+        &Local {
+            host: channel.host.clone(),
+            copy: CopyState::new(Some(end)),
+            cleanup: None,
+        },
+    )
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Action {
+    /// No local retirement decision.
+    Keep,
+    /// Ask once. The person can also choose to keep this copy closed.
+    Ask(Id),
+    /// Already asked. No traffic, automatic erasure or repeat prompt.
+    Closed(Id),
+    /// Key material is gone. Finish *local* history and list cleanup,
+    /// then acknowledge with the same id before any replacement.
+    Cleanup(Id),
+}
+
+fn state(local: &Local) -> Action {
+    if let Some(id) = local.cleanup {
+        return Action::Cleanup(id);
+    }
+    local
+        .copy
+        .confirmation()
+        .map_or(Action::Keep, Action::Closed)
+}
+
+impl Device {
+    pub fn retirement_state(&mut self, room: &str) -> Result<Action> {
+        Ok(load(&mut self.conn, room)?
+            .as_ref()
+            .map_or(Action::Keep, state))
+    }
+
+    /// Keep pending only on this connection. A never-adopted copy
+    /// lacks a creation pin, even if it has a trusted roster.
+    pub fn check_retirement(&mut self, host: &str, key: &RoomKey) -> Result<(Pending, Query)> {
+        let room = key.id();
+        let local = match load(&mut self.conn, &room)? {
+            Some(saved) => saved,
+            None => {
+                let local = Local {
+                    host: host.into(),
+                    copy: CopyState::new(None),
+                    cleanup: None,
+                };
+                save(&mut self.conn, &room, &local)?;
+                local
+            }
+        };
+        ensure!(
+            local.host == host && state(&local) == Action::Keep,
+            "no open copy on this host"
+        );
+        let p = local.copy.check(host, &room);
+        let q = key.retirement(&p).context("wrong room")?;
+        Ok((p, q))
+    }
+
+    /// A hostile or out-of-order reply has no side effect.
+    pub fn settle_retirement(
+        &mut self,
+        pending: Pending,
+        answer: &Signed<Answer>,
+        keys: &[ServerKey],
+        now: i64,
+    ) -> Result<Option<Action>> {
+        let room = pending.request().room.clone();
+        let Some(mut local) = load(&mut self.conn, &room)? else {
+            return Ok(None);
+        };
+        if state(&local) != Action::Keep {
+            return Ok(None);
+        }
+        let Some(decision) = pending.settle(&mut local.copy, answer, &local.host, keys, now) else {
+            return Ok(None);
+        };
+        match decision {
+            Decision::Keep => Ok(Some(Action::Keep)),
+            Decision::Ask => {
+                self.hold_output(&room);
+                save(&mut self.conn, &room, &local)?;
+                Ok(Some(Action::Ask(
+                    local.copy.confirmation().context("no confirmation")?,
+                )))
+            }
+            Decision::Erase => self.retire_copy(&room, local).map(Some),
+        }
+    }
+
+    pub fn confirm_retirement(&mut self, room: &str, token: Id) -> Result<Option<Action>> {
+        let Some(local) = load(&mut self.conn, room)? else {
+            return Ok(None);
+        };
+        if state(&local) != Action::Closed(token) {
+            return Ok(None);
+        }
+        self.retire_copy(room, local).map(Some)
+    }
+
+    pub fn finish_retirement(&mut self, room: &str, token: Id) -> Result<bool> {
+        if self.retirement_state(room)? != Action::Cleanup(token) {
+            return Ok(false);
+        }
+        block(
+            sqlx::query("DELETE FROM hermod_device WHERE key=?")
+                .bind(format!("copy:{room}"))
+                .execute(&mut self.conn),
+        )?;
+        Ok(true)
+    }
+
+    fn retire_copy(&mut self, room: &str, mut local: Local) -> Result<Action> {
+        self.hold_output(room);
+        let draft = self.draft(room)?;
+        let departures = self.departures()?;
+        let device = self.device_key();
+        let mut tx = block(self.conn.begin())?;
+        let saved = load(&mut tx, room)?.context("missing copy")?;
+        ensure!(
+            saved.copy == local.copy && saved.cleanup.is_none(),
+            "copy changed"
+        );
+        let mut groups = Vec::new();
+        for label in ["group", "pending"] {
+            if let Some(s) = block(get(&mut tx, &format!("{label}:{room}")))? {
+                let id = unhex(&s).context("invalid saved group")?;
+                ensure!(
+                    hermod_proto::binding::belongs_to_room(room, &id),
+                    "wrong room group"
+                );
+                if let Some(known) = local.copy.binding() {
+                    ensure!(
+                        known.group == Some(End::group_id(&id)),
+                        "different installed group"
+                    );
+                }
+                groups.push(id);
+            }
+        }
+        if let Some(d) = draft {
+            let a = d.attempt();
+            let head = d
+                .head()
+                .open(&d.actor().device_key)
+                .context("unverified draft")?;
+            ensure!(
+                head.channel.host == local.host
+                    && local
+                        .copy
+                        .binding()
+                        .is_some_and(|b| b.channel == head.channel),
+                "another creation has an unsettled attempt"
+            );
+            groups.push(a.group.group.clone());
+            round::forget_parked(&mut tx, &d)?;
+            if a.operation == Operation::StartOver {
+                round::restart::discard(&mut tx, a)?;
+            }
+        }
+        for a in membership::in_room(&mut tx, room)? {
+            groups.push(a.group.group.clone());
+            membership::erase(&mut tx, &a)?;
+        }
+        for record in departures {
+            if record
+                .open(&device)
+                .is_some_and(|d| d.place.group.room == room)
+            {
+                block(
+                    sqlx::query("DELETE FROM hermod_device WHERE key=?")
+                        .bind(format!(
+                            "departure:{}",
+                            hermod_proto::to_b64(&record.digest().0)
+                        ))
+                        .execute(&mut *tx),
+                )?;
+            }
+        }
+        let archived: Vec<String> = block(
+            sqlx::query_scalar("SELECT DISTINCT grp FROM hermod_epochs WHERE room=?")
+                .bind(room)
+                .fetch_all(&mut *tx),
+        )?;
+        for text in archived {
+            let Some(id) = unhex(&text) else { continue };
+            if hermod_proto::binding::belongs_to_room(room, &id) {
+                groups.push(id);
+            }
+        }
+        groups.sort();
+        groups.dedup();
+        for bytes in groups {
+            let id = GroupId::from_slice(&bytes);
+            let store = Storage::new(&mut tx);
+            if let Some(mut group) = MlsGroup::load(&store, &id)? {
+                if let Some(leaf) = group.own_leaf_node() {
+                    SignatureKeyPair::delete(
+                        &store,
+                        leaf.signature_key().as_slice(),
+                        CIPHERSUITE.signature_algorithm(),
+                    )?;
+                }
+                group.delete(&store)?;
+            }
+            set_left(&mut tx, &id)?;
+            for table in ["hermod_frames", "hermod_places"] {
+                block(
+                    sqlx::query(&format!("DELETE FROM {table} WHERE grp=?"))
+                        .bind(base16ct::lower::encode_string(&bytes))
+                        .execute(&mut *tx),
+                )?;
+            }
+        }
+        for table in ["hermod_epochs", "hermod_handoff", "hermod_restart_keys"] {
+            block(
+                sqlx::query(&format!("DELETE FROM {table} WHERE room=?"))
+                    .bind(room)
+                    .execute(&mut *tx),
+            )?;
+        }
+        for label in [
+            "group",
+            "pending",
+            "draft",
+            "head",
+            "removal",
+            "failed",
+            "unresolved",
+        ] {
+            block(
+                sqlx::query("DELETE FROM hermod_device WHERE key=?")
+                    .bind(format!("{label}:{room}"))
+                    .execute(&mut *tx),
+            )?;
+        }
+        local.cleanup = Some(Id::fresh());
+        save(&mut tx, room, &local)?;
+        block(tx.commit())?;
+        self.groups.remove(room);
+        self.joins.retain(|join| join.room != room);
+        scrub(&mut self.conn);
+        Ok(state(&local))
+    }
+}

@@ -1726,3 +1726,12 @@ that exact offer and the digest of any rules carried to the new
 roster index. Check the complete transfer against the current
 authority. A promotion adds one Owner, retains every existing Owner
 and changes no other staff or rules. Private channels reject it.
+
+## Finishing local retirement
+
+Record the channel binding on acceptance and replay. On verified
+closure or confirmed local erasure the device commits key deletion
+and a device-local cleanup id together. Resume unfinished history and
+list cleanup on startup. Acknowledge the exact id only after cleanup
+and before installing a replacement. Reopening the app never asks a
+second time for a closed copy.

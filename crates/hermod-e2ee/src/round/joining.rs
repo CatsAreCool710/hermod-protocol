@@ -258,6 +258,13 @@ fn move_group(conn: &mut SqliteConnection, attempt: &Attempt, slot: Slot) -> Res
     Ok(())
 }
 
+pub(crate) fn forget_parked(conn: &mut SqliteConnection, draft: &Draft) -> Result<()> {
+    if draft.parked {
+        move_group(conn, draft.attempt(), Slot::Retire)?;
+    }
+    Ok(())
+}
+
 pub(super) fn reject(conn: &mut SqliteConnection, draft: &Draft) -> Result<()> {
     if draft.parked {
         move_group(conn, draft.attempt(), Slot::Restore)?;

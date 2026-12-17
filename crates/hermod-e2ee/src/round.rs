@@ -25,6 +25,7 @@ use openmls::prelude::tls_codec::Serialize as _;
 mod adoption;
 mod joining;
 pub use adoption::Candidate;
+pub(crate) use joining::forget_parked;
 pub mod restart;
 pub use joining::{Join, Snapshot};
 use openmls::prelude::*;
@@ -568,6 +569,10 @@ impl Device {
 
     fn change_group(&mut self, room: &RoomKey, build: Build<'_>) -> Result<Draft> {
         let id = room.id();
+        ensure!(
+            self.retirement_state(&id)? == crate::retirement::Action::Keep,
+            "closed copy"
+        );
         ensure!(!waiting(&mut self.conn, &id), "unsettled change");
         if build.base.installed.is_some() {
             crate::admission::confirmed(&mut self.conn, build.base)?;
@@ -709,6 +714,11 @@ impl Device {
             {
                 set_left(&mut tx, &old)?;
             }
+            let accepted = draft
+                .head
+                .open(&draft.actor.device_key)
+                .context("invalid local head")?;
+            crate::retirement::bind(&mut tx, &accepted.channel, &status.attempt.group)?;
             set_current_group(&mut tx, room, &id)?;
             raise_seen(&mut tx, &id, status.current.epoch)?;
             block(set(

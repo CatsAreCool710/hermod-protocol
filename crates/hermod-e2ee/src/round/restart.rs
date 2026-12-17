@@ -202,7 +202,7 @@ impl Start<'_> {
 fn name(a: &Attempt) -> String {
     format!("restart-key:{}", hermod_proto::to_b64(&a.attempt.0))
 }
-pub(super) fn discard(conn: &mut SqliteConnection, a: &Attempt) -> Result<()> {
+pub(crate) fn discard(conn: &mut SqliteConnection, a: &Attempt) -> Result<()> {
     block(
         sqlx::query("DELETE FROM hermod_device WHERE key=?")
             .bind(name(a))

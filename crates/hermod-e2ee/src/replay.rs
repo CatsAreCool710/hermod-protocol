@@ -327,6 +327,7 @@ impl Device {
                     .execute(&mut *tx),
             )?;
         }
+        crate::retirement::bind(&mut tx, base.channel, &a.group)?;
         raise_seen(&mut tx, &id, next.epoch)?;
         block(set(
             &mut tx,

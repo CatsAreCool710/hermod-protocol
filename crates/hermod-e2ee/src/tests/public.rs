@@ -729,3 +729,143 @@ async fn a_nominee_and_talker_commit_the_same_set_and_late_answers_cannot_settle
 }
 
 mod adoption;
+
+#[tokio::test(flavor = "multi_thread")]
+async fn retirement_erases_only_the_matched_group_and_survives_local_cleanup_interruption()
+-> anyhow::Result<()> {
+    use crate::retirement::Action;
+    use hermod_proto::{
+        federation::{ServerKey, key_id},
+        retirement::{Answer, End},
+    };
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("return.db");
+    let mut accounts = Accounts::default();
+    let mut kim = accounts.open(Some(&path), "kim@example.org").await;
+    let host = "example.org";
+    let hub = Hub::create(&mut kim).await;
+    let place = &hub.roster[0];
+    let id = room();
+    let other = crate::RoomKey::random();
+    let other_hub = Hub::create_in(&mut kim, &other).await;
+    let signer = ed25519_dalek::SigningKey::from_bytes(&[44; 32]);
+    let key = signer.verifying_key().to_bytes().to_vec();
+    let keys = [ServerKey {
+        id: key_id(&key),
+        key,
+        expires: 200,
+    }];
+    let end = End::observed(hub.channel.clone(), &hub.at.group).unwrap();
+    let check = |kim: &mut Device, e: End| -> anyhow::Result<_> {
+        let (pending, query) = kim.check_retirement(host, &lobby())?;
+        let reply = Signed::sign(
+            &Answer {
+                check: query.check,
+                ended: Some(e),
+            },
+            &signer,
+        )
+        .unwrap();
+        Ok((pending, reply))
+    };
+    let mut mismatch = end.clone();
+    mismatch.channel.creation = Id::fresh();
+    let (p, a) = check(&mut kim, mismatch)?;
+    assert_eq!(kim.settle_retirement(p, &a, &keys, 100)?, None);
+    assert!(kim.retained(place).is_ok());
+    assert_eq!(kim.epoch(&id), Some(hub.at.epoch));
+    let count = |kim: &mut Device| {
+        crate::block(
+            sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM hermod_epochs WHERE room=?")
+                .bind(&id)
+                .fetch_one(&mut kim.conn),
+        )
+    };
+    assert!(count(&mut kim)? > 0);
+    let (late, old) = check(&mut kim, end.clone())?;
+    let (p, a) = check(&mut kim, end)?;
+    let (issuer, server, clear) = announcement(&hub.base());
+    kim.synchronize(
+        &hub.base(),
+        &origin(&server),
+        &Signed::sign(&clear, &issuer).unwrap(),
+        |_, _| false,
+    )?;
+    kim.renew_group(&lobby(), &hub.base(), place)?;
+    let Some(Action::Cleanup(token)) = kim.settle_retirement(p, &a, &keys, 100)? else {
+        panic!("expected cleanup")
+    };
+    assert_eq!(count(&mut kim)?, 0);
+    assert!(kim.epoch(&id).is_none());
+    assert!(kim.draft(&id)?.is_none());
+    assert!(kim.retained(place).is_err());
+    assert!(kim.retained(&other_hub.roster[0]).is_ok());
+    kim.close().await?;
+    let mut kim = accounts.open(Some(&path), "kim@example.org").await;
+    assert_eq!(kim.retirement_state(&id)?, Action::Cleanup(token));
+    assert!(!kim.finish_retirement(&id, Id::fresh())?);
+    assert!(kim.finish_retirement(&id, token)?);
+    let recreated = Hub::create(&mut kim).await;
+    assert_eq!(kim.settle_retirement(late, &old, &keys, 100)?, None);
+    assert!(kim.retained(&recreated.roster[0]).is_ok());
+    assert!(count(&mut kim)? > 0);
+    assert!(!kim.finish_retirement(&id, token)?);
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_unbound_copy_is_asked_once_even_across_restart() -> anyhow::Result<()> {
+    use crate::retirement::Action;
+    use hermod_proto::{
+        federation::{ServerKey, key_id},
+        retirement::{Answer, End},
+    };
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("old.db");
+    let mut accounts = Accounts::default();
+    let mut kim = accounts.open(Some(&path), "kim@example.org").await;
+    let hub = Hub::create(&mut kim).await;
+    let id = room();
+    // Model a store that has no authenticated creation pin.
+    sqlx::query("DELETE FROM hermod_device WHERE key=?")
+        .bind(format!("copy:{id}"))
+        .execute(&mut kim.conn)
+        .await?;
+    let (pending, query) = kim.check_retirement("example.org", &lobby())?;
+    let signer = ed25519_dalek::SigningKey::from_bytes(&[55; 32]);
+    let key = signer.verifying_key().to_bytes().to_vec();
+    let keys = [ServerKey {
+        id: key_id(&key),
+        key,
+        expires: 200,
+    }];
+    let reply = Signed::sign(
+        &Answer {
+            check: query.check,
+            ended: Some(End {
+                channel: hub.channel,
+                generation: 1,
+                group: None,
+            }),
+        },
+        &signer,
+    )
+    .unwrap();
+    let Some(Action::Ask(id_on_screen)) = kim.settle_retirement(pending, &reply, &keys, 100)?
+    else {
+        panic!("expected a question")
+    };
+    kim.close().await?;
+    let mut kim = accounts.open(Some(&path), "kim@example.org").await;
+    assert_eq!(kim.retirement_state(&id)?, Action::Closed(id_on_screen));
+    assert!(kim.check_retirement("example.org", &lobby()).is_err());
+    assert!(kim.confirm_retirement(&id, Id::fresh())?.is_none());
+    assert!(kim.retained(&hub.roster[0]).is_ok());
+    assert!(matches!(
+        kim.confirm_retirement(&id, id_on_screen)?,
+        Some(Action::Cleanup(_))
+    ));
+    assert!(kim.retained(&hub.roster[0]).is_err());
+    assert!(kim.confirm_retirement(&id, id_on_screen)?.is_none());
+    Ok(())
+}

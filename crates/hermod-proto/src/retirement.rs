@@ -136,6 +136,10 @@ impl CopyState {
         }
     }
 
+    pub fn binding(&self) -> Option<&End> {
+        self.known.as_ref()
+    }
+
     pub fn closed(&self) -> bool {
         self.closed
     }
