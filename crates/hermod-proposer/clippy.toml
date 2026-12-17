@@ -1,0 +1,7 @@
+# Resolved methods, including calls through aliases. Review all constructors
+# and the normal dependency graph with each OpenMLS change.
+disallowed-methods = [
+  "openmls::messages::external_proposals::ExternalProposal::new_add",
+  "openmls::messages::external_proposals::ExternalProposal::new_group_context_extensions",
+  "openmls::messages::external_proposals::JoinProposal::new",
+]

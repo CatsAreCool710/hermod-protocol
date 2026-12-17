@@ -6,5 +6,6 @@ cd "$(dirname "$0")/.."
 cargo fmt --all --check
 cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo test --locked --workspace
+sh scripts/check-proposer.sh
 # Secrets, shell scripts and CI workflows (tools not installed are skipped).
 scripts/lint-repo.sh

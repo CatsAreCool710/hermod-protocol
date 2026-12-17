@@ -12,6 +12,9 @@ Start each server with an empty database and log in again from each app, so that
 
 ### Versions and connections
 
+- Confine the host’s MLS signing key to a Remove-only crate with checked
+  downstream and forbidden-constructor compile probes.
+
 - Check public group bindings, fresh paths and every staged proposal on
   both sides, including a member being removed.
 

@@ -1554,6 +1554,21 @@ A removal must pass the distinct-reference and backing checks. Reject
 all Adds, including an Add already in storage. A missing proposal must
 be fetched before staging.
 
+## Host signing surface
+
+`hermod-proposer` persists the signing pair in the OpenMLS storage
+adapter. Its only signing operation accepts an occupied target from a
+verified pre-change view, checks the installed public key and issues an
+external Remove at sender index zero. Only the public key leaves the
+signing interface. Delete the old pair after rotation when no further
+issuance is authorized. A missing expected signer is a failure.
+
+Run `scripts/check-proposer.sh` with the full check. The downstream API
+probe must fail to add, sign arbitrary input or access the private field.
+The lint probe compiles under normal rules and fails under the production
+lint on external Add, external settings and new-member Add constructors,
+including aliased calls. Revisit the constructor list on dependency changes.
+
 ## Versioning
 
 `PROTOCOL_VERSION` goes up whenever the wire format changes

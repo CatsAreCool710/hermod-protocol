@@ -168,11 +168,14 @@ fn join(g: &MlsGroup, p: &P, k: &Pair, client: &P, who: &TestMember) -> (MlsGrou
     (group, result.into_commit())
 }
 fn room() -> Room {
+    room_with_key(None)
+}
+fn room_with_key(installed: Option<Proposer>) -> Room {
     let p = P::default();
     let hub = P::default();
     let guest = P::default();
     let external = pair();
-    let key = logged(&external);
+    let key = installed.unwrap_or_else(|| logged(&external));
     let room = hermod_proto::to_b64(&[3; 32]);
     let group = Group {
         group: [room.as_bytes(), b"\0", &[7; 16]].concat(),
@@ -570,4 +573,36 @@ fn neither_an_invented_admission_nor_a_substituted_hub_can_select_a_target() {
     assert!(View::check(&r.public, &r.at, Some(&logged(&pair())), &r.roster).is_err());
     assert!(View::check(&r.public, &r.at, None, &r.roster).is_err());
     assert!(View::check(&r.public, &r.at, Some(&r.key), &r.roster[..1]).is_err());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn only_the_persisted_installed_key_can_make_a_remove_for_this_leaf() {
+    use hermod_mls::storage::Storage;
+    use hermod_proposer::Proposer as SigningService;
+    use sqlx::{Connection, SqliteConnection};
+
+    let mut conn = SqliteConnection::connect("sqlite::memory:").await.unwrap();
+    Storage::new(&mut conn).run_migrations().unwrap();
+    let mut tx = conn.begin().await.unwrap();
+    let key = SigningService::generate(&Storage::new(&mut tx)).unwrap();
+    let public: [u8; 32] = key.public().try_into().unwrap();
+    tx.commit().await.unwrap();
+    let key = SigningService::load(&Storage::new(&mut conn), &public).unwrap();
+    let r = room_with_key(Some(Proposer {
+        domain: "example.org".into(),
+        generation: 1,
+        key: public,
+        at: 1,
+        status: KeyStatus::Active,
+    }));
+    let view = View::check(&r.public, &r.at, Some(&r.key), &r.roster).unwrap();
+    let other = SigningService::generate(&Storage::new(&mut conn)).unwrap();
+    assert!(other.remove(view.target(&r.roster[1]).unwrap()).is_err());
+    let bytes = key.remove(view.target(&r.roster[1]).unwrap()).unwrap();
+    let msg = intake::handshake(&r.public, &bytes, ContentType::Proposal).unwrap();
+    let processed = r.public.process_message(r.hub.crypto(), msg).unwrap();
+    let (remove, _) = intake::proposal(&r.public, processed).unwrap();
+    assert_eq!(remove.leaf, 1);
+    key.retire(&Storage::new(&mut conn)).unwrap();
+    assert!(SigningService::load(&Storage::new(&mut conn), &public).is_err());
 }

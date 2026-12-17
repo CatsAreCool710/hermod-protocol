@@ -32,7 +32,11 @@ zeroize = { version = "1.9.2", features = ["derive"] }
 base16ct = { version = "0.2.0", features = ["alloc"] }
 serde_with = { version = "3.25.0", default-features = false, features = ["std", "base64"] }
 
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(proposer_api_probe)"] }
+
 [dev-dependencies]
+hermod-proposer = { path = "../hermod-proposer" }
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros"] }
 tempfile = "3.27.0"
 tracing-subscriber = { version = "0.3.23", default-features = false, features = ["fmt", "std"] }

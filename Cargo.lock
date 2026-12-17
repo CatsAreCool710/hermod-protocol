@@ -1276,6 +1276,7 @@ dependencies = [
  "crypto_box",
  "ed25519-dalek",
  "hermod-mls",
+ "hermod-proposer",
  "hermod-proto",
  "openmls",
  "openmls_basic_credential",
@@ -1319,6 +1320,16 @@ dependencies = [
  "rand_core 0.6.4",
  "sha2 0.10.9",
  "thiserror",
+]
+
+[[package]]
+name = "hermod-proposer"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "hermod-mls",
+ "openmls",
+ "openmls_basic_credential",
 ]
 
 [[package]]
