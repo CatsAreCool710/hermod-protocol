@@ -76,6 +76,7 @@ pub mod objects;
 pub mod proposed;
 pub mod record;
 pub mod report;
+pub mod restart;
 pub mod security;
 pub mod text;
 

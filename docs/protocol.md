@@ -1476,6 +1476,27 @@ the verified transition. The effective Owner signs `ContinueRoster`
 against that proof and the old roster hash. The new roster must match
 the exact effective roles before ordinary editing resumes.
 
+## Starting a channel over
+
+Keep a device-signed `Head` over the accepted change, prior head, group,
+context and tree. Require a trusted old anchor and a verified continuation.
+A `Place` names the account incarnation and signed evidence behind its
+membership or ownership. Preserve limits on guests and listeners. Check
+current standing and revocations again before accepting a change.
+
+`RestartState` fixes the old head, both revisions, tree and sealed info
+under one snapshot. Verify the signed proposals and complete causes across
+every page and compare the covered admissions to every occupied leaf. An
+empty tree, an uncovered leaf or an unverifiable cause cannot authorize
+recovery. Account-wide exclusions include replacement devices. A device
+exclusion covers its id and its key independently.
+
+Sign `StartOver` for the frozen manifest and one fresh creation with the
+next generation and a new group id. Change private room ids and preserve
+public ones. Resolve a lost answer by attempt. Retain a minimal signed
+`Restarted` receipt and the generation floor. Discard temporary evidence
+under the replay limits.
+
 ## Versioning
 
 `PROTOCOL_VERSION` goes up whenever the wire format changes

@@ -50,6 +50,14 @@ The server publishes one active Remove proposer per domain. The public
 log shows key changes and their times. These entries carry no account
 tag, channel, device, group or usage count.
 
+## Fresh groups
+
+The host learns the identity of the starter, the covered admissions and
+which eligible devices ask for private access. Keep the signed transition
+receipt for the channel’s lifetime. Expire undelivered grants within
+seven days. Discard the old server history on replacement. Local history
+keeps its original generation and retention.
+
 ## What staff can see
 
 Staff tools list hosted public channels only. An invite-only channel

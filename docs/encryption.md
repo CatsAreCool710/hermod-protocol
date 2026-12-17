@@ -343,6 +343,15 @@ Use the verified domain key and the BasicCredential `hermod hub ` followed
 by the normalized domain. The directory signs a fresh statement of currency.
 An inclusion path proves the historical entry only.
 
+### Restart grants
+
+Use a fresh device-signed `RestartKeyRequest` with an independent HPKE
+recipient key, a challenge, the channel, new group and receipt digest.
+Only a verified current member can issue a `RestartKeyGrant` in answer
+to those exact signed bytes. Seal just the new private room key. Check
+eligibility again at delivery and expire the answer by the request’s
+deadline. The old audience never receives the new key.
+
 ### Who may take whom out
 
 MLS lets any member propose and commit a removal. Hermod limits what
