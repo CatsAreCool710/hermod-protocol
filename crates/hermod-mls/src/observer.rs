@@ -109,6 +109,7 @@ pub fn head(
     actor: &Admission,
     context: &GroupContext,
     wire: &[u8],
+    sealed_note: Option<&[u8]>,
 ) -> Result<Head> {
     ensure!(
         context.group_id().as_slice() == attempt.group.group
@@ -136,7 +137,8 @@ pub fn head(
                 .try_into()
                 .context("invalid tree hash length")?,
         ),
-        commit: Digest::of("public group commit", &[wire]),
+        commit: Head::commitment(attempt.operation, wire, sealed_note)
+            .context("invalid commit binding")?,
     })
 }
 
@@ -361,6 +363,7 @@ impl Observer {
             change.actor,
             stage.group_context(),
             change.wire,
+            authenticated.sealed_note(),
         )?;
         ensure!(
             change.head.follows(&expected, change.prior),

@@ -59,6 +59,58 @@ impl Statement for Head {
     const PURPOSE: &'static str = "accepted group head";
 }
 
+/// Bind the sealed note twice on a self-join. The MLS signature covers
+/// the AAD. The device signature also authenticates the extracted bytes
+/// when the previous epoch has aged out of replay.
+impl Head {
+    pub fn commitment(op: Operation, wire: &[u8], note: Option<&[u8]>) -> Option<Digest> {
+        if wire.is_empty() || wire.len() > crate::MAX_GROUP_MESSAGE {
+            return None;
+        }
+        match (op, note) {
+            (Operation::Join, Some(bytes)) if bytes.len() == crate::proposed::SEALED_JOIN_NOTE => {
+                Some(Digest::of("public self-join", &[wire, bytes]))
+            }
+            (Operation::Join, _) | (_, Some(_)) => None,
+            (_, None) => Some(Digest::of("public group commit", &[wire])),
+        }
+    }
+}
+
+/// Retained with the exact occupied admission. The original commit
+/// lives inside the room seal. No tree, plaintext ticket or room key.
+#[derive(derive_more::Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[debug("AdmissionProof(<redacted>)")]
+#[serde(deny_unknown_fields)]
+pub struct AdmissionProof {
+    pub head: Signed<Head>,
+    #[serde(with = "serde_with::As::<crate::B64>")]
+    pub sealed_join: Vec<u8>,
+    #[serde(with = "serde_with::As::<crate::B64>")]
+    pub sealed_note: Vec<u8>,
+}
+
+impl AdmissionProof {
+    /// Check only the public scope. Members additionally open the copy,
+    /// check the signed commitment and judge the underlying invitation.
+    pub fn scope(&self, channel: &Channel, place: &Admission) -> Option<Head> {
+        let head = self.head.open(&place.device_key)?;
+        let a = &head.attempt;
+        (head.actor == *place
+            && head.channel == *channel
+            && head.previous.is_some()
+            && a.operation == Operation::Join
+            && a.group == place.group
+            && a.group.valid()
+            && a.base.checked_add(1) == Some(head.epoch)
+            && place.admitted == Some(head.epoch)
+            && self.sealed_note.len() == crate::proposed::SEALED_JOIN_NOTE
+            && !self.sealed_join.is_empty()
+            && self.sealed_join.len() <= crate::MAX_GROUP_MESSAGE)
+            .then_some(head)
+    }
+}
+
 impl Signed<Head> {
     /// The caller obtains the expected actor from authenticated MLS and
     /// checks all digests against the verified result. A newly supplied

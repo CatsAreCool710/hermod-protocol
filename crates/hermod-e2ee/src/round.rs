@@ -204,6 +204,7 @@ impl Build<'_> {
             self.actor,
             ctx,
             &wire.data,
+            self.auth.sealed_note(),
         )?;
         let signed = Signed::sign(&h, signer).context("cannot sign group head")?;
         ensure!(signed.follows(&h, previous), "invalid head transition");

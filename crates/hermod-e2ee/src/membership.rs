@@ -220,6 +220,55 @@ impl Device {
         )
     }
 
+    /// Only call after reproducing an objective failure. A missing
+    /// proof leaves the gate closed and cannot produce this report.
+    pub fn refuse_join(
+        &mut self,
+        room: &crate::RoomKey,
+        base: &crate::round::Base<'_>,
+        by: &Admission,
+        target: &Admission,
+        proof: &hermod_proto::restart::AdmissionProof,
+        rule: hermod_proto::proposed::FailedRule,
+    ) -> Option<Signed<hermod_proto::proposed::RemoveWanted>> {
+        use hermod_proto::{
+            binding::Id,
+            proposed::{Cause, Evidence, Refusal, RemoveWanted},
+        };
+        if by == target
+            || !base.at.contains(by)
+            || !base.occupied.contains(by)
+            || by.device != self.id
+            || by.device_key.as_slice() != self.device_key()
+            || self.retained(by).is_err()
+        {
+            return None;
+        }
+        room.admission_note(base, target, proof).ok()?;
+        let report = Signed::sign(
+            &Refusal {
+                witness: by.clone(),
+                place: target.clone(),
+                rule,
+                prior: proof.scope(base.channel, target)?.previous?,
+                sealed_note: proof.sealed_note.clone(),
+            },
+            &self.device_key,
+        )?;
+        Signed::sign(
+            &RemoveWanted {
+                position: base.at.clone(),
+                observer: by.clone(),
+                target: target.clone(),
+                evidence: Evidence {
+                    id: Id::fresh(),
+                    source: Cause::Refused { report },
+                },
+            },
+            &self.device_key,
+        )
+    }
+
     /// A negative answer is scoped to this one request. It remains
     /// possible during recovery when the MLS group is no longer usable.
     pub fn refuse_nomination(

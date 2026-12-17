@@ -139,6 +139,39 @@ impl RoomKey {
         Ok(note)
     }
 
+    /// Recover the original note from a current admission, even after a
+    /// replay gap. The caller must still verify the signed facts in it
+    /// against the pre-join rules and the current entitlement.
+    pub fn admission_note(
+        &self,
+        base: &crate::round::Base<'_>,
+        place: &hermod_proto::binding::Admission,
+        proof: &hermod_proto::restart::AdmissionProof,
+    ) -> anyhow::Result<Vec<u8>> {
+        use hermod_proto::restart::Head;
+        anyhow::ensure!(
+            base.at.contains(place) && base.occupied.contains(place),
+            "admission no longer occupied"
+        );
+        let Some(head) = proof.scope(base.channel, place) else {
+            anyhow::bail!("invalid admission proof")
+        };
+        if head.epoch == base.at.epoch {
+            anyhow::ensure!(
+                base.previous
+                    .is_some_and(|(signed, _)| signed == &proof.head),
+                "admission disagrees with current head"
+            );
+        }
+        let wire = self.unwrap(&proof.sealed_join)?;
+        anyhow::ensure!(
+            Head::commitment(head.attempt.operation, &wire, Some(&proof.sealed_note))
+                == Some(head.commit),
+            "unmatched admission copy"
+        );
+        self.open_join_note(&head.attempt, &proof.sealed_note)
+    }
+
     /// Check the entire external commit copy before merging, including
     /// on replay. An openable copy from a different commit is insufficient.
     pub fn matches_join(&self, commit: &[u8], sealed: &[u8]) -> bool {

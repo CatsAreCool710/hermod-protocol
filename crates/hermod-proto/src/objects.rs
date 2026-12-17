@@ -21,6 +21,7 @@ pub enum Object {
     Commit,
     SealedInfo,
     SealedJoin,
+    AdmissionProof,
     ReplayEvidence,
     RemovalState,
     RestartEvidence,
@@ -29,7 +30,10 @@ impl Object {
     pub fn limit(self) -> usize {
         match self {
             Self::PublicTree => MAX_TREE,
-            Self::ReplayEvidence | Self::RestartEvidence | Self::RemovalState => REPLAY_SIDE,
+            Self::ReplayEvidence
+            | Self::RestartEvidence
+            | Self::RemovalState
+            | Self::AdmissionProof => REPLAY_SIDE,
             Self::InitialInfo | Self::Commit | Self::SealedInfo | Self::SealedJoin => {
                 MAX_GROUP_MESSAGE
             }
@@ -93,7 +97,13 @@ impl Manifest {
         );
         match (&self.transfer, self.object) {
             (Transfer::Fetch { .. }, Object::InitialInfo) => false,
-            (Transfer::Submit, Object::RemovalState | Object::ReplayEvidence) => false,
+            (
+                Transfer::Submit,
+                Object::RemovalState | Object::ReplayEvidence | Object::AdmissionProof,
+            ) => false,
+            (Transfer::Fetch { .. }, Object::AdmissionProof) => {
+                self.scope.operation == Operation::Join
+            }
             (Transfer::Fetch { .. }, Object::RemovalState) => {
                 self.scope.operation == Operation::Remove
             }

@@ -12,6 +12,8 @@ Start each server with an empty database and log in again from each app, so that
 
 ### Versions and connections
 
+- Check a current admission after replay expires. Bind its sealed invitation to the device signature and carry the original seal in a signed refusal.
+
 - Limit a request to carry removals to one device session for up to 15 seconds. A signed refusal keeps the room paused.
 
 - Bind a ban or kick to the signed staff list in effect at the time. Fetch large removal announcements in bounded parts.

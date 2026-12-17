@@ -29,6 +29,7 @@ struct Hub {
     head: Option<(Signed<Head>, Head)>,
     tree: Vec<u8>,
     info: Vec<u8>,
+    last_join: Option<hermod_proto::restart::AdmissionProof>,
 }
 
 fn account(d: &Device) -> Account {
@@ -99,6 +100,7 @@ impl Hub {
             head: None,
             tree: vec![],
             info: vec![],
+            last_join: None,
         }
     }
 
@@ -132,12 +134,17 @@ impl Hub {
                 .unwrap();
             }
             op => {
-                Observer::load(&Storage::new(&mut self.db), &now)
+                let data = Observer::load(&Storage::new(&mut self.db), &now)
                     .unwrap()
                     .advance(&Provider::new(&mut self.db, &self.crypto), &now, &change)
                     .unwrap();
                 match op {
                     Operation::Join => {
+                        self.last_join = Some(hermod_proto::restart::AdmissionProof {
+                            head: draft.head().clone(),
+                            sealed_join: draft.object(Object::SealedJoin).unwrap().to_vec(),
+                            sealed_note: data.sealed_note().unwrap().to_vec(),
+                        });
                         self.roster
                             .retain(|a| a.membership_key != draft.actor().membership_key);
                         self.roster.push(draft.actor().clone());
@@ -204,6 +211,61 @@ impl Hub {
             },
         )
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn retained_admission_binds_the_note_the_room_copy_and_the_reporting_device() {
+    use hermod_proto::proposed::FailedRule;
+    let mut accounts = Accounts::default();
+    let mut kim = accounts.device("kim@example.org").await;
+    let mut hub = Hub::create(&mut kim).await;
+    let mut bo = accounts.device("bo@example.org").await;
+    let e = bo.enroll(&account(&bo), &hub.at.group).unwrap();
+    let join = hub.join_with(&mut bo, &e, b"invalid invitation").unwrap();
+    hub.accept(&mut bo, &join, None);
+    let proof = hub.last_join.as_ref().unwrap();
+    let by = &hub.roster[0];
+    let target = join.actor();
+    let room = lobby();
+    assert_eq!(
+        room.admission_note(&hub.base(), target, proof).unwrap(),
+        b"invalid invitation"
+    );
+    let mut changed = proof.clone();
+    changed.sealed_note = room.seal_join_note(join.attempt(), b"other").unwrap();
+    assert!(room.admission_note(&hub.base(), target, &changed).is_err());
+    assert!(
+        kim.refuse_join(&room, &hub.base(), by, target, &changed, FailedRule::Ticket)
+            .is_none()
+    );
+    changed = proof.clone();
+    changed.sealed_join = room.wrap(b"other commit");
+    assert!(room.admission_note(&hub.base(), target, &changed).is_err());
+    assert!(room.admission_note(&hub.base(), by, proof).is_err());
+    let signed = kim
+        .refuse_join(
+            &room,
+            &hub.base(),
+            by,
+            target,
+            proof,
+            FailedRule::Invitation,
+        )
+        .unwrap();
+    let cause = signed.open(&by.device_key).unwrap().evidence.source;
+    let report = cause.refusal_for(&hub.channel, target, by, proof).unwrap();
+    assert_eq!(report.rule, FailedRule::Invitation);
+    assert!(
+        cause
+            .refusal_for(&hub.channel, target, target, proof)
+            .is_none()
+    );
+    let mut later = target.clone();
+    later.admitted = Some(hub.at.epoch + 1);
+    assert!(cause.refusal_for(&hub.channel, &later, by, proof).is_none());
+    let mut other = hub.channel.clone();
+    other.creation = Id::fresh();
+    assert!(cause.refusal_for(&other, target, by, proof).is_none());
 }
 
 #[tokio::test(flavor = "multi_thread")]

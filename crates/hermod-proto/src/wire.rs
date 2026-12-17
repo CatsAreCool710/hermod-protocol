@@ -188,6 +188,11 @@ pub enum Request {
         snapshot: Id,
         after: Option<u32>,
     },
+    AdmissionProof {
+        position: Position,
+        snapshot: Id,
+        leaf: u32,
+    },
     Leave {
         /// Lookup hint only. Match the signed departure against the
         /// exact occupied admission, even for a device opening no room.

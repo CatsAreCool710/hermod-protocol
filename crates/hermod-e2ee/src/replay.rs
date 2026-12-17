@@ -196,6 +196,9 @@ impl Device {
         };
         let view = View::check(public, base.at, base.installed, base.occupied)?;
         let checked = view.inspect(&sender, change.actor, &stage, op, change.replacement)?;
+        let data = (op != Operation::Remove)
+            .then(|| checked.authenticated(&aad, a, None))
+            .transpose()?;
         let next = head(
             base.channel,
             base.previous.map(|p| p.0),
@@ -203,6 +206,7 @@ impl Device {
             change.actor,
             stage.group_context(),
             change.wire,
+            data.as_ref().and_then(Authenticated::sealed_note),
         )?;
         ensure!(
             change.head.follows(&next, base.previous),
@@ -253,29 +257,30 @@ impl Device {
                     proposals: change.proposals.to_vec(),
                 });
             }
-        } else {
-            let data = checked.authenticated(&aad, a, None)?;
-            if let Content::Join { sealed_note } = data.content {
-                let path = stage.update_path_leaf_node().context("missing join path")?;
-                let member = Member::check_credential(
-                    &name,
-                    path.credential(),
-                    path.signature_key().as_slice(),
-                    change.actor.leaf,
-                )
-                .context("invalid joiner")?;
-                let before = group
-                    .members()
-                    .map(|m| Member::check(&name, &m).context("invalid prior credential"))
-                    .collect::<Result<Vec<_>>>()?;
-                let note = room.open_join_note(a, &sealed_note)?;
-                joined = Some(Joined {
-                    room: name.clone(),
-                    member,
-                    before,
-                    note,
-                });
-            }
+        } else if let Some(Authenticated {
+            content: Content::Join { sealed_note },
+            ..
+        }) = data
+        {
+            let path = stage.update_path_leaf_node().context("missing join path")?;
+            let member = Member::check_credential(
+                &name,
+                path.credential(),
+                path.signature_key().as_slice(),
+                change.actor.leaf,
+            )
+            .context("invalid joiner")?;
+            let before = group
+                .members()
+                .map(|m| Member::check(&name, &m).context("invalid prior credential"))
+                .collect::<Result<Vec<_>>>()?;
+            let note = room.open_join_note(a, &sealed_note)?;
+            joined = Some(Joined {
+                room: name.clone(),
+                member,
+                before,
+                note,
+            });
         }
         let processed = group.process_message(&provider, message)?;
         ensure!(

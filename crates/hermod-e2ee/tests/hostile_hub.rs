@@ -715,6 +715,7 @@ async fn public_start_adoption_and_pending_references_share_one_transaction() {
             &member.place,
             g.pending_commit().unwrap().group_context(),
             &commit,
+            None,
         )
         .unwrap();
         let signed = Signed::sign(&expected, &SigningKey::from_bytes(&[40; 32])).unwrap();

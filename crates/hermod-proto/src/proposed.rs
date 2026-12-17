@@ -195,6 +195,29 @@ impl Cause {
         }
     }
 
+    /// Verify what an observer without room secrets can check. Members
+    /// additionally reproduce the failure using the sealed evidence.
+    pub fn refusal_for(
+        &self,
+        channel: &crate::binding::Channel,
+        place: &Admission,
+        witness: &Admission,
+        proof: &crate::restart::AdmissionProof,
+    ) -> Option<Refusal> {
+        let Self::Refused { report } = self else {
+            return None;
+        };
+        let r = report.open(&witness.device_key)?;
+        let h = proof.scope(channel, place)?;
+        (r.witness == *witness
+            && witness != place
+            && witness.group == place.group
+            && r.place == *place
+            && r.prior == h.previous?
+            && r.sealed_note == proof.sealed_note)
+            .then_some(r)
+    }
+
     pub fn covers_departure(&self, place: &Admission) -> bool {
         matches!(self,Self::Left{departure} if departure.open(&place.device_key).is_some_and(|leave|leave.place==*place))
     }
@@ -376,6 +399,13 @@ pub struct Authenticated {
     pub content: Content,
 }
 impl Authenticated {
+    pub fn sealed_note(&self) -> Option<&[u8]> {
+        match &self.content {
+            Content::Join { sealed_note } => Some(sealed_note),
+            _ => None,
+        }
+    }
+
     pub fn valid(&self, at: &Position) -> bool {
         at.group.valid()
             && at.matches(&self.attempt)
