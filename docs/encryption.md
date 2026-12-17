@@ -352,6 +352,13 @@ to those exact signed bytes. Seal just the new private room key. Check
 eligibility again at delivery and expire the answer by the request’s
 deadline. The old audience never receives the new key.
 
+### Shared OpenMLS checks
+
+`hermod-mls` uses the locked MLS implementation and storage adapter.
+Members and the observer check the same BasicCredential, device
+certificate and possession of the room membership signer. A valid
+signature does not establish directory continuity or room authority.
+
 ### Who may take whom out
 
 MLS lets any member propose and commit a removal. Hermod limits what

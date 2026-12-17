@@ -1,0 +1,18 @@
+[package]
+name = "hermod-mls"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+description = "Public MLS verification and storage shared by Hermod members and hosts"
+
+[dependencies]
+hermod-proto = { path = "../hermod-proto" }
+openmls = "0.9.2"
+openmls_rust_crypto = "0.6.0"
+openmls_sqlx_storage = "0.3.0"
+sqlx = { version = "0.8.6", default-features = false, features = ["runtime-tokio", "sqlite"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+anyhow = "1.0.105"

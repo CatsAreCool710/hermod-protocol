@@ -160,6 +160,14 @@ fn hub_stage(group: &PublicGroup, p: &Provider, wire: &[u8]) -> Box<StagedCommit
 }
 
 fn check_removal(stage: &StagedCommit, proposal: &QueuedProposal) {
+    let distinct = hermod_mls::intake::resolved(stage, LeafNodeIndex::new(2)).unwrap();
+    assert_eq!(distinct.len(), 1);
+    assert_eq!(distinct[0].leaf, 1);
+    assert_eq!(
+        distinct[0].reference.0.as_slice(),
+        proposal.proposal_reference_ref().as_slice()
+    );
+    assert!(hermod_mls::intake::resolved(stage, LeafNodeIndex::new(1)).is_err());
     let mut resolved = stage.queued_proposals();
     let item = resolved.next().unwrap();
     assert!(resolved.next().is_none());
@@ -212,32 +220,35 @@ fn repeated_remove_reference_has_one_effect_on_the_hub_member_and_offline_replay
     drop(offline);
     let proposal = decode(&transcript.proposal);
     let commit = decode(&transcript.commit);
-    let ProcessedMessageContent::ProposalMessage(q) = hub
-        .process_message(observer.crypto(), msg(&proposal))
-        .unwrap()
-        .into_content()
-    else {
-        panic!("expected proposal")
-    };
+    use hermod_mls::intake;
+    let wire = intake::handshake(&hub, &proposal, ContentType::Proposal).unwrap();
+    assert!(intake::handshake(&hub, &proposal, ContentType::Commit).is_err());
+    assert!(
+        intake::handshake(
+            &hub,
+            &[proposal.as_slice(), &[0]].concat(),
+            ContentType::Proposal
+        )
+        .is_err()
+    );
+    let processed = hub.process_message(observer.crypto(), wire).unwrap();
+    let (_, q) = intake::proposal(&hub, processed).unwrap();
     // Guard the fixture itself with the library's TLS encoding of two
     // consecutive references. No inspection of private serialization fields.
     let reference = ProposalOrRef::Reference(Box::new(q.proposal_reference_ref().clone()));
     let twice = reference.tls_serialize_detached().unwrap().repeat(2);
     assert!(commit.windows(twice.len()).any(|b| b == twice));
-    hub.add_proposal(observer.storage(), *q.clone()).unwrap();
+    hub.add_proposal(observer.storage(), q.clone()).unwrap();
     let stage = hub_stage(&hub, &observer, &commit);
     check_removal(&stage, &q);
     hub.merge_commit(observer.storage(), *stage).unwrap();
 
     let apply = |member: &mut MlsGroup, p: &Provider| {
-        let ProcessedMessageContent::ProposalMessage(item) = member
-            .process_message(p, msg(&proposal))
-            .unwrap()
-            .into_content()
-        else {
-            panic!("expected proposal")
-        };
-        member.store_pending_proposal(p.storage(), *item).unwrap();
+        let wire =
+            intake::handshake(member.public_group(), &proposal, ContentType::Proposal).unwrap();
+        let processed = member.process_message(p, wire).unwrap();
+        let (_, item) = intake::proposal(member.public_group(), processed).unwrap();
+        member.store_pending_proposal(p.storage(), item).unwrap();
         let stage = member_stage(member, p, &commit);
         check_removal(&stage, &q);
         member.merge_staged_commit(p, *stage).unwrap();

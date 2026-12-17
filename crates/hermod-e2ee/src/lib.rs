@@ -66,6 +66,7 @@ use aes_siv::siv::Aes128Siv;
 use anyhow::{Context, anyhow, bail};
 use ed25519_dalek::{Signer, SigningKey};
 pub use handoff::{OpenedBundle, SealedBundle};
+use hermod_mls::storage::{Provider, Storage};
 use hermod_proto::DeviceCert;
 use hermod_proto::binding::{Membership, belongs_to_room};
 use hermod_proto::due::{Backing, CommitBacking, Due, DueRefusal, SignedLeave};
@@ -74,7 +75,6 @@ use openmls::prelude::tls_codec::{Deserialize as _, Serialize as _};
 use openmls::prelude::*;
 use openmls_basic_credential::SignatureKeyPair;
 use openmls_rust_crypto::RustCrypto;
-use openmls_sqlx_storage::{Codec, SqliteStorageProvider};
 pub use profile::{Profile, ProfileShare, open_profile};
 pub use room::RoomKey;
 use serde::{Deserialize, Serialize};
@@ -91,8 +91,7 @@ use sqlx::sqlite::{
 use sqlx::{ConnectOptions, Connection};
 use zeroize::Zeroizing;
 
-/// X25519, AES-128-GCM, SHA-256 and Ed25519: MLS's mandatory suite.
-pub const CIPHERSUITE: Ciphersuite = Ciphersuite::MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519;
+pub use hermod_mls::CIPHERSUITE;
 
 /// Audio frames are sealed with AES-128-GCM.
 const SFRAME: sframe::CipherSuite = sframe::CipherSuite::AesGcm128Sha256;
@@ -1488,55 +1487,6 @@ fn external_join<P: OpenMlsProvider>(
     Ok((mls, bundle))
 }
 
-/// Stored OpenMLS values are JSON.
-#[derive(Default)]
-struct JsonCodec;
-
-impl Codec for JsonCodec {
-    type Error = serde_json::Error;
-
-    fn to_vec<T: serde::Serialize + ?Sized>(value: &T) -> Result<Vec<u8>, Self::Error> {
-        serde_json::to_vec(value)
-    }
-
-    fn from_slice<T: serde::de::DeserializeOwned>(slice: &[u8]) -> Result<T, Self::Error> {
-        serde_json::from_slice(slice)
-    }
-}
-
-type Storage<'a> = SqliteStorageProvider<'a, JsonCodec>;
-
-/// Crypto plus storage on our connection, for one operation.
-struct Provider<'a> {
-    crypto: &'a RustCrypto,
-    storage: Storage<'a>,
-}
-
-impl<'a> Provider<'a> {
-    fn new(conn: &'a mut SqliteConnection, crypto: &'a RustCrypto) -> Provider<'a> {
-        Provider {
-            crypto,
-            storage: Storage::new(conn),
-        }
-    }
-}
-
-impl<'a> OpenMlsProvider for Provider<'a> {
-    type CryptoProvider = RustCrypto;
-    type RandProvider = RustCrypto;
-    type StorageProvider = Storage<'a>;
-
-    fn storage(&self) -> &Self::StorageProvider {
-        &self.storage
-    }
-    fn crypto(&self) -> &Self::CryptoProvider {
-        self.crypto
-    }
-    fn rand(&self) -> &Self::RandProvider {
-        self.crypto
-    }
-}
-
 /// Exactly 32 bytes of lower-case hex, decoded in constant time (these are
 /// keys).
 fn unhex32(text: &str) -> Option<[u8; 32]> {
@@ -1654,11 +1604,7 @@ impl Member {
         leaf_key: &[u8],
         leaf: u32,
     ) -> Option<Member> {
-        let membership: Membership =
-            serde_json::from_slice(credential.serialized_content()).ok()?;
-        if !membership.valid_for(room, leaf_key) {
-            return None;
-        }
+        let membership = hermod_mls::credential(room, credential, leaf_key)?;
         let cert = &membership.cert;
         Some(Member {
             address: account::address_form(&cert.address),
@@ -2546,11 +2492,11 @@ impl Device {
             drop_unconfirmed(conn, room);
             let id = current_group_id(conn, room)?;
             let provider = Provider::new(conn, crypto);
-            let mut mls = MlsGroup::load(&provider.storage, &id).ok().flatten()?;
+            let mut mls = MlsGroup::load(provider.storage(), &id).ok().flatten()?;
             // A change of ours that was never answered (the app stopped):
             // the server will tell us what happened.
             if mls.pending_commit().is_some() {
-                let _ = mls.clear_pending_commit(&provider.storage);
+                let _ = mls.clear_pending_commit(provider.storage());
             }
             let group = Group::new(room, mls, None, crypto, now_secs());
             archive(conn, room, &group);
@@ -3594,7 +3540,7 @@ impl Device {
         if g.pending == Some(Pending::Commit) {
             // Someone else's change won; ours is turned away, and the
             // server says so next.
-            g.mls.clear_pending_commit(&provider.storage)?;
+            g.mls.clear_pending_commit(provider.storage())?;
             g.pending = Some(Pending::Superseded);
         }
         let commit = room

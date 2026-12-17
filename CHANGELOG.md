@@ -12,6 +12,9 @@ Start each server with an empty database and log in again from each app, so that
 
 ### Versions and connections
 
+- Share OpenMLS credential and proposal checks and the SQLite provider
+  between the public observer and members.
+
 - Carry signed group changes, control deliveries and adoption status in
   version 1 client, room and federation messages.
 

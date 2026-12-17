@@ -1533,6 +1533,15 @@ open, even stale, is durable. Under the same lock retire only a still
 unopened generation at or after 30 days, before admitting a late open.
 An opened group waits for verified adoption.
 
+## Public handshake intake
+
+Decode one complete OpenMLS message at the current group and epoch.
+Accept standalone proposals only as public Removes from external sender
+zero for an occupied leaf. Check the reference form, sender and type
+again when reading the queue. In a removal commit compare distinct
+resolved references, reject another reference targeting an already
+covered leaf and reject removal of the committing member.
+
 ## Versioning
 
 `PROTOCOL_VERSION` goes up whenever the wire format changes
