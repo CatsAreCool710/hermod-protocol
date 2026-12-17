@@ -74,7 +74,6 @@ pub mod moderation;
 pub mod names;
 pub mod objects;
 pub mod proposed;
-pub mod publication;
 pub mod record;
 pub mod report;
 pub mod restart;
@@ -3387,8 +3386,8 @@ pub enum RoomRequest {
     /// channel's owners' over [`list_channel_action`]. The channel stays
     /// invite-only: its key, its join tickets and its limit on members
     /// are as before. The server learns the name and the description,
-    /// and gives them to whoever asks for the list. Only an account that
-    /// may make public channels on the server may list one. Sent again,
+    /// and gives them to whoever asks for the list. The directory's
+    /// listing policy applies independently of public creation. Sent again,
     /// it changes the name or the description. Answered with
     /// [`RoomEvent::ChannelListed`] to everyone in the room, or an
     /// `Error` naming `room` and `list_channel`.
@@ -3497,16 +3496,13 @@ pub enum RoomRequest {
         )]
         admin: Option<Vec<u8>>,
     },
-    /// Move a channel from `room` to `new_room`, a room not made yet whose
-    /// key is new: to shut out someone banned who still holds the old key,
-    /// or to make the channel invite-only (`name` none) or public (`name`
-    /// its name, `new_room` the room that name gives). `auth_key` is the new
-    /// room's; `policy` the channel's rules for it, signed by an admin
-    /// or an owner; `signature` that same one's over action `move
-    /// NEW_ROOM` ([`keys::channel_admin_message`]). A move to a new key
-    /// that leaves the channel as it is, after a ban or when a guest
-    /// pass ended, is an admin's or an owner's. One that makes the
-    /// channel invite-only or public, or opens it, is an owner's alone. `version` is `policy`'s version
+    /// Move a channel without changing its kind. A public channel
+    /// always supplies its destination name. A private one never does.
+    /// Check the destination key and signed rules against the existing
+    /// kind. An Admin or Owner may rotate a private key. Only an Owner
+    /// can rename a public channel or widen its reach. The same signer
+    /// signs the policy and the connection action `move NEW_ROOM`.
+    /// `version` is the version of the new signed rules
     /// and `move_signature` the admin's identity key's signature over
     /// [`keys::channel_move_message`] of `room`, `new_room` and `version`:
     /// members check it against the admins they know before they act on
@@ -5239,7 +5235,7 @@ pub struct ServerChannel {
 /// [`ChannelRules::public_members`].
 pub const ACTIVE_MEMBER_DAYS: u32 = 30;
 
-/// Who may make a kind of channel.
+/// Who may create private channels or list them in the directory.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ChannelMakers {
@@ -5315,13 +5311,10 @@ pub const PUBLIC_CHANNEL_MEMBERS: u32 = 1000;
 /// The server's rules for channels, set by its owners.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChannelRules {
-    /// Who may make public channels: the server's staff, unless the
-    /// owners open it to everyone.
+    /// Permission to list a private channel in the public directory.
+    /// Public creation always requires a server Admin or Owner.
     pub public: ChannelMakers,
     pub private: ChannelMakers,
-    /// Most public channels one account may have made and still have; 0
-    /// for no limit. Server staff are not limited.
-    pub per_account: u32,
     /// Most invite-only channels one account may have made and still
     /// have; 0 for no limit. Counted apart from the public ones. Server
     /// staff are not limited, and the server's admins can give one
@@ -5340,8 +5333,8 @@ pub struct ChannelRules {
 }
 
 impl ChannelRules {
-    fn public_makers() -> ChannelMakers {
-        ChannelMakers::Staff
+    pub fn can_create_public(role: Option<ServerRole>) -> bool {
+        ChannelMakers::Admins.allow(role)
     }
 
     fn private_pool() -> u32 {
@@ -5370,9 +5363,8 @@ impl ChannelRules {
 impl Default for ChannelRules {
     fn default() -> Self {
         ChannelRules {
-            public: Self::public_makers(),
+            public: ChannelMakers::Staff,
             private: ChannelMakers::default(),
-            per_account: 0,
             private_per_account: Self::private_pool(),
             private_members: Self::private_cap(),
             public_members: Self::public_cap(),
@@ -5546,14 +5538,9 @@ impl ServerSettings {
             return Err("a server's name is one line, trimmed".into());
         }
         let c = &self.channels;
-        if [
-            c.per_account,
-            c.private_per_account,
-            c.private_members,
-            c.public_members,
-        ]
-        .iter()
-        .any(|limit| *limit > MOST_CHANNEL_LIMIT)
+        if [c.private_per_account, c.private_members, c.public_members]
+            .iter()
+            .any(|limit| *limit > MOST_CHANNEL_LIMIT)
         {
             return Err(format!(
                 "channel limits can be at most {MOST_CHANNEL_LIMIT}, or 0 for none"
@@ -5624,9 +5611,6 @@ impl ServerSettings {
         if let Some(v) = change.private_channels {
             c.private = v;
         }
-        if let Some(v) = change.channels_per_account {
-            c.per_account = v;
-        }
         if let Some(v) = change.private_channels_per_account {
             c.private_per_account = v;
         }
@@ -5682,9 +5666,6 @@ pub struct SettingsChange {
     pub public_channels: Option<ChannelMakers>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub private_channels: Option<ChannelMakers>,
-    /// Most public channels one account may have; 0 for no limit.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub channels_per_account: Option<u32>,
     /// Most invite-only channels one account may have; 0 for no limit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub private_channels_per_account: Option<u32>,
@@ -5712,7 +5693,6 @@ impl SettingsChange {
     pub fn channels(&self) -> bool {
         self.public_channels.is_some()
             || self.private_channels.is_some()
-            || self.channels_per_account.is_some()
             || self.private_channels_per_account.is_some()
             || self.private_members_per_channel.is_some()
             || self.public_members_per_channel.is_some()
@@ -6147,16 +6127,13 @@ mod settings_tests {
         let next = settings()
             .changed(&SettingsChange {
                 private_channels: Some(ChannelMakers::Staff),
-                channels_per_account: Some(5),
                 auto_join: Some(vec!["Lobby".into()]),
                 ..SettingsChange::default()
             })
             .unwrap();
         assert_eq!(next.channels.private, ChannelMakers::Staff);
-        // Public channels are the staff's to make until an owner opens
-        // them up, and invite-only ones have a pool of their own.
+        // Listing a private channel never grants creation rights.
         assert_eq!(next.channels.public, ChannelMakers::Staff);
-        assert_eq!(next.channels.per_account, 5);
         assert_eq!(next.channels.private_per_account, 25);
         let opened = next
             .changed(&SettingsChange {
@@ -6166,13 +6143,13 @@ mod settings_tests {
             })
             .unwrap();
         assert_eq!(opened.channels.public, ChannelMakers::Everyone);
-        assert_eq!(
-            (
-                opened.channels.per_account,
-                opened.channels.private_per_account
-            ),
-            (5, 3)
-        );
+        assert_eq!(opened.channels.private_per_account, 3);
+        assert!(!ChannelRules::can_create_public(None));
+        assert!(!ChannelRules::can_create_public(Some(
+            ServerRole::Moderator
+        )));
+        assert!(ChannelRules::can_create_public(Some(ServerRole::Admin)));
+        assert!(ChannelRules::can_create_public(Some(ServerRole::Owner)));
         // Rules say every number.
         assert!(
             serde_json::from_str::<ChannelRules>(

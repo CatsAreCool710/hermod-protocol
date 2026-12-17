@@ -7,13 +7,6 @@ order without holding content keys.
 
 The app side is in `crates/hermod-e2ee`. The server side is in
 `crates/hermod-server/src/rooms.rs` in the hermod-server repository.
-
-Publication ends guest access in the private group. The Owner's
-device seals each original guest record with the private wrapping key
-under the publication plan and confirmation id, padded like a join
-note. Members verify this evidence before removing a guest, including
-on private replay. Public join notes must open to zero bytes. Enforce
-this in both directions because anyone can derive the public room key.
 The messages are in `crates/hermod-proto` (protocol version 1, QUIC
 ALPN `hermod/1`). The [privacy design](privacy.md) covers the rest:
 accounts, devices, rooms and what the server can see.
@@ -1261,15 +1254,15 @@ A key handed around cannot be taken back, so a channel moves instead.
 That shuts out someone banned from an invite-only channel, who still
 holds its key and may hold a join ticket for another account. It shuts
 out someone kicked with a change of key (see
-[Kick and change key](#kick-and-change-key)). Moving also makes a channel invite-only or public. An Admin or
-Owner can move a channel to a new key that leaves it as it is. Only an
-Owner can make it invite-only or public.
+[Kick and change key](#kick-and-change-key)). Moves preserve the channel's kind.
+An Admin or Owner can rotate a private room key. Public renames
+and opening a channel to other servers require an Owner.
 
 1. The Admin's or Owner's device looks up whoever is in the group and
    waits until everyone in it checks out, as for audio and text: nobody
    the rules shut out, nobody whose keys or devices the directory does
    not list, and no contact whose changed keys wait to be accepted.
-2. It makes a new room key (for going public, the one the name gives)
+2. It makes a new room key (for public rooms, derived from the destination name and reach)
    and a `MoveNote` with the new key. It seals the note with the old
    room's notes key of the current epoch, so only the members of the
    group at that moment can read it.
@@ -1377,7 +1370,7 @@ someone above them:
 |-------|------------------|
 | Moderator | Put a connection out of the room, delete a stored message or voice message, take the floor from whoever is talking, and nudge the channel. |
 | Admin | That, and bans, the channel's settings (talk time limit, history, voice quality, welcome message, Listeners and who may invite), choosing its Moderators, keeping guests, kicking with a change of key, and moving it to a new key that leaves it as it is. |
-| Owner | Everything: choosing its Admins and Owners, making it invite-only or public (a move to a new key), putting it on the server's public list, and **Delete channel**. |
+| Owner | Everything: choosing its Admins and Owners, opening it to other servers, putting it on the server's public list, and **Delete channel**. |
 
 ### Staff lists
 

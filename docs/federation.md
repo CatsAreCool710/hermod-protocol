@@ -585,15 +585,10 @@ by a device on another server.
 
 ### A channel's staff on other servers
 
-A channel's staff may be on any server. Its rosters and rules are
-signed by identity keys and checked by the hub and by every member's
-device, so `set_policy`, `set_admins` and `move_channel` cross servers
-as they are. One thing does not: a `move_channel` that gives the
-channel a public name. The hub refuses it from an account of another
-server before it looks at the name, with "Only an account of
-example.org can make a channel public there.", so the answer is the
-same for a name that is free, a name a channel has, and a name too
-like one. An Owner on the hub makes the channel public.
+Owners are local to the host. A remote moderator can exercise
+authorized channel powers. A public rename or extension of reach
+requires a local Owner. The host refuses a remote rename before
+looking up the name. A move never changes the channel's kind.
 
 What staff sign for one connection (taking the floor, `kick`, a
 channel nudge, the welcome message, deleting someone's item,

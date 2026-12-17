@@ -40,15 +40,14 @@ consent choices. Remove item numbers, bystander names and private
 routing data from the reviewed copy. A receipt acknowledges storage
 without disclosing whether an actionable channel was found.
 
-## Removal records
+## Channel moves
 
-The host and confirming Owner compare the exact passes ending for
-publication. The private group checks each signed decision. Public
-participants receive neither the private replay nor the old ticket,
-acceptance or label. A guest receives an account notice even if
-offline, with no other guest's details. Drop staged submissions at
-completion, replacement or expiry. Drop the notice on acknowledgment
-or after 30 days.
+Each channel keeps its original kind. A public room key is derivable
+from its name, home and reach. The host omits private tickets and
+acceptances on public opens. Devices reject any nonempty join note
+in a public room, even if its room seal verifies.
+
+## Removal records
 
 The host observes a renewal when a device commits a new path. A
 signed inactivity observation discloses that admission's last renewal

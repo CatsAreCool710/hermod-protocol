@@ -767,8 +767,8 @@ pub enum Level {
     /// That, and bans, the channel's settings (talk time limit, history,
     /// voice quality, welcome), and choosing its moderators.
     Admin,
-    /// Everything: choosing its admins and owners, moving it (to make it
-    /// invite-only or public), and closing it.
+    /// Chooses admins, signs ownership decisions and can close the
+    /// channel. A move always preserves the channel kind.
     Owner,
 }
 

@@ -9,33 +9,14 @@ them. Where this page and the code disagree, the code is right. The
 
 The protocol is version 1 (`PROTOCOL_VERSION`).
 
-## Ending guest passes before publication
+## Channel kind
 
-On the private device binding the local Owner requests `Publication`
-with the public name, reach and a zero-based offset. Assemble pages
-of 32 accounts in address order. Verify the stable creation, holding,
-effective rules, private position, destination and all current guest
-records. Recompute the count and digest over the complete set.
-Show and announce “Making Den public ends 2 guest passes. Those guests
-can join again, since it will be public.” Require confirmation.
-
-Submit `EndPasses` pages as device-bound control mutations. Each pass
-has an Owner signature over the same review and confirmation id, the
-account incarnation, pass digest and sealed evidence digest. The host
-rechecks the whole set under its writer before ending any pass. A
-renewal, changed role or different position requires a new review.
-An incomplete upload changes no rights. Notify each affected account
-privately with `PassEndedForPublication`. A receipt acknowledges the
-decision for the private group. The public move still needs its own
-Owner signature and verified exclusion of every affected admission.
-
-For a publication Remove, pin the Owner assignment and authority at
-the decision, verify both signatures on the original admission, the
-issuer's authority, ticket proof, duration, effective guest status and
-any intervening grants. Match the account, group and admissions at
-the decision and the commit. Hold on gaps. The public room admits
-former guests afresh under its current rules and locks. No guest
-duration or ticket-specific listening restriction follows them.
+Only the hosting server's Admins and Owners create public channels.
+Private channels remain with their local Owner. Listing a private
+channel keeps it invite-only. A move preserves the existing kind.
+Check both the destination authentication key and the signed policy
+against that kind. Public moves name the destination. Private moves
+carry a sealed pass for the replacement private room.
 
 ## Addresses
 
@@ -356,7 +337,7 @@ lists each one with its fields.
 | Bots | Asking to have the account marked as a bot, a program and not a person, with a description of at most 500 characters (`bot_request`, answered by `bot_state`). An Admin approves it. |
 | Reports | Showing the server's staff a person or a channel (`report`, answered by `report_sent` or `report_refused`). Taking a report back (`report_withdraw`, answered by `report_withdrawn`), the account's own reports (`sent_reports`), and being told once that the staff looked at one (`report_reviewed`). See [Reports](#reports). |
 | Rooms | Everything about conversations, wrapped in `room` requests and events (below). |
-| Channel limits | How many channels the account has made on its server and still has, and how many it may have, for public and invite-only channels apart (`channel_limits`, answered by `channel_limits`). The answer has `public` and `private`, each with `allowed`, `used` and `most`. A `most` of 0 is no limit. A server counts only the channels its own accounts made on it. |
+| Channel limits | Public creation authority and the account’s pool of invite-only channels (`channel_limits`, answered by `channel_limits`). The answer has `public` and `private`, each with `allowed`, `used` and `most`. A `most` of 0 is no limit. A server counts only the channels its own accounts made on it. |
 | Echo | The built-in test contact, `Echo`, which plays back what you said (`echo_start`, `echo_end`; `echo_granted`, `echo_started`, `echo_ended`). |
 | Push | UnifiedPush or Web Push subscriptions for the inbox, for phones that are not connected (`push_subscribe`, `push_unsubscribe`). A connected app needs no push: what comes reaches it on the connection. Push is for when the app's connection is gone: Android or the phone maker stopped it, the app was closed, or the phone restarted and it has not connected yet. |
 | Server invitations | Codes that let someone sign up (`invite`, with action `create`, `list` or `revoke`; answered by `invite_created` or `invites`). |
@@ -384,7 +365,7 @@ stays as it was. The server checks every value:
 | `announcement_days` | 1 to 365. |
 | `refresh_hours` | Hours between refreshes of the keys of a room where something was said ([dues](#dues), `refresh`): 4 to 168 (`LEAST_REFRESH_HOURS`, `MOST_REFRESH_HOURS`). The default is 24. |
 | `idle_days` | Days a device may be idle in a room's group before it is taken out (`idle`): 30 to 365 (`LEAST_IDLE_DAYS`, `MOST_IDLE_DAYS`). The default is 90. |
-| `channels` | Who may make public and invite-only channels (`public` and `private`: `everyone`, `staff`, `admins` or `nobody`). The most public and invite-only channels one account may have (`per_account`, `private_per_account`), and the most members of one public or invite-only channel (`public_members`, `private_members`): 0 for no limit, at most 100,000. `auto_join`: at most 20 public channels. |
+| `channels` | `public` controls listing private channels in the directory. `private` controls private creation. Neither grants public creation rights. `private_per_account`, `public_members` and `private_members` allow 0 for unlimited or up to 100,000. `auto_join` holds up to 20 public names. |
 
 What could break the server or expose it, such as its domain, addresses,
 certificates, storage, limits, logging and push, is set only in the

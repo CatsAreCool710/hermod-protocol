@@ -91,9 +91,6 @@ pub enum Change {
     Owner {
         request: Signed<OwnerChange>,
     },
-    EndPasses {
-        page: crate::publication::EndPage,
-    },
     TransferComplete {
         transfer: Box<TransferComplete>,
     },
@@ -149,7 +146,6 @@ impl Mutation {
                     && checks(head)
             }
             Change::Owner { .. }
-            | Change::EndPasses { .. }
             | Change::TransferComplete { .. }
             | Change::ContinueRoster { .. }
             | Change::Grant { .. } => a.operation == Operation::Control,
@@ -166,10 +162,6 @@ impl Mutation {
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Request {
-    Publication {
-        destination: crate::publication::Destination,
-        offset: u32,
-    },
     /// Local only, scoped to the device binding's room. Owners may
     /// look up an eligible candidate. Recipients can read their own offer.
     Ownership {
@@ -265,9 +257,6 @@ pub struct OwnershipView {
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "event", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Event {
-    Publication {
-        preview: Box<crate::publication::Preview>,
-    },
     Ownership {
         view: Box<OwnershipView>,
     },

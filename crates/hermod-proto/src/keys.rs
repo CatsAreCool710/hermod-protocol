@@ -282,6 +282,24 @@ pub enum RoomKind {
 }
 
 impl RoomKind {
+    /// Take the kind from the existing channel. A request cannot
+    /// select the derivation by adding or omitting a public name.
+    pub fn allows_move(
+        self,
+        name: Option<&str>,
+        domain: &str,
+        reach: crate::Reach,
+        auth_key: &[u8],
+        room: &str,
+    ) -> bool {
+        self.matches(auth_key, room)
+            && match (self, name) {
+                (Self::Private, None) => true,
+                (Self::Public, Some(name)) => channel_room_id(name, domain, reach) == room,
+                _ => false,
+            }
+    }
+
     pub fn id(self, auth_key: &[u8]) -> String {
         let label = match self {
             Self::Private => "room id",

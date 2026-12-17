@@ -2,12 +2,6 @@
 
 use ed25519_dalek::{Signer, SigningKey};
 use hermod_proto::keys::{RoomKind, remote_room_proof_message, room_proof_message};
-use hermod_proto::{
-    binding::Id,
-    control::Assignment,
-    publication::{EndPass, GuestPass, PassEnd, Publication},
-    record::{Digest, Signed},
-};
 use zeroize::Zeroizing;
 
 use crate::account::{SEAL_BYTES, derive, open, random32, seal};
@@ -112,73 +106,15 @@ impl RoomKey {
             .to_vec()
     }
 
-    fn pass_scope(&self, plan: &Publication, confirmation: Id) -> anyhow::Result<Vec<u8>> {
-        anyhow::ensure!(
-            self.1 == RoomKind::Private
-                && plan.authority.private
-                && plan.at.group.room == self.id()
-                && plan.at.group.valid(),
-            "pass belongs to another private room"
-        );
-        Ok(hermod_proto::keys::signed(
-            "publication pass evidence",
-            &[&serde_json::to_vec(plan)?, &confirmation.0],
-        ))
-    }
-
-    /// Call after reviewing the complete preview and confirming its
-    /// count and destination. Sign one cause for each exact pass.
-    pub fn end_guest_pass(
-        &self,
-        owner: &crate::AccountSecret,
-        plan: &Publication,
-        confirmation: Id,
-        pass: &GuestPass,
-    ) -> anyhow::Result<PassEnd> {
-        use hermod_proto::proposed::SEALED_JOIN_NOTE;
-        anyhow::ensure!(
-            pass.valid()
-                && pass.account != plan.owner.owner
-                && owner.identity_key() == plan.owner.owner.identity
-                && plan.count > 0,
-            "invalid guest decision"
-        );
-        let aad = self.pass_scope(plan, confirmation)?;
-        let bytes = Zeroizing::new(serde_json::to_vec(pass)?);
-        let padded = pad_group_message(&bytes, SEALED_JOIN_NOTE);
-        let sealed = seal(&self.part(WRAP_LABEL), &aad, &padded);
-        anyhow::ensure!(sealed.len() == SEALED_JOIN_NOTE, "guest proof too large");
-        let end = EndPass {
-            plan: plan.clone(),
-            confirmation,
-            account: pass.account.clone(),
-            pass: pass.digest(),
-            seal: Digest::of("sealed publication pass", &[&sealed]),
-        };
-        let signed = Signed::sign(&end, &owner.identity())
-            .ok_or_else(|| anyhow::anyhow!("invalid guest decision"))?;
-        Ok(PassEnd { signed, sealed })
-    }
-
-    /// Match against independently verified authority, issuer, guest
-    /// status and admission before accepting an early end.
-    pub fn open_guest_pass(
-        &self,
-        owner: &Assignment,
-        proof: &PassEnd,
-    ) -> anyhow::Result<(EndPass, GuestPass)> {
-        let end = proof
-            .verify(owner)
-            .ok_or_else(|| anyhow::anyhow!("invalid guest decision"))?;
-        let aad = self.pass_scope(&end.plan, end.confirmation)?;
-        let bytes = Zeroizing::new(unpadded(open(
-            &self.part(WRAP_LABEL),
-            &aad,
-            &proof.sealed,
-        )?)?);
-        let pass = serde_json::from_slice(&bytes)?;
-        anyhow::ensure!(end.matches(&pass), "wrong guest pass");
-        Ok((end, pass))
+    /// A move preserves the kind pinned by the original key. Public
+    /// moves never distribute an invitation. Private rotations need
+    /// the new private group's move pass.
+    pub fn moved_key(&self, note: &hermod_proto::MoveNote, room: &str) -> Option<Self> {
+        let key = Self::for_id(note.key.as_slice().try_into().ok()?, room)?;
+        (self.1 == key.1
+            && self.id() != room
+            && note.pass.is_some() == (key.1 == RoomKind::Private))
+            .then_some(key)
     }
 
     /// Keep signed invitation labels and acceptances under a separate
@@ -530,157 +466,91 @@ mod tests {
     }
 
     #[test]
-    fn publication_ends_only_the_reviewed_private_pass() -> anyhow::Result<()> {
-        use crate::AccountSecret;
+    fn moves_preserve_kind_and_public_joins_reject_even_a_validly_sealed_private_ticket() {
         use hermod_proto::{
-            JoinTicket, Reach, TicketTerms,
-            binding::{Account, Admission, Attempt, Channel, Group, Operation},
-            control::Authority,
-            proposed::{Position, SEALED_JOIN_NOTE},
-            publication::Destination,
+            JoinNote, JoinTicket, MoveNote, MovePass, Reach, TicketTerms,
+            binding::{Attempt, Group, Id, Operation},
+            proposed::SEALED_JOIN_NOTE,
         };
-        let account = |name: &str, key: &AccountSecret| Account {
-            address: format!("{name}@example.org"),
-            incarnation: Id::fresh(),
-            identity: key.identity_key().try_into().unwrap(),
-        };
-        let kim = AccountSecret::generate();
-        let sam = AccountSecret::generate();
-        let owner = Assignment {
-            owner: account("kim", &kim),
-            holding: Id::fresh(),
-        };
-        let guest = account("sam", &sam);
+        let issuer = crate::AccountSecret::generate();
         let private = RoomKey::random();
-        let issued = RoomKey::random().id();
-        let head = Authority {
-            channel: Channel {
-                host: "example.org".into(),
-                creation: Id::fresh(),
-                origin_hash: [1; 32],
-            },
-            private: true,
-            revision: 7,
-            roster: Digest([4; 32]),
-            policy: None,
-            transition: None,
+        let next = RoomKey::random();
+        let ticket = JoinTicket::random();
+        let terms = TicketTerms {
+            label: Some("Private invitation".into()),
+            ..Default::default()
         };
-        let group = |room: String| Group {
-            group: [room.as_bytes(), &[0; 17]].concat(),
-            room,
-            generation: 2,
-        };
-        let at = Position {
-            group: group(private.id()),
-            epoch: 14,
-            revision: 22,
-            control_revision: 7,
-        };
-        let mut leaf = Admission {
-            group: at.group.clone(),
-            account: guest.clone(),
-            leaf: 5,
-            admitted: Some(14),
-            device: "samphone".into(),
-            device_key: [3; 32],
-            membership_key: [4; 32],
-        };
-        for reach in [Reach::Local, Reach::Federated] {
-            let destination = Destination {
-                name: "Den".into(),
-                reach,
-            };
-            let public = RoomKey::for_channel("Den", "example.org", reach);
-            for label in [Some("Private invitation".into()), None] {
-                let ticket = JoinTicket::random();
-                let terms = TicketTerms {
-                    guest: Some(3600),
-                    label,
-                    listener: true,
-                    ..Default::default()
-                };
-                let pass = GuestPass {
-                    account: guest.clone(),
-                    issued_in: issued.clone(),
-                    issuer: owner.owner.identity,
-                    ticket: kim.sign_ticket(
-                        &issued,
-                        &owner.owner.address,
-                        (&ticket.hash(), &ticket.key()),
-                        &terms,
-                        10,
-                    ),
-                    accept: sam.sign_join_accept(&issued, &guest.address, &ticket, 3600, true, 12),
-                };
-                let review = |passes: &[GuestPass]| {
-                    Publication::review(
-                        head.clone(),
-                        owner.clone(),
-                        at.clone(),
-                        &destination,
-                        passes,
-                    )
-                };
-                let plan = review(std::slice::from_ref(&pass)).unwrap();
-                assert_eq!(plan.destination, public.id());
-                assert_eq!(plan.count, 1);
-                assert!(review(&[pass.clone(), pass.clone()]).is_none());
-                let proof = private.end_guest_pass(&kim, &plan, Id::fresh(), &pass)?;
-                assert!(
-                    private
-                        .end_guest_pass(&sam, &plan, Id::fresh(), &pass)
-                        .is_err()
-                );
-                let replay: PassEnd = serde_json::from_slice(&serde_json::to_vec(&proof)?)?;
-                let (end, decoded) = private.open_guest_pass(&owner, &replay)?;
-                assert_eq!(pass, decoded);
-                assert!(end.covers(&leaf, &at));
-                leaf.admitted = Some(15);
-                assert!(!end.covers(
-                    &leaf,
-                    &Position {
-                        epoch: 15,
-                        ..at.clone()
-                    }
-                ));
-                leaf.admitted = Some(14);
-                let mut renewed = pass.clone();
-                renewed.accept =
-                    sam.sign_join_accept(&issued, &guest.address, &ticket, 3600, true, 13);
-                assert_ne!(review(std::slice::from_ref(&renewed)).unwrap(), plan);
-                assert!(!end.matches(&renewed));
-                let mut edited = replay.clone();
-                edited.sealed[10] ^= 1;
-                assert!(edited.verify(&owner).is_none());
-                assert!(public.open_guest_pass(&owner, &replay).is_err());
-                assert!(RoomKey::random().open_guest_pass(&owner, &replay).is_err());
-                let join = Attempt {
-                    group: group(public.id()),
-                    base: 1,
-                    revision: 1,
-                    control_revision: 8,
-                    operation: Operation::Join,
-                    attempt: Id::fresh(),
-                };
-                let note = hermod_proto::JoinNote {
-                    ticket: Some(pass.ticket),
-                    accept: None,
-                }
-                .to_bytes();
-                assert!(public.seal_join_note(&join, &note).is_err());
-                // A hostile sender can derive the public key and bypass
-                // the sending API. Exercise the receiver independently.
-                let forged = seal(
-                    &public.part(WRAP_LABEL),
-                    &public.join_scope(&join)?,
-                    &pad_group_message(&note, SEALED_JOIN_NOTE),
-                );
-                assert!(public.open_join_note(&join, &forged).is_err());
-                let ordinary = public.seal_join_note(&join, &[])?;
-                assert!(public.open_join_note(&join, &ordinary)?.is_empty());
-            }
+        let record = issuer.sign_ticket(
+            &next.id(),
+            "kim@example.org",
+            (&ticket.hash(), &ticket.key()),
+            &terms,
+            1,
+        );
+        let payload = JoinNote {
+            ticket: Some(record.clone()),
+            accept: None,
         }
-        Ok(())
+        .to_bytes();
+        let pass = MovePass { record, ticket };
+        let note = |room: &RoomKey, private: bool| MoveNote {
+            key: room.to_bytes().to_vec(),
+            pass: private.then(|| pass.clone()),
+        };
+        assert_eq!(
+            private.moved_key(&note(&next, true), &next.id()).unwrap(),
+            next
+        );
+        assert!(private.moved_key(&note(&next, false), &next.id()).is_none());
+        for reach in [Reach::Local, Reach::Federated] {
+            let from = RoomKey::for_channel("Lobby", "example.org", reach);
+            let public = RoomKey::for_channel("Den", "example.org", reach);
+            let id = public.id();
+            assert!(RoomKind::Public.allows_move(
+                Some("Den"),
+                "example.org",
+                reach,
+                &public.auth_key(),
+                &id
+            ));
+            assert!(!RoomKind::Private.allows_move(
+                Some("Den"),
+                "example.org",
+                reach,
+                &public.auth_key(),
+                &id
+            ));
+            assert!(!RoomKind::Public.allows_move(
+                None,
+                "example.org",
+                reach,
+                &next.auth_key(),
+                &next.id()
+            ));
+            assert_eq!(from.moved_key(&note(&public, false), &id).unwrap(), public);
+            assert!(private.moved_key(&note(&public, false), &id).is_none());
+            assert!(from.moved_key(&note(&next, true), &next.id()).is_none());
+            assert!(from.moved_key(&note(&public, true), &id).is_none());
+            let join = Attempt {
+                group: Group {
+                    group: [id.as_bytes(), &[0; 17]].concat(),
+                    room: id,
+                    generation: 1,
+                },
+                base: 1,
+                revision: 1,
+                control_revision: 1,
+                operation: Operation::Join,
+                attempt: Id::fresh(),
+            };
+            assert!(public.seal_join_note(&join, &payload).is_err());
+            let forged = seal(
+                &public.part(WRAP_LABEL),
+                &public.join_scope(&join).unwrap(),
+                &pad_group_message(&payload, SEALED_JOIN_NOTE),
+            );
+            assert!(public.open_join_note(&join, &forged).is_err());
+        }
     }
 
     #[test]
