@@ -1628,6 +1628,19 @@ For an allowed removal, compare the exact signed evidence and audit
 each pre-change admission, including the receiver's own. A dispute
 is recorded before the merge.
 
+For a ban or kick, check the account and the signer's rank against
+the authority at the action. Require an independent pin for that
+channel creation. Announcements and replay carry the signed rosters
+used by their evidence, once per distinct hash in byte order.
+Reject missing, repeated or extra records. A missing link to an
+existing pin requires a fetch before acting. A later staff list
+cannot establish who was allowed to act earlier.
+
+When a signed announcement needs a roster or exceeds the frame
+limit, fetch the bounded `RemovalState` object. Bind the read to
+the announced group, epoch, both revisions, batch and snapshot.
+Devices cannot submit a removal announcement or replay evidence.
+
 ## A new group when every occupied leaf is due
 
 Freeze one snapshot and both revisions. Verify an independently

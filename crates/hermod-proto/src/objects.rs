@@ -22,13 +22,14 @@ pub enum Object {
     SealedInfo,
     SealedJoin,
     ReplayEvidence,
+    RemovalState,
     RestartEvidence,
 }
 impl Object {
     pub fn limit(self) -> usize {
         match self {
             Self::PublicTree => MAX_TREE,
-            Self::ReplayEvidence | Self::RestartEvidence => REPLAY_SIDE,
+            Self::ReplayEvidence | Self::RestartEvidence | Self::RemovalState => REPLAY_SIDE,
             Self::InitialInfo | Self::Commit | Self::SealedInfo | Self::SealedJoin => {
                 MAX_GROUP_MESSAGE
             }
@@ -92,6 +93,10 @@ impl Manifest {
         );
         match (&self.transfer, self.object) {
             (Transfer::Fetch { .. }, Object::InitialInfo) => false,
+            (Transfer::Submit, Object::RemovalState | Object::ReplayEvidence) => false,
+            (Transfer::Fetch { .. }, Object::RemovalState) => {
+                self.scope.operation == Operation::Remove
+            }
             (Transfer::Submit, Object::InitialInfo | Object::PublicTree) => start,
             (_, Object::RestartEvidence) => self.scope.operation == Operation::StartOver,
             (_, Object::SealedJoin) => self.scope.operation == Operation::Join,
@@ -258,6 +263,45 @@ mod tests {
             control_revision: 4,
         }
     }
+    #[test]
+    fn announcements_are_only_fetched_for_the_exact_removal_scope() {
+        let scope = attempt(Operation::Remove);
+        let snapshot = Transfer::Fetch {
+            snapshot: Id::fresh(),
+        };
+        let bytes = vec![1; REPLAY_SIDE];
+        let announcement = Manifest::describe(
+            scope.clone(),
+            snapshot.clone(),
+            Object::RemovalState,
+            &bytes,
+        )
+        .unwrap();
+        assert!(announcement.matches(&bytes));
+        assert!(!announcement.matches(b"replacement"));
+        assert!(
+            Manifest::describe(
+                scope.clone(),
+                Transfer::Submit,
+                Object::RemovalState,
+                &bytes
+            )
+            .is_none()
+        );
+        assert!(
+            Manifest::describe(scope, Transfer::Submit, Object::ReplayEvidence, &bytes).is_none()
+        );
+        assert!(
+            Manifest::describe(
+                attempt(Operation::Join),
+                snapshot,
+                Object::RemovalState,
+                &bytes
+            )
+            .is_none()
+        );
+    }
+
     #[test]
     fn objects_fit_one_exact_attempt_and_size() {
         for op in [

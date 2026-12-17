@@ -1653,6 +1653,94 @@ mod tests {
     }
 
     #[test]
+    fn a_replayed_staff_action_needs_the_original_pinned_authority() {
+        use crate::{
+            binding::{Channel, Id},
+            control::{Authority, rules_hash},
+            due::{ActionKind, ChannelAction, SignedChannelAction},
+            proposed::{Cause, Evidence, matches_authorities},
+            record::Digest,
+        };
+        let (kim, bo, mo) = (key(1), key(2), key(3));
+        let mut state = channel(&kim);
+        assert!(state.extend(next(
+            &state,
+            &kim,
+            vec![
+                admin("kim", &kim),
+                staff("bo", &bo, Level::Admin),
+                staff("mo", &mo, Level::Moderator)
+            ]
+        )));
+        let roster = &state.rosters[1];
+        let rules = sign_rules(
+            &bo,
+            &Policy {
+                room: "r".into(),
+                version: 1,
+                roster: 2,
+                banned: vec!["sam@a.example".into()],
+                ..Policy::default()
+            },
+        );
+        let head = Authority {
+            channel: Channel {
+                host: "a.example".into(),
+                creation: Id::fresh(),
+                origin_hash: first_link("r"),
+            },
+            private: false,
+            revision: 2,
+            roster: Digest(roster.hash()),
+            policy: Some(rules_hash(&rules)),
+            transition: None,
+        };
+        let ban = Cause::Ban {
+            rules,
+            authority: head.clone(),
+        };
+        assert!(ban.authorized_action(&head, roster, "r", "sam@a.example"));
+        assert!(!ban.authorized_action(&head, roster, "r", "kim@a.example"));
+        let mut other = head.clone();
+        other.channel.creation = Id::fresh();
+        assert!(!ban.authorized_action(&other, roster, "r", "sam@a.example"));
+        let kick = |actor: &SigningKey| {
+            let action = ChannelAction {
+                room: "r".into(),
+                group: vec![1; 16],
+                epoch: 2,
+                account: "mo@a.example".into(),
+                kind: ActionKind::Kick,
+                at: 5,
+            };
+            Cause::Kick {
+                authority: head.clone(),
+                action: SignedChannelAction {
+                    signature: actor.sign(&action.signed_message()).to_bytes().to_vec(),
+                    by: public(actor),
+                    action,
+                },
+            }
+        };
+        assert!(kick(&bo).authorized_action(&head, roster, "r", "mo@a.example"));
+        assert!(!kick(&mo).authorized_action(&head, roster, "r", "mo@a.example"));
+        assert!(!kick(&bo).authorized_action(&head, &state.rosters[0], "r", "mo@a.example"));
+        let evidence = [ban, kick(&bo)].map(|source| Evidence {
+            id: Id::fresh(),
+            source,
+        });
+        assert!(matches_authorities(&evidence, std::slice::from_ref(roster)));
+        assert!(!matches_authorities(&evidence, &[]));
+        assert!(!matches_authorities(
+            &evidence,
+            &[roster.clone(), roster.clone()]
+        ));
+        let mut corrupted = roster.clone();
+        corrupted.signature[0] ^= 1;
+        assert!(!matches_authorities(&evidence, &[corrupted]));
+    }
+
+    #[test]
     fn signed_authority_uses_host_and_visibility_and_rejects_an_ownerless_end() {
         let (kim, sam) = (key(1), key(2));
         let original = channel(&kim);

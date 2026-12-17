@@ -7,7 +7,7 @@ use crate::{
     control::{AccountStanding, Authority, Issuance, Origin, Standing},
     due::{ActionKind, LEAST_IDLE_DAYS, MOST_IDLE_DAYS, MOST_REMOVALS, SignedChannelAction},
     keys::{MAX_DEVICE_LIST, SignedDeviceList},
-    moderation::SignedPolicy,
+    moderation::{SignedPolicy, SignedRoster, first_link},
     objects::{Commit, Manifest, REPLAY_SIDE},
     record::{Digest, Signed, Statement, private::Sealed},
     same_address, valid_key_device,
@@ -137,6 +137,64 @@ pub enum Cause {
 /// These are necessary source checks. The application still checks the
 /// signed authority chain, list freshness, renewed passes and later facts.
 impl Cause {
+    /// Signed roster required in addition to the authenticated source.
+    pub fn authority(&self) -> Option<&Authority> {
+        match self {
+            Self::Ban { authority, .. }
+            | Self::Kick { authority, .. }
+            | Self::GuestEnded { authority, .. } => Some(authority),
+            _ => None,
+        }
+    }
+
+    /// The caller supplies a previously verified authority, pinned to
+    /// this channel creation. The source and the replay sidecar cannot
+    /// establish that trust themselves. Also check the exact admission
+    /// at the action epoch for a kick, and later facts for a ban.
+    pub fn authorized_action(
+        &self,
+        pinned: &Authority,
+        signed: &SignedRoster,
+        room: &str,
+        address: &str,
+    ) -> bool {
+        if self.authority() != Some(pinned) || Digest(signed.hash()) != pinned.roster {
+            return false;
+        }
+        let Some(roster) = signed.read() else {
+            return false;
+        };
+        if first_link(&roster.origin) != pinned.channel.origin_hash
+            || !crate::control::valid_owners(&roster.admins, &pinned.channel.host, pinned.private)
+        {
+            return false;
+        }
+        match self {
+            Self::Ban { rules, .. } => {
+                pinned.binds(signed, Some(rules))
+                    && rules
+                        .open(&roster.admins, roster.index)
+                        .is_some_and(|policy| {
+                            policy.room == room
+                                && policy.private == pinned.private
+                                && !policy.allows(address)
+                        })
+            }
+            Self::Kick { action, .. } => {
+                let Some(actor) = roster.admin(&action.by) else {
+                    return false;
+                };
+                action.open(room).is_some_and(|k| {
+                    k.kind == ActionKind::Kick && same_address(&k.account, address)
+                }) && roster
+                    .admins
+                    .iter()
+                    .all(|a| !same_address(&a.address, address) || a.level < actor.level)
+            }
+            _ => false,
+        }
+    }
+
     pub fn covers_departure(&self, place: &Admission) -> bool {
         matches!(self,Self::Left{departure} if departure.open(&place.device_key).is_some_and(|leave|leave.place==*place))
     }
@@ -623,6 +681,35 @@ pub struct ReplayEvidence {
     pub installed: Option<crate::keylog::Proposer>,
     pub successor: Option<crate::keylog::Proposer>,
     pub proposals: Vec<Proposed>,
+    /// One signed roster per distinct roster hash in the authenticated
+    /// backing. The trust anchor comes from the receiver's channel chain.
+    pub rosters: Vec<SignedRoster>,
+}
+
+/// A large active announcement uses the same bounded transfer as replay.
+/// Each signed record is checked separately against the receiver's pins.
+#[derive(derive_more::Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[debug("Announcement(<redacted>)")]
+#[serde(deny_unknown_fields)]
+pub struct Announcement {
+    pub state: Signed<State>,
+    pub rosters: Vec<SignedRoster>,
+}
+
+/// Exact set and deterministic order. Supplied records never establish
+/// a new authority. Missing links must be fetched before acting.
+pub fn matches_authorities(evidence: &[Evidence], rosters: &[SignedRoster]) -> bool {
+    let mut hashes: Vec<_> = evidence
+        .iter()
+        .filter_map(|e| e.source.authority().map(|a| a.roster.0))
+        .collect();
+    hashes.sort_unstable();
+    hashes.dedup();
+    hashes.len() == rosters.len()
+        && hashes
+            .iter()
+            .zip(rosters)
+            .all(|(hash, roster)| *hash == roster.hash() && roster.read().is_some())
 }
 
 impl RoomCommit {
