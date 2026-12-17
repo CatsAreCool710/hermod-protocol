@@ -93,6 +93,21 @@ async fn adopt(kim: &mut Device, other: &Device, members: usize) -> Hub {
         .adopt(&lobby(), &frozen, &base, &candidate.actor, &hub.key)
         .unwrap();
     assert_eq!(draft.object(Object::PublicTree).unwrap(), tree);
+    let info = draft.object(Object::InitialInfo).unwrap();
+    let inspect = |tree: &[u8]| hermod_mls::observer::Predecessor::verify(&hub.at, info, tree);
+    assert!(inspect(&tree[1..]).is_err());
+    let prior = inspect(&tree).unwrap();
+    assert!(prior.admissions(|_, _| None).is_err());
+    assert!(prior.admissions(|_, _| Some(guest.clone())).is_err());
+    let verified = prior
+        .admissions(|address, key| {
+            [maker.clone(), guest.clone()]
+                .into_iter()
+                .find(|a| a.address == address && a.identity == key)
+        })
+        .unwrap();
+    assert_eq!(verified, hub.roster);
+    assert!(verified.iter().all(|a| a.admitted.is_none()));
     assert!(tree.len() <= MAX_TREE);
     assert_eq!(draft.object(Object::SealedInfo).unwrap().len(), 4096 + 40);
     assert!(!kim.is_ready(&room()));

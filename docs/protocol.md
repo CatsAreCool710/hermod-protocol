@@ -1722,3 +1722,13 @@ and a device-local cleanup id together. Resume unfinished history and
 list cleanup on startup. Acknowledge the exact id only after cleanup
 and before installing a replacement. Reopening the app never asks a
 second time for a closed copy.
+
+### Checking the old tree before adoption
+
+Import the signed starting GroupInfo and separate tree in disposable
+OpenMLS storage before lookup. Check every credential and obtain its
+account lifetime independently. Keep each occupied leaf and its
+membership signer even when a device occurs twice. An unknown arrival
+epoch stays unknown. Missing or conflicting account evidence prevents
+adoption. Repeat verification inside the write that advances the
+group. A new join cannot create a second place for the same device.

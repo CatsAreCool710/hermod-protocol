@@ -11,12 +11,13 @@ use crate::{
 use anyhow::{Context, Result, bail, ensure};
 use hermod_proto::{
     MAX_GROUP_MESSAGE, MAX_TREE,
-    binding::{Admission, Attempt, Channel, Group, Operation},
+    binding::{Account, Admission, Attempt, Channel, Group, Operation},
     keylog::Proposer,
     proposed::{Authenticated, Backing, Position},
     record::{Digest, Signed},
     restart::Head,
 };
+use openmls::messages::group_info::VerifiableGroupInfo;
 use openmls::prelude::tls_codec::{Deserialize as _, Serialize as _};
 use openmls::prelude::*;
 use std::collections::HashSet;
@@ -26,6 +27,64 @@ pub struct Current<'a> {
     pub at: &'a Position,
     pub occupied: &'a [Admission],
     pub installed: Option<&'a Proposer>,
+}
+
+/// An authenticated pre-cutover tree with no durable storage. Its
+/// credentials identify candidates for lookup, never account lifetimes.
+pub struct Predecessor {
+    group: PublicGroup,
+    at: Position,
+}
+impl Predecessor {
+    pub fn verify(at: &Position, info: &[u8], tree: &[u8]) -> Result<Self> {
+        let (info, tree) = Observer::initial(at, info, tree)?;
+        let tmp = openmls_rust_crypto::OpenMlsRustCrypto::default();
+        let (group, _) = PublicGroup::from_external(
+            tmp.crypto(),
+            tmp.storage(),
+            tree,
+            info,
+            ProposalStore::new(),
+        )?;
+        ensure!(
+            group.group_context().extensions().iter().next().is_none(),
+            "unexpected previous settings"
+        );
+        Ok(Self {
+            group,
+            at: at.clone(),
+        })
+    }
+
+    /// Resolve every occupied leaf. Multiple earlier admissions of the
+    /// same certified device retain separate leaf and signer identities.
+    pub fn admissions(
+        &self,
+        mut resolve: impl FnMut(&str, &[u8]) -> Option<Account>,
+    ) -> Result<Vec<Admission>> {
+        let id = &self.at.group;
+        let places = self
+            .group
+            .members()
+            .map(|member| {
+                let m = crate::credential(&id.room, &member.credential, &member.signature_key)
+                    .context("invalid membership")?;
+                let account = resolve(&m.cert.address, &m.identity_key)
+                    .context("missing verified account lifetime")?;
+                Ok(Admission {
+                    group: id.clone(),
+                    leaf: member.index.u32(),
+                    admitted: None,
+                    account,
+                    device: m.cert.device,
+                    device_key: m.cert.key.as_slice().try_into()?,
+                    membership_key: member.signature_key.as_slice().try_into()?,
+                })
+            })
+            .collect::<Result<Vec<_>>>()?;
+        View::check(&self.group, &self.at, None, &places)?;
+        Ok(places)
+    }
 }
 
 /// The host supplies the independently bound device and expected attempt.
@@ -87,13 +146,12 @@ impl Observer {
     /// Clear GroupInfo is accepted only for the initial import. Never
     /// publish this group or grant access before the advancing commit.
     /// For local recovery, use a disposable connection with no prior rows.
-    fn import(
-        provider: &Provider<'_>,
-        current: &Current<'_>,
+    fn initial(
+        at: &Position,
         info: &[u8],
         tree: &[u8],
-    ) -> Result<Self> {
-        let id = &current.at.group;
+    ) -> Result<(VerifiableGroupInfo, RatchetTreeIn)> {
+        let id = &at.group;
         ensure!(
             id.valid() && info.len() <= MAX_GROUP_MESSAGE && tree.len() <= MAX_TREE,
             "invalid group import"
@@ -104,18 +162,27 @@ impl Observer {
         };
         ensure!(
             gi.group_id().as_slice() == id.group
-                && gi.epoch().as_u64() == current.at.epoch
+                && gi.epoch().as_u64() == at.epoch
                 && gi.group_context().ciphersuite() == CIPHERSUITE
                 && gi.group_context().protocol_version() == ProtocolVersion::Mls10
                 && gi.extensions().external_pub().is_some()
                 && gi.extensions().iter().count() == 1,
             "unexpected GroupInfo"
         );
+        Ok((gi, RatchetTreeIn::tls_deserialize_exact(tree)?))
+    }
+
+    fn import(
+        provider: &Provider<'_>,
+        current: &Current<'_>,
+        info: &[u8],
+        tree: &[u8],
+    ) -> Result<Self> {
+        let (gi, tree) = Self::initial(current.at, info, tree)?;
         ensure!(
             PublicGroup::load(provider.storage(), gi.group_id())?.is_none(),
             "existing group"
         );
-        let tree = RatchetTreeIn::tls_deserialize_exact(tree)?;
         let (public, _) = PublicGroup::from_external(
             provider.crypto(),
             provider.storage(),
