@@ -299,20 +299,23 @@ fn status_is_scoped_ordered_and_terminal() {
     let disabled = event(Standing::Disabled, 1);
     let signed = Signed::sign(&disabled, &key(7)).unwrap();
     assert_eq!(
-        signed.advance(&at, &account, None, 100),
+        signed.advance(&at, &account, None, None, 100),
         Progress::Next(disabled.clone())
     );
     assert_eq!(
-        signed.advance(&at, &account, Some(&disabled), 102),
+        signed.advance(&at, &account, Some(&disabled), None, 102),
         Progress::Duplicate
     );
-    assert_eq!(signed.advance(&at, &account, None, 99), Progress::Reject);
+    assert_eq!(
+        signed.advance(&at, &account, None, None, 99),
+        Progress::Reject
+    );
     let foreign = Origin {
         domain: "example.net",
         ..origin(&k)
     };
     assert_eq!(
-        signed.advance(&foreign, &account, None, 101),
+        signed.advance(&foreign, &account, None, None, 101),
         Progress::Reject
     );
     let mut replacement = k.clone();
@@ -322,7 +325,7 @@ fn status_is_scoped_ordered_and_terminal() {
         ..replacement.origin(at.domain)
     };
     assert_eq!(
-        signed.advance(&spoof, &account, None, 101),
+        signed.advance(&spoof, &account, None, None, 101),
         Progress::Reject
     );
     replacement.generation = k.generation;
@@ -332,18 +335,21 @@ fn status_is_scoped_ordered_and_terminal() {
         ..replacement.origin(at.domain)
     };
     assert_eq!(
-        signed.advance(&early, &account, None, 101),
+        signed.advance(&early, &account, None, None, 101),
         Progress::Reject
     );
     assert_eq!(
-        signed.advance(&k.origin(at.domain), &account, None, 101),
+        signed.advance(&k.origin(at.domain), &account, None, None, 101),
         Progress::Next(disabled.clone())
     );
     let late = Origin {
         since: 101,
         ..origin(&k)
     };
-    assert_eq!(signed.advance(&late, &account, None, 101), Progress::Reject);
+    assert_eq!(
+        signed.advance(&late, &account, None, None, 101),
+        Progress::Reject
+    );
     let resumed = event(
         Standing::Resumed {
             hold: disabled.event,
@@ -352,19 +358,77 @@ fn status_is_scoped_ordered_and_terminal() {
     );
     let signed = Signed::sign(&resumed, &key(7)).unwrap();
     assert_eq!(
-        signed.advance(&at, &account, None, 101),
+        signed.advance(&at, &account, None, None, 101),
         Progress::Missing(1)
     );
     assert_eq!(
-        signed.advance(&at, &account, Some(&event(Standing::Disabled, 1)), 101),
+        signed.advance(
+            &at,
+            &account,
+            Some(&event(Standing::Disabled, 1)),
+            Some(&disabled),
+            101
+        ),
         Progress::Reject
     );
     assert_eq!(
-        signed.advance(&at, &account, Some(&disabled), 101),
+        signed.advance(&at, &account, Some(&disabled), Some(&disabled), 101),
         Progress::Next(resumed)
     );
     assert_eq!(
-        signed.advance(&at, &account, Some(&event(Standing::Closed, 1)), 101),
+        signed.advance(
+            &at,
+            &account,
+            Some(&event(Standing::Closed, 1)),
+            Some(&disabled),
+            101
+        ),
+        Progress::Reject
+    );
+}
+
+#[test]
+fn releasing_an_earlier_suspension_while_disabled_checks_both_events() {
+    let k = server();
+    let home = origin(&k);
+    let who = owner().owner;
+    let first = event(Standing::Suspended { until: Some(160) }, 1);
+    let second = event(Standing::Disabled, 2);
+    let resume = event(Standing::Resumed { hold: first.event }, 3);
+    let signed = Signed::sign(&resume, &key(7)).unwrap();
+    assert_eq!(
+        signed.advance(&home, &who, Some(&second), Some(&first), 101),
+        Progress::Next(resume.clone())
+    );
+    assert_eq!(
+        signed.advance(&home, &who, Some(&first), Some(&first), 101),
+        Progress::Missing(2)
+    );
+    assert_eq!(
+        signed.advance(&home, &who, Some(&second), Some(&second), 101),
+        Progress::Reject
+    );
+    assert_eq!(
+        signed.advance(&home, &who, Some(&second), None, 101),
+        Progress::Reject
+    );
+    let mut reused = first.clone();
+    reused.account.incarnation = Id::fresh();
+    assert_eq!(
+        signed.advance(&home, &who, Some(&second), Some(&reused), 101),
+        Progress::Reject
+    );
+    let release = event(Standing::Resumed { hold: second.event }, 4);
+    let release = Signed::sign(&release, &key(7)).unwrap();
+    assert!(matches!(
+        release.advance(&home, &who, Some(&resume), Some(&second), 101),
+        Progress::Next(_)
+    ));
+    let repeated = event(Standing::Resumed { hold: first.event }, 4);
+    assert_eq!(
+        Signed::sign(&repeated, &key(7))
+            .unwrap()
+            .advance(&home, &who, Some(&resume), None, 101),
         Progress::Reject
     );
 }

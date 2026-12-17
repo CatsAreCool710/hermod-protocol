@@ -12,6 +12,8 @@ Start each server with an empty database and log in again from each app, so that
 
 ### Versions and connections
 
+- Check a signed release against the matching active restriction and the latest account event. A suspension can end while a disable remains in effect.
+
 - Derive named public channel ids separately from private channels and contacts. Require the authentication key on private creation.
 
 - Bind an inactivity observation to the host and its configured interval. Require independent evidence for the whole interval.

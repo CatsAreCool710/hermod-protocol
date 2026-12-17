@@ -492,11 +492,15 @@ pub enum Progress {
     Reject,
 }
 impl Signed<AccountStanding> {
+    /// Supply the last verified event for ordering, plus the matching
+    /// still-active restriction for a release. They can differ when a
+    /// suspension overlaps a disable. Never take either from the new event.
     pub fn advance(
         &self,
         origin: &Origin<'_>,
         account: &Account,
         previous: Option<&AccountStanding>,
+        active: Option<&AccountStanding>,
         now: i64,
     ) -> Progress {
         let Some(event) = self.open(&origin.key.key) else {
@@ -534,8 +538,16 @@ impl Signed<AccountStanding> {
             return Progress::Reject;
         }
         if let Standing::Resumed { hold } = &event.standing
-            && !previous.is_some_and(|old| {
+            && !active.is_some_and(|old| {
                 old.event == *hold
+                    && old.event != event.event
+                    && old.account == *account
+                    && old.issuer.domain == origin.domain
+                    && old.sequence != 0
+                    && previous.is_some_and(|last| {
+                        (old.sequence < last.sequence && old.issuer.at <= last.issuer.at)
+                            || old == last
+                    })
                     && matches!(
                         old.standing,
                         Standing::Disabled | Standing::Suspended { .. }
@@ -604,7 +616,7 @@ impl Signed<OwnershipDecision> {
             return None;
         }
         let Progress::Next(closure) =
-            event.advance(event_origin, &current.assignment.owner, previous, now)
+            event.advance(event_origin, &current.assignment.owner, previous, None, now)
         else {
             return None;
         };
