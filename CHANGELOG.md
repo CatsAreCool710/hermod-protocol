@@ -12,6 +12,9 @@ Start each server with an empty database and log in again from each app, so that
 
 ### Versions and connections
 
+- Carry signed group changes, control deliveries and adoption status in
+  version 1 client, room and federation messages.
+
 - Scope staff lifts to a single hold, reserve listing and join controls for
   public channels, and require a public deletion receipt to block a name.
 

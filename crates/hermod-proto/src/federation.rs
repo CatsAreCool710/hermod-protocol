@@ -554,6 +554,11 @@ pub const LINK_PATH: &str = "/ws";
 #[derive(derive_more::Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum LinkFrame {
+    /// Server control traffic is independent of the originating connection.
+    ControlPart { part: crate::wire::ControlPart },
+    ControlReceipt {
+        receipt: crate::record::Signed<crate::control::settlement::ControlReceipt>,
+    },
     /// From the follower: a device's connection, before its first
     /// request. `account` is its address, which must be on the follower's
     /// domain; `challenge` is what the follower gave the device to sign

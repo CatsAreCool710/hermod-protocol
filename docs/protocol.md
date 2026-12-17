@@ -1511,6 +1511,28 @@ verified former public name with its `PublicDeletion` receipt or release
 one existing block. `FinalClosure` requires an Admin, the exact account
 incarnation and explicit confirmation. Disable remains reversible.
 
+## Control message routing
+
+Account control requests and replies end at the authenticated home.
+Room `Group` requests and events use the same wire types locally and
+through the link. For `Submit`, verify the session signature against the
+exact mutation body and complete attempt before decoding the change.
+Compare the signed head to that session’s device and MLS membership key.
+A departure has its own signature and remains deliverable while suspended.
+Snapshots and replay use bounded object fetches. A gap stays explicit.
+
+`ControlPart` carries a server delivery, length and part index. Limit a
+logical delivery to one MiB and each part to 256 KiB. Check the final
+frame including link encoding. Authenticate the peer, enforce bounds,
+reassemble by the exact signed header and verify origin, destination,
+purpose and body digest. Persist the outcome before sending the signed
+`ControlReceipt`. Incomplete delivery cannot settle an operation.
+
+Freeze an existing sealed group at cutover. A verified existing member’s
+open, even stale, is durable. Under the same lock retire only a still
+unopened generation at or after 30 days, before admitting a late open.
+An opened group waits for verified adoption.
+
 ## Versioning
 
 `PROTOCOL_VERSION` goes up whenever the wire format changes

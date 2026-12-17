@@ -1,0 +1,539 @@
+//! Version 1 device, room and server control messages. The transport
+//! carries exact signed bodies. Never reserialize received evidence
+//! before checking it or record a successful delivery on a partial read.
+
+use crate::{
+    binding::{Account, Attempt, Authorization, Challenge, Id, Operation, Proof, Session},
+    control::{
+        AccountStanding, Origin, OwnerChange, OwnershipDecision,
+        settlement::*,
+        transfer::{ContinueRoster, TransferComplete},
+    },
+    keylog::{Lookup, ProposerProof},
+    keys::SignedDeviceList,
+    objects::{Commit, Manifest, Part},
+    proposed::{
+        Departure, DueRefused, Nominated, Position, Reason, RemoveWanted, RoomCommit, State, Status,
+    },
+    record::{Digest, Signed},
+    restart::{Head, RestartKeyGrant, RestartKeyRequest, RestartState, Restarted, StartOver},
+};
+use serde::{Deserialize, Serialize};
+
+/// Requests retained at the home. Reauthenticate before disclosing
+/// assignments or making an account deletion plan.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum AccountRequest {
+    OwnedChannels { page: OwnedChannels },
+    DeletionPlan { request: Id },
+    CancelDeletion { plan: Id },
+    DeleteAccount { confirmation: Signed<DeleteAccount> },
+    Acknowledge { notice: Id, revision: u64 },
+}
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "result", rename_all = "snake_case", deny_unknown_fields)]
+pub enum AccountResult {
+    OwnedPage {
+        page: OwnedPage,
+    },
+    DeletionPlan {
+        plan: AccountDeletionPlan,
+        challenge: Id,
+    },
+    DeletionResult {
+        decision: DeletionResult,
+    },
+    Change {
+        notice: MemberNotice,
+    },
+    Offer {
+        change: Signed<OwnerChange>,
+    },
+    Receipt {
+        receipt: Signed<ControlReceipt>,
+    },
+}
+
+#[derive(derive_more::Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[debug("Mutation(<redacted>)")]
+#[serde(deny_unknown_fields)]
+pub struct Mutation {
+    pub attempt: Attempt,
+    pub signature: Authorization,
+    #[serde(with = "serde_with::As::<crate::B64>")]
+    pub body: Vec<u8>,
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "change", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Change {
+    Advance {
+        commit: Commit,
+        head: Signed<Head>,
+    },
+    Repair {
+        snapshot: Id,
+        context: Digest,
+        tree: Digest,
+        commit: Commit,
+    },
+    StartOver {
+        request: Signed<StartOver>,
+        head: Signed<Head>,
+    },
+    Owner {
+        request: Signed<OwnerChange>,
+    },
+    TransferComplete {
+        transfer: Box<TransferComplete>,
+    },
+    ContinueRoster {
+        link: Box<ContinueRoster>,
+    },
+    Grant {
+        grant: Signed<RestartKeyGrant>,
+    },
+}
+impl Mutation {
+    /// Session and signature first. Check operation, manifest and signer
+    /// before passing the typed change on for the actual authority and
+    /// MLS checks under the current position.
+    pub fn verified(
+        &self,
+        session: &Session,
+        current: &SignedDeviceList,
+        now: i64,
+    ) -> Option<Change> {
+        let a = &self.attempt;
+        if !session.verifies(current, now, a, &self.body, &self.signature) {
+            return None;
+        }
+        let change: Change = serde_json::from_slice(&self.body).ok()?;
+        let key = &session.binding().membership.cert.key;
+        let checks = |head: &Signed<Head>| {
+            head.open(key).is_some_and(|h| {
+                h.attempt == *a
+                    && h.actor.account == session.binding().challenge.account
+                    && h.actor.device == session.binding().membership.cert.device
+                    && h.actor.device_key.as_slice() == key
+                    && h.actor.membership_key == session.binding().membership_key
+            })
+        };
+        let valid = match &change {
+            Change::Advance { commit, head } => {
+                !matches!(
+                    a.operation,
+                    Operation::Control | Operation::Repair | Operation::StartOver
+                ) && commit.attempt == *a
+                    && commit.valid()
+                    && checks(head)
+            }
+            Change::Repair { commit, .. } => {
+                a.operation == Operation::Repair && commit.attempt == *a && commit.valid()
+            }
+            Change::StartOver { request, head } => {
+                a.operation == Operation::StartOver
+                    && request
+                        .open(key)
+                        .is_some_and(|s| s.create.attempt == *a && s.create.valid())
+                    && checks(head)
+            }
+            Change::Owner { .. }
+            | Change::TransferComplete { .. }
+            | Change::ContinueRoster { .. }
+            | Change::Grant { .. } => a.operation == Operation::Control,
+        };
+        valid.then_some(change)
+    }
+    pub fn digest(&self) -> Digest {
+        Digest::of("room mutation body", &[&self.body])
+    }
+}
+
+/// Host-facing operations. A departure remains independently signed and
+/// deliverable during suspension without an open MLS session.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Request {
+    Proposer {
+        lookup: Lookup,
+    },
+    Challenge {
+        room: String,
+    },
+    Bind {
+        proof: Box<Proof>,
+    },
+    State {
+        room: String,
+    },
+    Leave {
+        departure: Signed<Departure>,
+    },
+    RemoveWanted {
+        report: Signed<RemoveWanted>,
+    },
+    Volunteer {
+        position: Position,
+        batch: Id,
+    },
+    DueRefused {
+        refusal: Signed<DueRefused>,
+    },
+    Upload {
+        part: Part,
+    },
+    Submit {
+        mutation: Mutation,
+    },
+    Status {
+        attempt: Attempt,
+        submission: Digest,
+    },
+    Fetch {
+        manifest: Manifest,
+        index: u8,
+    },
+    Replay {
+        position: Position,
+        snapshot: Id,
+        after: u64,
+    },
+    SnapshotFailed {
+        position: Position,
+        snapshot: Id,
+        reason: Reason,
+    },
+    RestartState {
+        position: Position,
+    },
+    RestartKey {
+        request: Signed<RestartKeyRequest>,
+    },
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "event", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Event {
+    Proposer {
+        proof: Box<ProposerProof>,
+    },
+    Challenge {
+        challenge: Challenge,
+    },
+    Bound {
+        session: Id,
+        expires: i64,
+    },
+    AwaitingAdoption {
+        frozen: Adoption,
+    },
+    Retired {
+        generation: u64,
+    },
+    State {
+        state: Signed<State>,
+    },
+    Evidence {
+        manifest: Manifest,
+    },
+    Nominated {
+        nomination: Nominated,
+    },
+    Refused {
+        request: Digest,
+        reason: Reason,
+    },
+    Received {
+        request: Digest,
+    },
+    Status {
+        status: Box<Status>,
+    },
+    Part {
+        part: Part,
+    },
+    Commit {
+        record: Box<RoomCommit>,
+        head: Signed<Head>,
+    },
+    Snapshot {
+        snapshot: Id,
+        tree: Box<Manifest>,
+        sealed_info: Box<Manifest>,
+        head: Signed<Head>,
+    },
+    ReplayEnd {
+        snapshot: Id,
+        through: u64,
+        gap: bool,
+    },
+    RefreshInfo {
+        position: Position,
+        snapshot: Id,
+        context: Digest,
+        tree: Digest,
+    },
+    RestartState {
+        state: Signed<RestartState>,
+    },
+    Restarted {
+        receipt: Signed<Restarted>,
+    },
+    RestartKeyRequested {
+        request: Signed<RestartKeyRequest>,
+    },
+    RestartKeyGranted {
+        grant: Signed<RestartKeyGrant>,
+    },
+}
+
+pub const ADOPTION_SECONDS: i64 = 30 * 86400;
+/// The former sealed group id may be unknown to the host at cutover.
+#[derive(derive_more::Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[debug("Adoption(<redacted>)")]
+#[serde(deny_unknown_fields)]
+pub struct Adoption {
+    pub room: String,
+    pub generation: u64,
+    pub epoch: u64,
+    pub cutover: i64,
+    pub opened: Option<i64>,
+}
+impl Adoption {
+    pub fn deadline(&self) -> Option<i64> {
+        self.cutover.checked_add(ADOPTION_SECONDS)
+    }
+    pub fn retire(&self, now: i64) -> bool {
+        self.opened.is_none() && self.deadline().is_some_and(|end| now >= end)
+    }
+    /// Apply only after authenticated membership proof, under the same
+    /// lock as adoption and retirement. A stale but verified open counts.
+    pub fn admit_open(&mut self, now: i64) -> bool {
+        if now < self.cutover || self.deadline().is_none() || self.retire(now) {
+            return false;
+        }
+        self.opened.get_or_insert(now);
+        true
+    }
+}
+
+/// Signed origin and destination bind the exact payload. Large reviewed
+/// reports travel as separately bounded parts, never as a giant link frame.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "message", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Forwarded {
+    Registration {
+        registration: Registration,
+    },
+    Standing {
+        event: Signed<AccountStanding>,
+    },
+    Ownership {
+        decision: Signed<OwnershipDecision>,
+        event: Signed<AccountStanding>,
+    },
+    Devices {
+        account: Account,
+        list: SignedDeviceList,
+    },
+    Closure {
+        event: Signed<AccountStanding>,
+    },
+    Case {
+        submission: CaseSubmission,
+    },
+    Withdrawal {
+        withdraw: WithdrawCase,
+    },
+    Restart {
+        receipt: Signed<Restarted>,
+    },
+    Notice {
+        account: Account,
+        result: Box<AccountResult>,
+    },
+}
+impl Forwarded {
+    pub fn purpose(&self) -> Purpose {
+        match self {
+            Self::Registration { .. } => Purpose::Registration,
+            Self::Standing { .. } => Purpose::Standing,
+            Self::Ownership { .. } => Purpose::Ownership,
+            Self::Devices { .. } => Purpose::Devices,
+            Self::Closure { .. } => Purpose::Closure,
+            Self::Case { .. } => Purpose::Case,
+            Self::Withdrawal { .. } => Purpose::Withdrawal,
+            Self::Restart { .. } => Purpose::Restart,
+            Self::Notice { .. } => Purpose::Notice,
+        }
+    }
+
+    pub fn received(
+        header: &Signed<Delivery>,
+        origin: &Origin<'_>,
+        host: &str,
+        bytes: &[u8],
+        now: i64,
+    ) -> Option<(Delivery, Self)> {
+        if bytes.len() > crate::MAX_FRAME {
+            return None;
+        }
+        let d = header.open(&origin.key.key)?;
+        let d = header.received(origin, host, d.purpose, bytes, now)?;
+        let body: Self = serde_json::from_slice(bytes).ok()?;
+        (d.purpose == body.purpose()).then_some((d, body))
+    }
+}
+
+#[derive(derive_more::Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[debug("ControlPart(<redacted>)")]
+#[serde(deny_unknown_fields)]
+pub struct ControlPart {
+    pub header: Signed<Delivery>,
+    pub length: u32,
+    pub index: u8,
+    #[serde(with = "serde_with::As::<crate::B64>")]
+    pub bytes: Vec<u8>,
+}
+impl ControlPart {
+    pub fn valid(&self) -> bool {
+        let total = self.length as usize;
+        let offset = usize::from(self.index) * crate::TREE_PART;
+        total <= crate::MAX_FRAME
+            && offset < total
+            && self.bytes.len() == (total - offset).min(crate::TREE_PART)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        ClientMessage, RoomEvent, RoomRequest, ServerMessage,
+        control::Issuance,
+        federation::{LinkFrame, ServerKey, key_id},
+        objects::fits,
+    };
+    use ed25519_dalek::SigningKey;
+
+    #[test]
+    fn adoption_uses_the_original_deadline_and_verified_opens_survive_restart() {
+        let mut frozen = Adoption {
+            room: crate::to_b64(&[1; 32]),
+            generation: 1,
+            epoch: 21,
+            cutover: 100,
+            opened: None,
+        };
+        let end = 100 + 30 * 86400;
+        assert!(!frozen.retire(end - 1));
+        assert!(frozen.retire(end));
+        assert!(!frozen.admit_open(end));
+        assert!(frozen.admit_open(end - 1));
+        let reply = ServerMessage::Room {
+            event: RoomEvent::Group {
+                answer: Box::new(Event::AwaitingAdoption { frozen }),
+            },
+        };
+        let encoded = reply.to_json();
+        assert_eq!(ServerMessage::from_json(&encoded).unwrap(), reply);
+        let ServerMessage::Room {
+            event: RoomEvent::Group { answer },
+        } = ServerMessage::from_json(&encoded).unwrap()
+        else {
+            panic!()
+        };
+        let Event::AwaitingAdoption { mut frozen } = *answer else {
+            panic!()
+        };
+        assert!(!frozen.retire(end + 1));
+        assert!(frozen.admit_open(end + 1));
+        assert_eq!(frozen.opened, Some(end - 1));
+    }
+    #[test]
+    fn local_and_forwarded_requests_round_trip_without_printing_identifiers() {
+        let room = crate::to_b64(&[1; 32]);
+        let request = RoomRequest::Group {
+            action: Box::new(Request::Challenge { room: room.clone() }),
+        };
+        let frame = LinkFrame::Request {
+            conn: 7,
+            request: request.clone(),
+        };
+        let bytes = serde_json::to_vec(&frame).unwrap();
+        assert_eq!(serde_json::from_slice::<LinkFrame>(&bytes).unwrap(), frame);
+        assert!(!format!("{frame:?}").contains(&room));
+        let local = ClientMessage::Room { request };
+        assert_eq!(ClientMessage::from_json(&local.to_json()).unwrap(), local);
+        let ask = ClientMessage::AccountControl {
+            action: Box::new(AccountRequest::DeletionPlan {
+                request: Id::fresh(),
+            }),
+        };
+        assert_eq!(ClientMessage::from_json(&ask.to_json()).unwrap(), ask);
+    }
+
+    #[test]
+    fn federation_binds_the_unchanged_bytes_and_limits_each_link_frame() {
+        let key = SigningKey::from_bytes(&[2; 32]);
+        let public = key.verifying_key().to_bytes().to_vec();
+        let server = ServerKey {
+            id: key_id(&public),
+            key: public,
+            expires: 100,
+        };
+        let origin = Origin {
+            domain: "example.org",
+            generation: 4,
+            since: 1,
+            key: &server,
+        };
+        let body = Forwarded::Withdrawal {
+            withdraw: WithdrawCase {
+                case: Id::fresh(),
+                delivery: Id::fresh(),
+            },
+        };
+        let mut bytes = serde_json::to_vec(&body).unwrap();
+        let mut d = Delivery {
+            issuer: Issuance {
+                domain: origin.domain.into(),
+                generation: 4,
+                key: server.id.clone(),
+                at: 5,
+            },
+            destination: "hermod.test".into(),
+            purpose: body.purpose(),
+            id: Id::fresh(),
+            body: Delivery::body(&bytes),
+        };
+        let header = Signed::sign(&d, &key).unwrap();
+        assert!(Forwarded::received(&header, &origin, "hermod.test", &bytes, 10).is_some());
+        assert!(Forwarded::received(&header, &origin, "example.net", &bytes, 10).is_none());
+        d.purpose = Purpose::Case;
+        assert!(
+            Forwarded::received(
+                &Signed::sign(&d, &key).unwrap(),
+                &origin,
+                "hermod.test",
+                &bytes,
+                10
+            )
+            .is_none()
+        );
+        bytes.push(b' ');
+        assert!(Forwarded::received(&header, &origin, "hermod.test", &bytes, 10).is_none());
+        let mut part = ControlPart {
+            header,
+            length: crate::MAX_FRAME as u32,
+            index: 3,
+            bytes: vec![1; crate::TREE_PART],
+        };
+        assert!(part.valid());
+        assert!(fits(&LinkFrame::ControlPart { part: part.clone() }));
+        part.index += 1;
+        assert!(!part.valid());
+    }
+}

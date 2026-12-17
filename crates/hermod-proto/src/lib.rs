@@ -79,6 +79,7 @@ pub mod report;
 pub mod restart;
 pub mod security;
 pub mod text;
+pub mod wire;
 
 pub use security::{PasskeyInfo, SecurityEvent, SecurityRequest, SecurityStatus};
 
@@ -2033,6 +2034,9 @@ pub struct InboxItem {
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ClientMessage {
+    AccountControl {
+        action: Box<wire::AccountRequest>,
+    },
     /// Log in with a password: the first step of an OPAQUE login (RFC
     /// 9807, through the `hermod-opaque` crate), so the password itself
     /// never leaves the device. `request` is the client's first OPAQUE
@@ -2065,7 +2069,9 @@ pub enum ClientMessage {
     /// authenticator app, or one of their backup codes. Answered with
     /// `Welcome`, with `SecondFactorNeeded` again (and a `problem`) to try
     /// once more, or with an `Error`.
-    LoginCode { code: String },
+    LoginCode {
+        code: String,
+    },
     /// Log in with a device token, or with a one-time link token from the
     /// account web page. A link token is used up, and with `device` set the
     /// server returns a device token in `Welcome` in its place.
@@ -2154,9 +2160,13 @@ pub enum ClientMessage {
     },
     /// The account's second factors (an authenticator app, passkeys,
     /// backup codes) and approving a browser's login from here.
-    Security { request: SecurityRequest },
+    Security {
+        request: SecurityRequest,
+    },
     /// Server invitations: codes that let someone sign up.
-    Invite { request: InviteRequest },
+    Invite {
+        request: InviteRequest,
+    },
     /// Get push notifications about the inbox on this device while it is
     /// not connected. Needs a device token. `endpoint` is the UnifiedPush
     /// or Web Push endpoint; `p256dh` and `auth` are base64url, as in Web Push.
@@ -2188,13 +2198,17 @@ pub enum ClientMessage {
         device_list: Option<SignedDeviceList>,
     },
     /// Publish this device's certificate, signed by the identity key.
-    SetDevice { cert: DeviceCert },
+    SetDevice {
+        cert: DeviceCert,
+    },
     /// Publish the account's list of its devices, signed by the identity
     /// key ([`keys::DeviceList`]). The server checks the signature and
     /// that the version is newer than the one it has, keeps the list as
     /// it is, and hands it on with the account's keys. Answered with
     /// `Devices`.
-    SetDeviceList { list: SignedDeviceList },
+    SetDeviceList {
+        list: SignedDeviceList,
+    },
     /// Ask for the vault; answered with `Vault`.
     VaultGet,
     /// Keep the account secret sealed with a recovery key, replacing any
@@ -2232,7 +2246,9 @@ pub enum ClientMessage {
         data: Vec<u8>,
     },
     /// An inbox item was dealt with; delete it.
-    InboxAck { id: i64 },
+    InboxAck {
+        id: i64,
+    },
     /// New device: wait to be linked, with this device's SPAKE2 message.
     LinkStart {
         #[serde(with = "serde_with::As::<crate::B64>")]
@@ -2251,18 +2267,24 @@ pub enum ClientMessage {
     /// How much of its conversations' history this account wants its
     /// server to keep for it: the person's level of [`Retention`]. Kept with
     /// the account; answered with `Keep`.
-    SetKeep { keep: Retention },
+    SetKeep {
+        keep: Retention,
+    },
     /// Make this account local to its server (`on`), or let it reach
     /// other servers again. A local account is not found from another
     /// server and takes nothing from one, and it cannot reach other
     /// servers or be in a channel that other servers can reach
     /// ([`ServerMessage::LocalAccount`]). Refused with an `Error` when
     /// the server's admins set it: only they change it back.
-    SetLocalAccount { on: bool },
+    SetLocalAccount {
+        on: bool,
+    },
     /// Make, list, revoke or check the account's contact tickets
     /// ([`ContactTicketRequest`], [`ContactLink`]). Answered with
     /// [`ServerMessage::ContactTickets`].
-    ContactTickets { request: ContactTicketRequest },
+    ContactTickets {
+        request: ContactTicketRequest,
+    },
     /// Publish the account's profile (its display name and status
     /// message), sealed with the account's profile key, which only its
     /// devices, contacts and fellow members hold, and signed inside the
@@ -2279,14 +2301,20 @@ pub enum ClientMessage {
     /// take them again. The server drops their notes without telling
     /// them. At most [`MAX_BLOCKED`] entries. Answered with `Blocked`, to
     /// every device of the account.
-    Block { who: BlockTarget, blocked: bool },
+    Block {
+        who: BlockTarget,
+        blocked: bool,
+    },
     /// Ask to have the account marked as a bot (`bot` true), for a
     /// program built on Hermod such as a bridge or a voice model:
     /// `about` tells the admins what it does and who runs it (at most
     /// [`MAX_BOT_ABOUT`] characters), and the request waits for one to
     /// approve it ([`AdminRequest::ApproveBot`]). `false` takes the mark,
     /// or the request, away at once. Answered with `BotState`.
-    BotRequest { bot: bool, about: String },
+    BotRequest {
+        bot: bool,
+        about: String,
+    },
     /// Show the server's admins something: a person or a channel,
     /// what happened, and whatever was said that the reporter chose to
     /// copy out, as plain text and plain audio. Never a signed message:
@@ -2294,11 +2322,15 @@ pub enum ClientMessage {
     /// `ReportSent`, or `Error`. A report whose id the server has from
     /// this account already is answered with `ReportSent` and kept
     /// once.
-    Report { report: NewReport },
+    Report {
+        report: NewReport,
+    },
     /// Take back a report this account sent, by its id, while the
     /// staff have not resolved it. What it held is deleted at
     /// once. Answered with `ReportWithdrawn`, or `Error`.
-    ReportWithdraw { id: String },
+    ReportWithdraw {
+        id: String,
+    },
     /// List the reports this account sent that the server still knows
     /// of. Answered with `SentReports`.
     SentReports,
@@ -2310,7 +2342,9 @@ pub enum ClientMessage {
     /// Stop talking to Echo; the playback follows.
     EchoEnd,
     /// A request about rooms: conversations.
-    Room { request: RoomRequest },
+    Room {
+        request: RoomRequest,
+    },
 }
 
 /// Messages the server sends on a connection. Its `Debug` leaves out the
@@ -2318,6 +2352,9 @@ pub enum ClientMessage {
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ServerMessage {
+    AccountControl {
+        answer: Box<wire::AccountResult>,
+    },
     /// Reply to a successful login. `name` is the account name as stored,
     /// which may differ in case from what was typed. `address` is the full
     /// `name@domain` others use to reach you. `role` is the account's place
@@ -2958,6 +2995,7 @@ impl std::fmt::Debug for ClientMessage {
                 .finish(),
             ClientMessage::EchoStart => f.write_str("EchoStart"),
             ClientMessage::EchoEnd => f.write_str("EchoEnd"),
+            ClientMessage::AccountControl { .. } => f.write_str("AccountControl"),
             ClientMessage::Room { request } => {
                 f.debug_struct("Room").field("request", request).finish()
             }
@@ -3266,6 +3304,7 @@ impl std::fmt::Debug for ServerMessage {
             ServerMessage::Invites { invites } => {
                 f.debug_struct("Invites").field("invites", invites).finish()
             }
+            ServerMessage::AccountControl { .. } => f.write_str("AccountControl"),
             ServerMessage::Room { event } => f.debug_struct("Room").field("event", event).finish(),
         }
     }
@@ -3275,6 +3314,8 @@ impl std::fmt::Debug for ServerMessage {
 #[derive(derive_more::Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum RoomRequest {
+    #[debug("Group(<redacted>)")]
+    Group { action: Box<wire::Request> },
     /// Look up an account's published keys and devices. A server
     /// answers for an account on another server from what it kept of
     /// that server's last answer, for a while. With `fresh` it asks that
@@ -4070,6 +4111,8 @@ pub enum LookupProblem {
 #[derive(derive_more::Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum RoomEvent {
+    #[debug("Group(<redacted>)")]
+    Group { answer: Box<wire::Event> },
     /// Sent once, right after login. Sign `challenge` to open rooms.
     Ready {
         #[serde(with = "serde_with::As::<crate::B64>")]

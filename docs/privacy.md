@@ -65,6 +65,13 @@ A private case shows only the holds it can lift. Never send a private id
 or title with a staff action or audit record. A name-block receipt can
 only follow deletion of a hosted public channel.
 
+## Control traffic on a relay
+
+A follower sees the room control traffic it forwards and its timing.
+It keeps no public group, roster or replay archive for those rooms.
+Delete pending forwarding evidence on a verified durable receipt.
+Keep session challenges transient and signed control bodies out of logs.
+
 ## What staff can see
 
 Staff tools list hosted public channels only. An invite-only channel
