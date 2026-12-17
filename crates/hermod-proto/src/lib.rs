@@ -3320,7 +3320,12 @@ impl std::fmt::Debug for ServerMessage {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum RoomRequest {
     #[debug("Group(<redacted>)")]
-    Group { action: Box<wire::Request> },
+    Group {
+        /// Select a live device proof on this connection. Never use
+        /// whichever room happened to authenticate most recently.
+        session: Option<binding::Id>,
+        action: Box<wire::Request>,
+    },
     /// Look up an account's published keys and devices. A server
     /// answers for an account on another server from what it kept of
     /// that server's last answer, for a while. With `fresh` it asks that

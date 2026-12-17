@@ -5,6 +5,9 @@ device and opened only on the other members' devices. The server passes
 it on without being able to open it, and keeps the groups of devices in
 order without holding content keys.
 
+Each room keeps its own challenge and verified device binding.
+The session id selects that binding and grants no authority by itself.
+
 A last-member decision uses the caller's verified MLS admissions
 and the host's current membership records. A signed last-member
 confirmation cannot authorize unconditional channel deletion.

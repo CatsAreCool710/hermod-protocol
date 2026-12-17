@@ -9,6 +9,15 @@ them. Where this page and the code disagree, the code is right. The
 
 The protocol is version 1 (`PROTOCOL_VERSION`).
 
+## Selecting a room session
+
+On each `Group` request send the session id from that room's
+`Bound` reply. Use no selector for a challenge, its signed answer,
+proposer or contact identity lookup, or independently signed leave.
+Reject missing, unexpected, stale and mismatched selectors. A new
+challenge replaces only that room's proof. Discard all proofs on
+disconnect. Reauthenticate after expiry or a list change.
+
 ## Before leaving a channel
 
 Ask for `LeaveInfo` at the verified position. Compare the viewer,

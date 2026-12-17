@@ -4,6 +4,8 @@ What changed in each release of the Hermod protocol, the wire protocol and end-t
 
 ## [0.1.0] Unreleased
 
+- Select the authenticated room session on each group request. A device can keep independent proofs for several rooms on one connection.
+
 - Bind last-member confirmations to a short-lived membership view. Limit handover names to the channel's Owners.
 
 - Page identity reviews and send each signed Owner continuation separately. Check the whole review before signing or changing keys.

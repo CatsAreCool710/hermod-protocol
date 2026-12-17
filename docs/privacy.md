@@ -20,6 +20,9 @@ replacement or loss of the holding. Review pages add no new audience.
 
 ## Room device proofs
 
+The existing opaque session id selects a room on the same connection.
+It names no account or device by itself. Never log it.
+
 Before leaving, a bound member can request counts and the status
 of membership checks. Only an Owner in the group gets local
 handover candidates. Staff have no access through their role.

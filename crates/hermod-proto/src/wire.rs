@@ -330,6 +330,22 @@ pub enum Request {
     },
 }
 
+impl Request {
+    /// A device can use several rooms on one connection. A binding
+    /// reply already carries its own challenge. A signed departure
+    /// can be delivered independently of any currently open room.
+    pub fn needs_session(&self) -> bool {
+        !matches!(
+            self,
+            Self::Proposer { .. }
+                | Self::ContactIdentity { .. }
+                | Self::Challenge { .. }
+                | Self::Bind { .. }
+                | Self::Leave { .. }
+        )
+    }
+}
+
 /// A private view for one party to an assignment, never staff or peers.
 /// Verify the head against the channel chain before signing a change.
 #[derive(derive_more::Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -727,6 +743,7 @@ mod tests {
     fn local_and_forwarded_requests_round_trip_without_printing_identifiers() {
         let room = crate::to_b64(&[1; 32]);
         let request = RoomRequest::Group {
+            session: None,
             action: Box::new(Request::Challenge { room: room.clone() }),
         };
         let frame = LinkFrame::Request {
@@ -738,8 +755,10 @@ mod tests {
         assert!(!format!("{frame:?}").contains(&room));
         let local = ClientMessage::Room { request };
         assert_eq!(ClientMessage::from_json(&local.to_json()).unwrap(), local);
+        let session = Id::fresh();
         let query = ClientMessage::Room {
             request: RoomRequest::Group {
+                session: Some(session),
                 action: Box::new(Request::Ownership {
                     candidate: Some("sam@example.org".into()),
                     offer: None,
@@ -747,6 +766,14 @@ mod tests {
             },
         };
         assert_eq!(ClientMessage::from_json(&query.to_json()).unwrap(), query);
+        assert!(matches!(
+            &query,
+            ClientMessage::Room {
+                request: RoomRequest::Group { session: Some(id), action }
+            } if *id == session && action.needs_session()
+        ));
+        assert!(!Request::Challenge { room: room.clone() }.needs_session());
+        assert!(!format!("{query:?}").contains(&crate::to_b64(&session.0)));
         assert!(!format!("{query:?}").contains("sam@example.org"));
         for kind in ["ownership", "registration"] {
             assert!(serde_json::from_value::<Purpose>(kind.into()).is_err());
