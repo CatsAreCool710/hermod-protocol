@@ -351,6 +351,9 @@ pub enum Request {
     RetiredHandshake {
         request: Signed<crate::restart::handshake::Lookup>,
     },
+    RestartInvitation {
+        request: Signed<crate::restart::invitation::Lookup>,
+    },
     RestartProof {
         attempt: Attempt,
         anchor: Box<crate::restart::replay::Anchor>,
@@ -555,6 +558,11 @@ pub enum Event {
     },
     RetiredHandshake {
         delivery: Signed<crate::restart::handshake::Delivery>,
+        #[serde(with = "serde_with::As::<crate::B64>")]
+        ciphertext: Vec<u8>,
+    },
+    RestartInvitation {
+        delivery: Signed<crate::restart::invitation::Delivery>,
         #[serde(with = "serde_with::As::<crate::B64>")]
         ciphertext: Vec<u8>,
     },

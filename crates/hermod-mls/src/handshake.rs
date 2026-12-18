@@ -53,3 +53,22 @@ pub fn deliver(
     let part = Chunk::take(data, ask.index).context("unknown handshake part")?;
     seal(&ask.hpke, &request.info(), &serde_json::to_vec(&part)?)
 }
+
+/// The caller checks both historical disclosure and present access
+/// inside the same transaction. No public copy of the ticket.
+pub fn deliver_invitation(
+    request: &Signed<hermod_proto::restart::invitation::Lookup>,
+    binding: &Binding,
+    now: i64,
+    invitation: &hermod_proto::restart::invitation::Invitation,
+) -> Result<Vec<u8>> {
+    let ask = request
+        .lookup(binding, now)
+        .context("invalid admission recipient")?;
+    let data = serde_json::to_vec(invitation)?;
+    ensure!(
+        data.len() <= hermod_proto::TREE_PART,
+        "oversized private admission"
+    );
+    seal(&ask.hpke, &request.info(), &data)
+}

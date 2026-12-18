@@ -339,6 +339,208 @@ async fn private_restart(starter: &str, holder: &str) {
         let (destination, to) = bind(&room, &next);
         let (reconnected, _) = bind(&old_key, &prior);
         let (rebound, _) = bind(&room, &next);
+        if let Basis::Invitation { proof } = place.basis {
+            use hermod_proto::{
+                JoinNote,
+                restart::invitation::{Delivery, Invitation, Review, Scope},
+                wire::Event,
+            };
+            let scope = Scope {
+                channel: hub.channel.clone(),
+                previous: hub.at.group.clone(),
+                attempt: draft.attempt().clone(),
+                frozen: verified.frozen(),
+                place: proof,
+                review: Review::Starter {
+                    receipt: Digest([44; 32]),
+                },
+            };
+            let facts = Invitation {
+                room: old_key.id(),
+                note: JoinNote {
+                    ticket: Some(issued.clone()),
+                    accept: Some(accepted.clone()),
+                },
+                keep: None,
+            };
+            let ask = || {
+                phone
+                    .request_restart_invitation(&from.binding, scope.clone())
+                    .unwrap()
+            };
+            let pending = ask();
+            let Request::RestartInvitation { request } = pending.request() else {
+                unreachable!()
+            };
+            let ciphertext =
+                hermod_mls::handshake::deliver_invitation(&request, &from.binding, t, &facts)
+                    .unwrap();
+            assert!(
+                hermod_mls::handshake::deliver_invitation(&request, &to.binding, t, &facts)
+                    .is_err()
+            );
+            assert!(
+                hermod_mls::handshake::deliver_invitation(
+                    &request,
+                    &from.binding,
+                    from.binding.challenge.expires,
+                    &facts
+                )
+                .is_err()
+            );
+            let delivery = Signed::sign(&Delivery::new(&request, &ciphertext), &server).unwrap();
+            let answer = Event::RestartInvitation {
+                delivery,
+                ciphertext,
+            };
+            assert!(
+                !serde_json::to_string(&answer)
+                    .unwrap()
+                    .contains("evening guest")
+            );
+            let keys = std::slice::from_ref(&key);
+            assert!(
+                ask()
+                    .receive(&phone, &from.binding, &scope, keys, &answer)
+                    .is_err()
+            );
+            let other = Scope {
+                review: Review::Recipient {
+                    receipt: Digest([44; 32]),
+                    request: Digest([45; 32]),
+                },
+                ..scope.clone()
+            };
+            assert!(
+                phone
+                    .request_restart_invitation(&from.binding, other.clone())
+                    .is_err()
+            );
+            assert!(phone.request_restart_invitation(&to.binding, other).is_ok());
+            let wrong = Scope {
+                frozen: Digest([48; 32]),
+                ..scope.clone()
+            };
+            let refusal = |expected: &Scope, corrupt: bool| {
+                let test = ask();
+                let Request::RestartInvitation { request } = test.request() else {
+                    unreachable!()
+                };
+                let mut ciphertext =
+                    hermod_mls::handshake::deliver_invitation(&request, &from.binding, t, &facts)
+                        .unwrap();
+                if corrupt {
+                    ciphertext[0] ^= 1;
+                }
+                let delivery =
+                    Signed::sign(&Delivery::new(&request, &ciphertext), &server).unwrap();
+                assert!(
+                    test.receive(
+                        &phone,
+                        &from.binding,
+                        expected,
+                        keys,
+                        &Event::RestartInvitation {
+                            delivery,
+                            ciphertext
+                        }
+                    )
+                    .is_err()
+                );
+            };
+            refusal(&scope, true);
+            refusal(&wrong, false);
+            let fresh = pending
+                .receive(&phone, &from.binding, &scope, keys, &answer)
+                .unwrap();
+            assert_eq!(fresh, facts);
+            let holds = |page: &Invitation, who: &Place| {
+                page.matches(&scope, who, &old_key.id(), &ana.identity_key(), t, |_| {
+                    false
+                })
+            };
+            assert!(holds(&fresh, &place));
+            let mut forged = place.clone();
+            forged.basis = Basis::Invitation {
+                proof: Digest([45; 32]),
+            };
+            assert!(!holds(&fresh, &forged));
+            let mut altered = fresh.clone();
+            altered.note.ticket.as_mut().unwrap().label = None;
+            assert!(!holds(&altered, &place));
+            assert!(
+                !fresh.matches(&scope, &place, &room.id(), &ana.identity_key(), t, |_| {
+                    false
+                })
+            );
+            assert!(!fresh.matches(
+                &scope,
+                &place,
+                &old_key.id(),
+                &admin.identity_key(),
+                t,
+                |_| false
+            ));
+            let guest_ticket = ana.sign_ticket(
+                &old_key.id(),
+                holder,
+                (&ticket.hash(), &ticket.key()),
+                &hermod_proto::TicketTerms {
+                    guest: Some(3600),
+                    listener: true,
+                    ..Default::default()
+                },
+                1,
+            );
+            let guest_accept =
+                secret.sign_join_accept(&old_key.id(), starter, &ticket, 3600, true, 2);
+            let basis = Basis::invitation(
+                &old_key.id(),
+                account,
+                &ana.identity_key(),
+                &guest_ticket,
+                &guest_accept,
+            )
+            .unwrap();
+            let Basis::Invitation { proof } = basis else {
+                unreachable!()
+            };
+            let guest_scope = Scope {
+                place: proof,
+                ..scope.clone()
+            };
+            let mut guest = Place {
+                basis,
+                guest_until: Some(3602),
+                listener: true,
+                ..place.clone()
+            };
+            let admission = Invitation {
+                room: old_key.id(),
+                note: JoinNote {
+                    ticket: Some(guest_ticket),
+                    accept: Some(guest_accept),
+                },
+                keep: None,
+            };
+            let check = |p: &Place, time, kept| {
+                admission.matches(
+                    &guest_scope,
+                    p,
+                    &old_key.id(),
+                    &ana.identity_key(),
+                    time,
+                    |_| kept,
+                )
+            };
+            assert!(check(&guest, 3601, false));
+            assert!(!check(&guest, 3602, true));
+            guest.guest_until = None;
+            assert!(!check(&guest, 3602, false));
+            assert!(check(&guest, 3602, true));
+            guest.listener = false;
+            assert!(!check(&guest, 3602, true));
+        }
         assert!(phone.stage_restart(&to, &to, &draft).is_err());
         assert!(phone.stage_restart(&to, &from, &draft).is_err());
         let stage = phone.stage_restart(&from, &to, &draft).unwrap();

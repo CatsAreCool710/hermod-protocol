@@ -8,6 +8,7 @@ use crate::{
 };
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use hermod_mls::{intake, observer::head, policy::View};
+use hermod_proto::restart::invitation;
 use hermod_proto::{
     TREE_PART,
     binding::{Admission, Binding, Group, Operation},
@@ -25,6 +26,92 @@ use hermod_proto::{
 use openmls::prelude::{tls_codec::Deserialize as _, *};
 use openmls_rust_crypto::OpenMlsRustCrypto;
 use zeroize::Zeroizing;
+
+/// In-memory only, consumed even on failure. Opening the transport
+/// does not decide entitlement. The caller must independently check
+/// the invitation and its later history.
+pub struct PendingInvitation {
+    signed: Signed<invitation::Lookup>,
+    secret: Zeroizing<Vec<u8>>,
+}
+
+impl Device {
+    pub fn request_restart_invitation(
+        &self,
+        binding: &Binding,
+        scope: invitation::Scope,
+    ) -> Result<PendingInvitation> {
+        let seed = Zeroizing::new(random32());
+        let pair = self
+            .crypto
+            .derive_hpke_keypair(hpke(), seed.as_slice())
+            .map_err(|_| anyhow!("admission recipient key generation failed"))?;
+        let q = invitation::Lookup {
+            scope,
+            session: binding.challenge.session,
+            nonce: binding.challenge.nonce,
+            issued: self.now(),
+            hpke: pair.public.as_slice().try_into()?,
+        };
+        let signed = Signed::sign(&q, &self.device_key).context("invalid admission request")?;
+        ensure!(
+            signed.lookup(binding, self.now()).is_some(),
+            "invalid admission scope"
+        );
+        Ok(PendingInvitation {
+            signed,
+            secret: Zeroizing::new(pair.private.to_vec()),
+        })
+    }
+}
+
+impl PendingInvitation {
+    pub fn request(&self) -> Request {
+        Request::RestartInvitation {
+            request: self.signed.clone(),
+        }
+    }
+    pub fn digest(&self) -> Digest {
+        self.signed.digest()
+    }
+
+    pub fn receive(
+        self,
+        device: &Device,
+        binding: &Binding,
+        scope: &invitation::Scope,
+        keys: &[ServerKey],
+        answer: &Event,
+    ) -> Result<invitation::Invitation> {
+        let now = device.now();
+        ensure!(
+            self.signed
+                .lookup(binding, now)
+                .is_some_and(|q| q.scope == *scope),
+            "obsolete admission request"
+        );
+        let Event::RestartInvitation {
+            delivery,
+            ciphertext,
+        } = answer
+        else {
+            bail!("wrong admission answer")
+        };
+        ensure!(
+            ciphertext.len() <= TREE_PART + 1024,
+            "oversized admission answer"
+        );
+        let expected = invitation::Delivery::new(&self.signed, ciphertext);
+        ensure!(
+            keys.iter()
+                .any(|k| k.valid_at(now) && delivery.open(&k.key).as_ref() == Some(&expected)),
+            "invalid admission answer"
+        );
+        let data = open(device, &self.secret, &self.signed.info(), ciphertext)?;
+        ensure!(data.len() <= TREE_PART, "oversized admission facts");
+        Ok(serde_json::from_slice(&data)?)
+    }
+}
 
 impl RoomKey {
     fn handshake_keys(

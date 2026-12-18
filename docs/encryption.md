@@ -148,6 +148,13 @@ calls it a turn (`turn`), and its id a turn id.
 
 ## Groups
 
+A private restart invitation lookup uses a fresh OpenMLS HPKE
+recipient for each signed request. The host seals one existing
+record to that key. The response signature binds the request
+and ciphertext. Opening the reply gives no authority to approve
+a restart or share a key. The recipient verifies the original
+admission against its own history.
+
 For a private restart the same device authenticates the old and
 new room bindings and signs their challenges, the exact submission
 digest and the new room's auth key. The auth key checks the room

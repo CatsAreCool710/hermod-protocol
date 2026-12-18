@@ -2027,6 +2027,16 @@ keeps the prior pins. This path never opens the retired room.
 
 ## Private restart delivery
 
+`RestartInvitation` requests a single signed ticket and acceptance
+for a continuing private place. Bind the lookup to the live session,
+frozen group, channel creation, attempt and invitation digest. Owner
+review names the proposed start. A returning device names the
+accepted receipt. A grant sender names both receipt and pending
+request. These uses cannot substitute for each other. Check the
+original audience and current entitlement before a reply. Check
+the old room, issuer, both signatures, terms and later changes
+independently on receipt. Missing evidence leaves the check pending.
+
 For a private attempt, authenticate a second session for the fresh
 destination. Send `StageRestart` on that session with the previous
 session selector, the signed mutation and a device signature binding

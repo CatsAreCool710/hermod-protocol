@@ -4,6 +4,8 @@ What changed in each release of the Hermod protocol, the wire protocol and end-t
 
 ## [0.1.0] Unreleased
 
+- Recover the original signed invitation for a private restart over a bounded sealed exchange with an already entitled reviewer.
+
 - Stage a private restart on both authenticated room bindings without opening the new room. Reconnecting requires a new staging signature.
 
 - Check both private restart grant senders by replay from the approved first head. Keep a candidate room key isolated until both checks pass.

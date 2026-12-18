@@ -117,6 +117,13 @@ ends signing immediately. Neither key can decrypt content.
 
 ## Fresh groups
 
+The host can tell which eligible reviewer requested proof of a
+continuing admission. It already holds the signed ticket record and
+acceptance. Keep the label inside the encrypted reply and limit
+delivery to reviewers previously entitled to those facts. A later
+joiner cannot use the restart to read earlier invitation labels.
+No message history, invitation secret or room key accompanies it.
+
 A private starter sends the host the new room's auth key on the
 authenticated link. The server can check the id as it would on open.
 The link can associate this attempt with the previous room. Staging

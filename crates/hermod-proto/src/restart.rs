@@ -15,6 +15,7 @@ use std::collections::{HashMap, HashSet};
 
 pub mod approval;
 pub mod handshake;
+pub mod invitation;
 pub mod replay;
 pub mod staging;
 
