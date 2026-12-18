@@ -265,6 +265,91 @@ async fn a_public_join_replays_without_the_old_private_ticket_or_room_key() -> a
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn an_owner_candidate_needs_the_original_join_and_a_still_occupied_leaf() {
+    use hermod_proto::{JoinNote, JoinTicket, TicketTerms, restart::Basis};
+    let mut accounts = Accounts::default();
+    let mut kim = accounts.device("kim@example.org").await;
+    let mut hub = Hub::create(&mut kim).await;
+    let mut bo = accounts.device("bo@example.org").await;
+    let candidate = account(&bo);
+    let enrollment = bo.enroll(&candidate, &hub.at.group).unwrap();
+    let ticket = JoinTicket::random();
+    let room = lobby();
+    let signed = kim.secret().unwrap().sign_ticket(
+        &room.id(),
+        &kim.address,
+        (&ticket.hash(), &ticket.key()),
+        &TicketTerms::default(),
+        100,
+    );
+    let accepted = bo.secret().unwrap().sign_join_accept(
+        &room.id(),
+        &candidate.address,
+        &ticket,
+        0,
+        false,
+        101,
+    );
+    let issuer = hub.roster[0].account.identity;
+    let expected = Basis::invitation(&room.id(), &candidate, &issuer, &signed, &accepted).unwrap();
+    let note = JoinNote {
+        ticket: Some(signed),
+        accept: Some(accepted),
+    };
+    let join = hub
+        .join_with(&mut bo, &enrollment, &note.to_bytes())
+        .unwrap();
+    hub.accept(&mut bo, &join, None);
+    let proof = hub.last_join.as_ref().unwrap();
+    let leaf = join.actor();
+    let base = hub.base();
+    let read = |base: &Base<'_>, leaf: &Admission| {
+        room.invited_member(base, leaf, proof, |n| (n == &note).then_some(issuer))
+            .map(|(member, proof)| (member.account().clone(), Basis::Invitation { proof }))
+    };
+    assert_eq!(read(&base, leaf), Some((candidate, expected)));
+    assert!(room.invited_member(&base, leaf, proof, |_| None).is_none());
+    assert!(
+        room.invited_member(&base, leaf, proof, |_| Some([0; 32]))
+            .is_none()
+    );
+    assert!(
+        read(
+            &Base {
+                occupied: &hub.roster[..1],
+                ..base
+            },
+            leaf
+        )
+        .is_none()
+    );
+    let mut other = hub.channel.clone();
+    other.creation = Id::fresh();
+    assert!(
+        read(
+            &Base {
+                channel: &other,
+                ..base
+            },
+            leaf
+        )
+        .is_none()
+    );
+    let mut reused = leaf.clone();
+    reused.account.incarnation = Id::fresh();
+    assert!(
+        read(
+            &Base {
+                occupied: std::slice::from_ref(&reused),
+                ..base
+            },
+            &reused
+        )
+        .is_none()
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn retained_admission_binds_the_note_the_room_copy_and_the_reporting_device() {
     use hermod_proto::proposed::FailedRule;
     let mut accounts = Accounts::default();

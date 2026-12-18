@@ -53,8 +53,36 @@ pub fn valid_owners(admins: &[Admin], host: &str, private: bool) -> bool {
 /// Never deserialize an assertion of membership from the parties.
 #[derive(Clone, Copy)]
 pub struct CurrentMember<'a> {
-    pub channel: &'a Channel,
-    pub account: &'a Account,
+    channel: &'a Channel,
+    account: &'a Account,
+}
+
+impl<'a> CurrentMember<'a> {
+    /// Use the authenticated MLS tree at the decision, or the admission
+    /// preserved from that tree by the closure transaction. Check ordinary
+    /// join authorization and continuity separately. A directory entry,
+    /// ticket or pending self-join cannot establish occupancy.
+    pub fn from_join(
+        channel: &'a Channel,
+        at: &crate::proposed::Position,
+        occupied: &[crate::binding::Admission],
+        leaf: &'a crate::binding::Admission,
+        signed: &Signed<crate::restart::Head>,
+    ) -> Option<Self> {
+        let head = signed.join(channel, leaf)?;
+        (at.contains(leaf)
+            && head.attempt.control_revision <= at.control_revision
+            && occupied.contains(leaf)
+            && leaf.account.at_home(&channel.host))
+        .then_some(Self {
+            channel,
+            account: &leaf.account,
+        })
+    }
+
+    pub fn account(self) -> &'a Account {
+        self.account
+    }
 }
 
 impl Authority {

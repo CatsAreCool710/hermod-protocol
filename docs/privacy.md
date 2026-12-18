@@ -196,6 +196,11 @@ effect. These statements identify the two accounts, authority and
 place by signed bindings. They omit private offers, invitation
 labels and unrelated designations.
 
+Members check the candidate's device in the same authenticated
+tree and sealed admission history they use for ordinary joins.
+Succession adds no invitation copy or companion record. A lapse
+notice goes to the Owner when the last device leaves.
+
 The recovery reply is sealed for one continuing device. That
 device sees the executed parties, signed roster, rules, final
 account event and its signed predecessor when present. A relay

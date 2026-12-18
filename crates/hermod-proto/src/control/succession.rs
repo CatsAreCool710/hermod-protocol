@@ -56,18 +56,21 @@ impl ConditionalTransfer {
         offer: &Signed<OwnerChange>,
         assignment: &Assignment,
         head: &Authority,
+        member: CurrentMember<'_>,
         place: Digest,
     ) -> Option<Self> {
         let statement = offer.decision(&assignment.owner, head, assignment)?;
         let Change::SuccessorOffer { candidate } = statement.change else {
             return None;
         };
-        (head.private && place.0 != [0; 32]).then(|| Self {
-            from: assignment.clone(),
-            to: candidate,
-            authority: head.clone(),
-            offer: offer.digest(),
-            place,
+        (head.private && head.eligible(&candidate, Some(member)) && place.0 != [0; 32]).then(|| {
+            Self {
+                from: assignment.clone(),
+                to: candidate,
+                authority: head.clone(),
+                offer: offer.digest(),
+                place,
+            }
         })
     }
 }
@@ -78,9 +81,10 @@ impl Signed<ConditionalTransfer> {
         offer: &Signed<OwnerChange>,
         assignment: &Assignment,
         head: &Authority,
+        member: CurrentMember<'_>,
         place: Digest,
     ) -> bool {
-        ConditionalTransfer::for_offer(offer, assignment, head, place)
+        ConditionalTransfer::for_offer(offer, assignment, head, member, place)
             .is_some_and(|expected| self.open(&assignment.owner.identity) == Some(expected))
     }
 
@@ -92,22 +96,15 @@ impl Signed<ConditionalTransfer> {
         consent: &Consent,
         assignment: &Assignment,
         accepted: &Authority,
-        candidate: &Account,
+        member: CurrentMember<'_>,
         place: Digest,
     ) -> Option<Countersignature> {
+        let candidate = member.account;
         let offered = consent.offer.open(&assignment.owner.identity)?.authority;
-        if !self.matches_offer(&consent.offer, assignment, &offered, place)
+        if !self.matches_offer(&consent.offer, assignment, &offered, member, place)
             || offered.revision >= accepted.revision
-            || consent.check(
-                assignment,
-                candidate,
-                &offered,
-                accepted,
-                Some(CurrentMember {
-                    channel: &accepted.channel,
-                    account: candidate,
-                }),
-            ) != Some(Accepted::Successor)
+            || consent.check(assignment, candidate, &offered, accepted, Some(member))
+                != Some(Accepted::Successor)
         {
             return None;
         }
@@ -125,11 +122,13 @@ impl Joint {
         consent: &Consent,
         assignment: &Assignment,
         accepted: &Authority,
-        candidate: &Account,
+        member: CurrentMember<'_>,
         place: Digest,
     ) -> bool {
         self.transfer
-            .countersignature(consent, assignment, accepted, candidate, place)
-            .is_some_and(|expected| self.acceptance.open(&candidate.identity) == Some(expected))
+            .countersignature(consent, assignment, accepted, member, place)
+            .is_some_and(|expected| {
+                self.acceptance.open(&member.account.identity) == Some(expected)
+            })
     }
 }

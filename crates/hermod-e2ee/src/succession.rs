@@ -21,6 +21,36 @@ pub struct Pending {
     secret: Zeroizing<Vec<u8>>,
 }
 
+impl crate::RoomKey {
+    /// Use the ordinary admission at a verified tree head. Resolve the
+    /// authorized issuer from the pinned pre-join state after checking
+    /// the original terms, any guest retention and later disqualifications.
+    /// A host's account row or the transfer digest is never an input.
+    pub fn invited_member<'a>(
+        &self,
+        base: &crate::round::Base<'a>,
+        leaf: &'a hermod_proto::binding::Admission,
+        proof: &hermod_proto::restart::AdmissionProof,
+        issuer: impl FnOnce(&hermod_proto::JoinNote) -> Option<[u8; 32]>,
+    ) -> Option<(hermod_proto::control::CurrentMember<'a>, Digest)> {
+        use hermod_proto::{JoinNote, control::CurrentMember, restart::Basis};
+        let member =
+            CurrentMember::from_join(base.channel, base.at, base.occupied, leaf, &proof.head)?;
+        let note = JoinNote::from_bytes(&self.admission_note(base, leaf, proof).ok()?);
+        let Basis::Invitation { proof } = Basis::invitation(
+            &self.id(),
+            member.account(),
+            &issuer(&note)?,
+            note.ticket.as_ref()?,
+            note.accept.as_ref()?,
+        )?
+        else {
+            return None;
+        };
+        Some((member, proof))
+    }
+}
+
 impl Device {
     pub fn request_succession(
         &self,

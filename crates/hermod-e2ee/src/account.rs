@@ -338,6 +338,7 @@ impl AccountSecret {
     pub fn sign_conditional_change(
         &self,
         change: &hermod_proto::control::OwnerChange,
+        member: hermod_proto::control::CurrentMember<'_>,
         place: hermod_proto::record::Digest,
         pending: Option<(
             &hermod_proto::record::Signed<hermod_proto::control::OwnerChange>,
@@ -356,7 +357,8 @@ impl AccountSecret {
         let head = &change.authority;
         let signature = match pending {
             None => {
-                let body = ConditionalTransfer::for_offer(&request, assignment, head, place)?;
+                let body =
+                    ConditionalTransfer::for_offer(&request, assignment, head, member, place)?;
                 Signature::Offer {
                     signed: Signed::sign(&body, &self.identity())?,
                 }
@@ -366,8 +368,7 @@ impl AccountSecret {
                     offer: offer.clone(),
                     reply: request.clone(),
                 };
-                let body =
-                    transfer.countersignature(&consent, assignment, head, &change.actor, place)?;
+                let body = transfer.countersignature(&consent, assignment, head, member, place)?;
                 Signature::Acceptance {
                     signed: Signed::sign(&body, &self.identity())?,
                 }

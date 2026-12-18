@@ -13,6 +13,14 @@ keys with separate purposes. They refer to the invitation by its
 verified place digest. They contain no room key or ticket and confer
 no access to past or future content.
 
+From the saved pin, verify the candidate's ordinary self-join
+and its sealed note against the occupied leaf. Check the issuer
+under the rules at admission, the account acceptance, proof of
+ticket possession and any later change of eligibility. Compare
+the independently derived place with the transfer. A repeated
+leaf index cannot substitute for the original admission. Keep
+the old pin if any required history is missing.
+
 A device generates a fresh in-memory OpenMLS HPKE recipient for
 one succession request. Bind the seal to the signed request and
 check the host signature on the request and ciphertext digests.

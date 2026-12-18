@@ -101,9 +101,9 @@ impl Claim<'_> {
 /// uninterrupted validity since the offer. Return None for gaps or conflicts.
 #[derive(Clone)]
 pub struct Evidence {
-    pub channel: Channel,
+    pub(in crate::control) channel: Channel,
     pub owner: Account,
-    pub member: Account,
+    pub(in crate::control) member: Account,
     pub place: Digest,
     /// Revision at which this continuous place began.
     pub since: u64,
@@ -115,6 +115,28 @@ pub struct Evidence {
 }
 
 impl Evidence {
+    /// Capture the locally verified member at execution. The caller must
+    /// have checked that at least one authorized device remained throughout
+    /// the term, even if the account changed phones.
+    pub fn new(
+        member: CurrentMember<'_>,
+        owner: Account,
+        place: Digest,
+        since: u64,
+        standing: Option<Digest>,
+        grant: Grant,
+    ) -> Self {
+        Self {
+            channel: member.channel.clone(),
+            owner,
+            member: member.account.clone(),
+            place,
+            since,
+            standing,
+            grant,
+        }
+    }
+
     fn confirms(&self, claim: &Claim<'_>, prior: Option<Digest>) -> bool {
         let transfer = claim.transfer;
         self.channel == transfer.authority.channel

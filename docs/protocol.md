@@ -1618,6 +1618,17 @@ Only a current member on the same host can accept. The recipient checks
 the proposed change and signs the reply over the exact offer. Sending an
 offer alone never changes authority or removes the sender.
 
+For both a handover and a successor require a current local member
+with an occupied device when offered, when accepted and when the
+change takes effect. Check the ordinary signed self-join against the
+authenticated tree for this channel creation, group, device and
+admission epoch. A ticket by itself is insufficient. Verify the
+account's uninterrupted place. Other devices of the same account
+may remain when one leaves. Losing the last one ends the offer or
+designation and notifies the Owner. Rejoining requires a fresh offer.
+Offer only eligible members in the apps. Losing connectivity alone
+does not remove a device from the tree.
+
 For a private succession use `Conditional` with the signed offer.
 The Owner also signs a `ConditionalTransfer` for final closure in
 good standing. It binds the exact assignment, authority, candidate,

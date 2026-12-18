@@ -97,7 +97,18 @@ impl AdmissionProof {
     /// Check only the public scope. Members additionally open the copy,
     /// check the signed commitment and judge the underlying invitation.
     pub fn scope(&self, channel: &Channel, place: &Admission) -> Option<Head> {
-        let head = self.head.open(&place.device_key)?;
+        (self.sealed_note.len() == crate::proposed::SEALED_JOIN_NOTE
+            && !self.sealed_join.is_empty()
+            && self.sealed_join.len() <= crate::MAX_GROUP_MESSAGE)
+            .then_some(())?;
+        self.head.join(channel, place)
+    }
+}
+
+impl Signed<Head> {
+    /// Check the device's original self-join at this exact admission.
+    pub(crate) fn join(&self, channel: &Channel, place: &Admission) -> Option<Head> {
+        let head = self.open(&place.device_key)?;
         let a = &head.attempt;
         (head.actor == *place
             && head.channel == *channel
@@ -106,15 +117,10 @@ impl AdmissionProof {
             && a.group == place.group
             && a.group.valid()
             && a.base.checked_add(1) == Some(head.epoch)
-            && place.admitted == Some(head.epoch)
-            && self.sealed_note.len() == crate::proposed::SEALED_JOIN_NOTE
-            && !self.sealed_join.is_empty()
-            && self.sealed_join.len() <= crate::MAX_GROUP_MESSAGE)
-            .then_some(head)
+            && place.admitted == Some(head.epoch))
+        .then_some(head)
     }
-}
 
-impl Signed<Head> {
     /// The caller obtains the expected actor from authenticated MLS and
     /// checks all digests against the verified result. A newly supplied
     /// head or a server count cannot initialize a replacement's trust.
