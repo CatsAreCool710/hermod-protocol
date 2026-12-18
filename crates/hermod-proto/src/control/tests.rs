@@ -234,6 +234,69 @@ fn the_exercisable_transfer_binds_both_records_and_the_exact_verified_place() {
 }
 
 #[test]
+fn a_grant_made_before_continuation_cannot_jump_to_a_second_term() {
+    use crate::moderation::{ChannelState, NextRoster};
+    use ed25519_dalek::Signer;
+    let kim = owner();
+    let room = crate::to_b64(&[7; 32]);
+    let mut start = head();
+    start.transition = Some(Digest([9; 32]));
+    start.channel.origin_hash = crate::moderation::first_link(&room);
+    let next = NextRoster {
+        origin: room,
+        index: 3,
+        prev: start.roster.0,
+    }
+    .roster(vec![Admin {
+        address: kim.owner.address.clone(),
+        key: kim.owner.identity.to_vec(),
+        level: Level::Owner,
+    }]);
+    let roster = serde_json::to_vec(&next).unwrap();
+    let link = SignedRoster {
+        by: kim.owner.identity.to_vec(),
+        signature: key(1)
+            .sign(&SignedRoster::signed_message(&roster))
+            .to_bytes()
+            .to_vec(),
+        roster,
+    };
+    let mut end = start.clone();
+    end.revision += 4;
+    end.transition = None;
+    end.roster = Digest(link.hash());
+    let state = ChannelState {
+        rosters: vec![link],
+        ..Default::default()
+    };
+    let request = OwnerChange {
+        assignment: kim.clone(),
+        authority: Authority {
+            revision: start.revision + 2,
+            ..start.clone()
+        },
+        actor: kim.owner.clone(),
+        operation: Id::fresh(),
+        change: Change::ContinueRoster {
+            next_roster: end.roster,
+            carried_rules: None,
+        },
+    };
+    let proof = Signed::sign(&request, &key(1)).unwrap();
+    let mut other = kim.clone();
+    other.holding = Id::fresh();
+    let mut earlier = start.clone();
+    earlier.transition = Some(Digest([3; 32]));
+    let valid = |who, from, mut record| {
+        super::succession::replay::continuous(&state, who, from, &end, &mut record).is_some()
+    };
+    assert!(valid(&kim, &start, Some(&proof)));
+    assert!(!valid(&kim, &start, None));
+    assert!(!valid(&other, &start, Some(&proof)));
+    assert!(!valid(&kim, &earlier, Some(&proof)));
+}
+
+#[test]
 fn replay_checks_every_executed_change_before_advancing_the_private_pin() {
     use crate::moderation::{ChannelState, NextRoster};
     use ed25519_dalek::Signer;
@@ -309,6 +372,7 @@ fn replay_checks_every_executed_change_before_advancing_the_private_pin() {
         authority.revision += 1;
         authority.transition = Some(decision.digest());
         executed.push(Executed {
+            continued: None,
             joint: Joint {
                 transfer,
                 acceptance,
@@ -347,9 +411,11 @@ fn replay_checks_every_executed_change_before_advancing_the_private_pin() {
         room,
         prior,
         executed,
-        link: ContinueRoster {
-            authority: signature,
-            next,
+        link: succession::replay::Link::Owner {
+            link: ContinueRoster {
+                authority: signature,
+                next,
+            },
         },
     };
     let keys = [server()];
@@ -364,10 +430,93 @@ fn replay_checks_every_executed_change_before_advancing_the_private_pin() {
     let verified = page
         .verify(&check, |c| c.transfer.place == Digest([11; 32]))
         .unwrap();
+    let succession::replay::Link::Owner { link } = &page.link else {
+        panic!()
+    };
     assert_eq!(
         verified.rosters.as_slice(),
-        std::slice::from_ref(&page.link.next.roster)
+        std::slice::from_ref(&link.next.roster)
     );
+    // The inheriting Owner can link a replacement identity before
+    // continuing. Only the identity renewal signed by both keys may do it.
+    {
+        use crate::identity::{
+            Change as Replace, Continuation as RenewalLink, Mode, Proof, Renewal,
+        };
+        use succession::replay::Link;
+        let mut linked = page.clone();
+        let body = link
+            .authority
+            .open(&key(3).verifying_key().to_bytes())
+            .unwrap();
+        let account = body.actor;
+        let change = Replace {
+            account: account.clone(),
+            next: key(4).verifying_key().to_bytes(),
+            revision: 2,
+            operation: Id::fresh(),
+            mode: Mode::Linked,
+            last: None,
+            first: Digest([5; 32]),
+            published: Digest([6; 32]),
+            review: Digest([7; 32]),
+        };
+        let proof = Proof {
+            next: change.next,
+            consent: Signed::sign(&change, &key(4)).unwrap(),
+            previous: Signed::sign(&change, &key(3)),
+        };
+        let next = Carried {
+            roster: roster(
+                3,
+                admins.next().unwrap().roster(vec![admin(&Account {
+                    identity: change.next,
+                    ..account.clone()
+                })]),
+            ),
+            rules: None,
+        };
+        let approval = Signed::sign(
+            &Renewal {
+                consent: proof.consent.digest(),
+                holding: body.assignment.holding,
+                authority: body.authority,
+                roster: Digest(next.roster.hash()),
+                rules: None,
+            },
+            &key(3),
+        )
+        .unwrap();
+        let renewal = RenewalLink { approval, next };
+        let mut retired = event(
+            Standing::Retired {
+                proof: Box::new(proof.clone()),
+            },
+            1,
+        );
+        retired.account = account;
+        retired.event = change.operation;
+        linked.link = Link::Linked {
+            event: Signed::sign(&retired, &key(7)).unwrap(),
+            renewal: renewal.clone(),
+        };
+        let current = linked.verify(&check, |_| true).unwrap();
+        assert_eq!(
+            current.admins(None).unwrap().roster.admins[0].key,
+            change.next
+        );
+        retired.standing = Standing::Retired {
+            proof: Box::new(Proof {
+                previous: None,
+                ..proof
+            }),
+        };
+        linked.link = Link::Linked {
+            event: Signed::sign(&retired, &key(7)).unwrap(),
+            renewal,
+        };
+        assert!(linked.verify(&check, |_| true).is_none());
+    }
     assert!(
         page.verify(&check, |c| c.transfer.to != person("bo", 2))
             .is_none()
@@ -405,7 +554,12 @@ fn replay_checks_every_executed_change_before_advancing_the_private_pin() {
                 order.authority.channel.creation = Id::fresh();
                 step.decision = Signed::sign(&order, &key(7)).unwrap();
             }
-            5 => bad.link.next.roster.signature[0] ^= 1,
+            5 => {
+                let succession::replay::Link::Owner { link } = &mut bad.link else {
+                    panic!()
+                };
+                link.next.roster.signature[0] ^= 1;
+            }
             _ => step.joint.acceptance = page.executed[1].joint.acceptance.clone(),
         }
         assert!(

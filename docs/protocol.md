@@ -1674,6 +1674,14 @@ span a term held by someone else. Request the next link from
 the resulting pin if needed. Missing, expired, revoked or conflicting
 evidence leaves the device waiting. Check the restart separately.
 
+An incoming Owner can sign the first roster while linking a new
+identity. In that case require the signed home retirement event,
+both identity signatures, the per-channel renewal and unchanged
+rules. A lost-key retirement cannot act as that link. When a new
+designation started under inherited authority and outlives its
+continuation, check that Owner’s signed first link against the
+same transition and term. A second term cannot revive the grant.
+
 ## Starting a channel over
 
 Keep a device-signed `Head` over the accepted change, prior head, group,

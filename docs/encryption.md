@@ -19,6 +19,10 @@ check the host signature on the request and ciphertext digests.
 A lost reply needs a new recipient. Neither room nor history keys
 participate. Verify every signed link before using the new roster.
 
+A linked replacement requires both account keys to sign the same
+identity change. The previous key must also authorize that exact
+roster and the rules signed under the replacement key.
+
 A last-member decision uses the caller's verified MLS admissions
 and the host's current membership records. A signed last-member
 confirmation cannot authorize unconditional channel deletion.

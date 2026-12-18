@@ -9,6 +9,9 @@ use crate::moderation::{ChannelState, MAX_ROSTERS, RosterPin};
 #[serde(deny_unknown_fields)]
 pub struct Executed {
     pub joint: Joint,
+    /// If this Owner arranged succession while still using inherited
+    /// roles, bind the first ordinary roster to that exact term.
+    pub continued: Option<Signed<OwnerChange>>,
     pub previous: Option<Signed<AccountStanding>>,
     pub event: Signed<AccountStanding>,
     pub decision: Signed<OwnershipDecision>,
@@ -23,7 +26,22 @@ pub struct Continuation {
     pub room: String,
     pub prior: ChannelState,
     pub executed: Vec<Executed>,
-    pub link: ContinueRoster,
+    pub link: Link,
+}
+
+/// An Owner can continue under the inherited key or sign the next
+/// roster during a linked identity replacement. Both are existing
+/// signed operations and must pass their original checks.
+#[derive(derive_more::Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Link {
+    #[debug("Owner(<redacted>)")]
+    Owner { link: ContinueRoster },
+    #[debug("Linked(<redacted>)")]
+    Linked {
+        event: Signed<AccountStanding>,
+        renewal: crate::identity::Continuation,
+    },
 }
 
 pub struct Review<'a> {
@@ -55,27 +73,57 @@ impl<'a> Review<'a> {
     }
 }
 
-fn continuous(
+pub(in crate::control) fn continuous(
     state: &ChannelState,
-    owner: &Account,
+    assignment: &Assignment,
     start: &Authority,
     end: &Authority,
+    continued: &mut Option<&Signed<OwnerChange>>,
 ) -> Option<()> {
+    let owner = &assignment.owner;
     if !start.private
+        || !end.private
         || start.channel != end.channel
-        || start.transition != end.transition
         || start.revision > end.revision
     {
         return None;
     }
-    if start.transition.is_some() {
+    if start.transition.is_some() && start.transition == end.transition {
         // The preceding executed step established this effective role.
         return (start.roster == end.roster && start.policy == end.policy).then_some(());
     }
-    let first = state
-        .rosters
-        .iter()
-        .position(|r| r.hash() == start.roster.0)?;
+    if end.transition.is_some() {
+        return None;
+    }
+    let first = if start.transition.is_some() {
+        let signed = continued.take()?;
+        let prior = signed.open(&owner.identity)?.authority;
+        let Change::ContinueRoster { next_roster, .. } =
+            signed.decision(owner, &prior, assignment)?.change
+        else {
+            return None;
+        };
+        let link = state.rosters.first()?;
+        if prior.channel != start.channel
+            || !prior.private
+            || prior.transition != start.transition
+            || prior.roster != start.roster
+            || prior.policy != start.policy
+            || prior.revision < start.revision
+            || prior.revision >= end.revision
+            || link.by != owner.identity
+            || link.hash() != next_roster.0
+            || link.read()?.prev != prior.roster.0
+        {
+            return None;
+        }
+        0
+    } else {
+        state
+            .rosters
+            .iter()
+            .position(|r| r.hash() == start.roster.0)?
+    };
     for r in &state.rosters[first..] {
         let admins = r.read()?.admins;
         if !valid_owners(&admins, &start.channel.host, true)
@@ -126,8 +174,18 @@ impl Executed {
         {
             return None;
         }
-        continuous(state, &from.owner, &transfer.authority, &reply.accepted)?;
-        continuous(state, &from.owner, &reply.accepted, head)?;
+        let mut continued = self.continued.as_ref();
+        continuous(
+            state,
+            from,
+            &transfer.authority,
+            &reply.accepted,
+            &mut continued,
+        )?;
+        continuous(state, from, &reply.accepted, head, &mut continued)?;
+        if continued.is_some() {
+            return None;
+        }
         let closure = self.decision.final_closure(
             &origin,
             &self.event,
@@ -189,15 +247,47 @@ impl Continuation {
             incoming = Some(step.apply(&mut state, &self.room, review, &mut allowed)?);
         }
         let owner = incoming?;
-        let signed = self.link.authority.open(&owner.identity)?;
-        if signed.assignment.owner != owner {
-            return None;
+        match &self.link {
+            Link::Owner { link } => {
+                let signed = link.authority.open(&owner.identity)?;
+                if signed.assignment.owner != owner {
+                    return None;
+                }
+                state.continued(&self.room, &signed.authority, &signed.assignment, link)
+            }
+            Link::Linked { event, renewal } => {
+                let (_, retired) = review.standing(event)?;
+                let approval = renewal.approval.open(&owner.identity)?;
+                if retired.account != owner
+                    || retired.sequence == 0
+                    || !state.matches_authority(&approval.authority, &self.room)
+                {
+                    return None;
+                }
+                let Standing::Retired { proof } = retired.standing else {
+                    return None;
+                };
+                let who = Assignment {
+                    owner,
+                    holding: approval.holding,
+                };
+                let admins = state.admins(None)?;
+                let current = transfer::Current {
+                    authority: &approval.authority,
+                    room: &self.room,
+                    roster: state.rosters.last()?,
+                    policy: state.policy.as_ref(),
+                    effective: &admins.roster.admins,
+                    assignment: &who,
+                };
+                current
+                    .renews(&proof, retired.event, renewal)
+                    .then(|| ChannelState {
+                        rosters: vec![renewal.next.roster.clone()],
+                        policy: renewal.next.rules.clone(),
+                        inheritance: None,
+                    })
+            }
         }
-        state.continued(
-            &self.room,
-            &signed.authority,
-            &signed.assignment,
-            &self.link,
-        )
     }
 }

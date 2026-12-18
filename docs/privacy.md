@@ -203,6 +203,10 @@ can see the request, routing and reply sizes, but receives no
 plaintext succession history. Keep the authoritative links with
 the channel. Discard each short-lived delivery after verification.
 
+If the successor continued under a linked identity, this device
+also receives the signed retirement and the authorization for this
+channel. The private account review and other channels stay local.
+
 An authorized restart review discloses the old signed policy, the
 rosters from the device's pin and the signed approval to its follower
 in transit. The approval includes an opaque holding id. The host and
