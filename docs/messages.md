@@ -410,7 +410,7 @@ See [reports](protocol.md#reports) for what each field means.
 | `Listing` | `listing` in `channel_listed` | `name`, optional `description`. |
 | `JoinRequest` | Each of `waiting` in `join_requests` | `from`, `at`, `token`. |
 | `RoomCommit` | `record` in the group answer `commit` | `commit` identifies the accepted change and its objects. `replay` identifies the evidence manifest. `sequence` orders the change. Verify the accompanying signed `head` and fetch the complete evidence before applying it. |
-| `Due` | `due` in `due` | `rules`, `devices` (`address`, `list`), `refresh` or `history` (`address`, `device`, `epoch`, `key`, `keep`). Rules and refresh are bare strings. |
+| `Due` | `due` in `due` | `rules`, `refresh` or `history` (`address`, `device`, `epoch`, `key`, `keep`). Rules and refresh are bare strings. |
 | `DueRefusal` | `reason` in `due_refused` | `bad_backing`, `not_in_group`, `too_old` or `not_yet`. |
 | `SignedChannelAction` | `action` in `kick`, `keep_guest` and `clear_listener` | `action` (a `ChannelAction`), `by` (the signer’s identity key), `signature` (bytes). At most 2 KiB. |
 | `ChannelAction` | `action` in a `SignedChannelAction` | `room`, `group` (bytes: the group's id, at most 64), `epoch`, `account`, `kind` (`kick`, `keep_guest` or `clear_listener`), `at`. Signed under the label `channel action`. |

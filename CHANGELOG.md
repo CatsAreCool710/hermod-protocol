@@ -4,6 +4,8 @@ What changed in each release of the Hermod protocol, the wire protocol and end-t
 
 ## [0.1.0] Unreleased
 
+- Remove device-list dues and the link's due frame. Send signed lists through the durable delivery and receipt exchange for the exact account lifetime.
+
 - Route group requests to their host before opening a room. Bind a remote login to its account lifetime and device. The receiving home identifies the source of a group answer.
 
 - Remove unsigned group creation, tree uploads, commits and state replies. Version 1 uses the group envelope for signed changes, bounded snapshots and verified replay.

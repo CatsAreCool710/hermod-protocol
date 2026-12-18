@@ -1738,6 +1738,9 @@ frame including link encoding. Authenticate the peer, enforce bounds,
 reassemble by the exact signed header and verify origin, destination,
 purpose and body digest. Persist the outcome before sending the signed
 `ControlReceipt`. Incomplete delivery cannot settle an operation.
+A signed device list travels as `Forwarded::Devices` with the full
+account binding. A link cannot assign a room task. The host compares
+the list to occupied admissions, including disconnected contacts.
 
 Freeze an existing sealed group at cutover. A verified existing member’s
 open, even stale, is durable. Under the same lock retire only a still

@@ -626,9 +626,6 @@ pub enum LinkFrame {
         #[debug("<redacted>")]
         room: String,
     },
-    /// A device list for the follower's own account. A closure
-    /// requires a signed delivery for the exact account lifetime.
-    Due { due: crate::due::Due },
 }
 
 /// How long a hub waits, after a follower's [`LinkFrame::TalkEnd`], for
@@ -993,6 +990,9 @@ mod tests {
 
     #[test]
     fn link_frames_and_deliveries_read_back() {
+        assert!(serde_json::from_str::<LinkFrame>(
+            r#"{"type":"due","due":{"devices":{"address":"sam@example.org","list":{"list":"_w","signature":"_w"}}}}"#
+        ).is_err());
         let frames = [
             LinkFrame::Conn {
                 conn: 7,
@@ -1055,9 +1055,6 @@ mod tests {
             },
             LinkFrame::Delivered { through: 43 },
             LinkFrame::Wake { room: "r".into() },
-            LinkFrame::Due {
-                due: crate::due::Due::Refresh,
-            },
             LinkFrame::Deliver {
                 deliveries: vec![Delivery {
                     id: 44,

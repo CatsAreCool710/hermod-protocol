@@ -526,7 +526,8 @@ not taken: the link is closed.
 | Hub | `deliver` | `deliveries` | As `/deliver`. |
 | Follower | `delivered` | `through` | As the answer to `/deliver`. |
 | Hub | `wake` | `room` | As `/wake`. |
-| Follower | `due` | `due` | A signed device list for one of the follower's own accounts ([dues](#dues)). |
+| Sender | `control_part` | `part` | One bounded part of a signed delivery for this destination. |
+| Receiver | `control_receipt` | `receipt` | Signed acknowledgment of the exact stored request. |
 
 - A follower has one link to a hub. When the hub takes another from
   the same server, it closes the older one.
@@ -587,11 +588,17 @@ it came. The device's commit, its `due_refused` and its `leave_channel`
 go to the hub as any request does. The settings that time dues,
 `refresh_hours` and `idle_days`, are the hub's.
 
-Only a signed device list for the follower's own domain can be
-sent as a `due` on the link. A closure requires a signed
-`AccountStanding` and a delivery receipt. Match its home signing key,
-sequence, identity and lifetime before using it to propose removals.
+An account's home sends its signed list, final closure or identity
+retirement to the hosts it has recorded for that lifetime. Verify
+the authenticated source, account, incarnation, identity, signing
+generation and destination. Check the list's account signature and
+version or the signed standing event before changing any group.
 A suspension or disable never authorizes removal.
+
+Record the newest list and each final event with the source write.
+Retry without an open device until the host acknowledges durable
+storage and any resulting holds. A duplicate gets a receipt again.
+A receipt for a superseded list cannot clear its replacement.
 
 A hub that cannot reach a follower lets the dues that wait for the
 follower's devices wait; they are carried out when the link is back, or

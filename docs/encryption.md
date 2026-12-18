@@ -450,6 +450,11 @@ state is the sealed successor.
 
 ### Who may take whom out
 
+A device list received through another server is evidence for the
+host to check against a specific account lifetime. Members verify
+the account signature and the affected admission in each removal.
+No list alone asks a member to remove a device.
+
 Each removal requires an exact target and a signed cause. This also
 applies between devices of one account. Members independently check
 the relevant facts.

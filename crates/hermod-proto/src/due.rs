@@ -4,7 +4,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::keys::{self, DeviceList, SignedDeviceList};
+use crate::keys::{self, DeviceList};
 use crate::{JoinNote, account_key, split_address};
 
 /// Least seconds between two refreshes of a room's keys that one device
@@ -146,12 +146,6 @@ pub enum Due {
     /// New rules or a new staff list: every device fetches them before
     /// it acts on any due with a higher id.
     Rules,
-    /// An account's newest list of its devices: its devices not on it
-    /// come out.
-    Devices {
-        address: String,
-        list: SignedDeviceList,
-    },
     /// Time for fresh keys: one device updates its own keys in the room,
     /// no more often than [`REFRESH_FLOOR_SECONDS`].
     Refresh,
@@ -468,16 +462,11 @@ mod tests {
         assert!(serde_json::from_str::<Due>(
             r#"{"closed":{"closure":{"account":"sam@example.org","kind":"deleted","at":1000,"key":"k1","signature":"_w"}}}"#
         ).is_err());
-        let list = SignedDeviceList {
-            list: vec![255],
-            signature: vec![255],
-        };
-        assert_eq!(
-            json(&Due::Devices {
-                address: "sam@example.org".into(),
-                list,
-            }),
-            r#"{"devices":{"address":"sam@example.org","list":{"list":"_w","signature":"_w"}}}"#
+        assert!(
+            serde_json::from_str::<Due>(
+                r#"{"devices":{"address":"sam@example.org","list":{"list":"_w","signature":"_w"}}}"#
+            )
+            .is_err()
         );
         assert_eq!(
             serde_json::to_string(&DueRefusal::BadBacking).unwrap(),

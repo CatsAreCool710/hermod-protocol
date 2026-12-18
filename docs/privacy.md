@@ -127,6 +127,10 @@ only follow deletion of a hosted public channel.
 A follower sees the room control traffic it forwards and its timing.
 It keeps no public group, roster or replay archive for those rooms.
 Delete pending forwarding evidence on a verified durable receipt.
+The account's home keeps the account lifetime, public identity key
+and host for later list changes and final events. This route contains
+no room or contact identifier. A final event replaces the route.
+A private login check never populates the shared directory cache.
 Keep session challenges transient and signed control bodies out of logs.
 
 ## Starting material at the host
