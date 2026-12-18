@@ -23,6 +23,13 @@ replacement or loss of the holding. Review pages add no new audience.
 The existing opaque session id selects a room on the same connection.
 It names no account or device by itself. Never log it.
 
+The follower identifies the signed-in device and active account
+lifetime to the host on their authenticated link. This can precede
+the first room open, including a contact awaiting confirmation.
+Do not publish the lifetime with ordinary directory answers.
+Drop the login with that connection. A later login must prove its
+device and room again.
+
 Before leaving, a bound member can request counts and the status
 of membership checks. Only an Owner in the group gets local
 handover candidates. Staff have no access through their role.

@@ -4,6 +4,8 @@ What changed in each release of the Hermod protocol, the wire protocol and end-t
 
 ## [0.1.0] Unreleased
 
+- Route group requests to their host before opening a room. Bind a remote login to its account lifetime and device. The receiving home identifies the source of a group answer.
+
 - Remove unsigned group creation, tree uploads, commits and state replies. Version 1 uses the group envelope for signed changes, bounded snapshots and verified replay.
 
 - Require a signed first staff list when creating a public channel. Missing and null rosters fail before the server can reserve a name.

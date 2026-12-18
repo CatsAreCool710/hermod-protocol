@@ -47,6 +47,35 @@ fn normalized(domain: &str) -> bool {
     validate_domain(domain).is_ok_and(|d| d == domain)
 }
 
+/// Login asserted on a link authenticated as the account's home.
+/// The host still checks the signed directory and consumes its own
+/// single-use challenge. Never accept this record as proof of possession.
+#[derive(derive_more::Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[debug("RemoteLogin(<redacted>)")]
+#[serde(deny_unknown_fields)]
+pub struct RemoteLogin {
+    pub account: Account,
+    pub device: String,
+}
+impl RemoteLogin {
+    pub fn belongs_to(&self, home: &str, address: &str) -> bool {
+        self.account.address == address
+            && self.account.at_home(home)
+            && valid_key_device(&self.device)
+    }
+
+    /// Compare with the login selected by the follower on this exact
+    /// connection. A listed sibling cannot answer on its behalf.
+    pub fn matches(&self, hub: &str, home: &str, b: &Binding) -> bool {
+        let c = &b.challenge;
+        self.belongs_to(home, &c.account.address)
+            && c.account == self.account
+            && c.home == home
+            && c.hub == hub
+            && b.membership.cert.device == self.device
+    }
+}
+
 /// Stable through moves and fresh groups. Creation binds the nonce and
 /// host to the signed origin. Never send this as a staff reference.
 #[derive(derive_more::Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -504,6 +533,35 @@ mod tests {
             operation: Operation::Adopt,
             attempt: Id::fresh(),
         }
+    }
+
+    #[test]
+    fn forwarded_logins_select_one_device_on_one_account_lifetime() {
+        let pending = issue();
+        let b = binding(pending.challenge());
+        let hub = "hub.hermod.test";
+        let home = "example.org";
+        let login = RemoteLogin {
+            account: b.challenge.account.clone(),
+            device: "device_1".into(),
+        };
+        assert!(login.matches(hub, home, &b));
+        assert!(!login.matches(home, hub, &b));
+        assert!(!login.matches("example.net", home, &b));
+        assert!(!login.matches(hub, "example.net", &b));
+        assert!(!login.belongs_to(home, "sam@example.org"));
+        assert!(!format!("{login:?}").contains("device_1"));
+        let mut other = login.clone();
+        other.account.incarnation = Id::fresh();
+        assert!(!other.matches(hub, home, &b));
+        other = login.clone();
+        other.account.identity[0] ^= 1;
+        assert!(!other.matches(hub, home, &b));
+        other = login;
+        other.device = "device_2".into();
+        assert!(!other.matches(hub, home, &b));
+        other.device.clear();
+        assert!(!other.belongs_to(home, "kim@example.org"));
     }
 
     #[test]

@@ -518,7 +518,7 @@ not taken: the link is closed.
 
 | From | `type` | Fields | Meaning |
 |------|--------|--------|---------|
-| Follower | `conn` | `conn`, `account`, `challenge`, `hidden` | One device's connection, before its first request: the follower's number for it, the account's address, the challenge the follower gave it, and whether the account is invisible. |
+| Follower | `conn` | `conn`, `account`, `login`, `challenge`, `hidden` | One device's connection, before its first request: the follower's number for it, the account's address, its enrolled device and account lifetime if available, the challenge the follower gave it, and whether the account is invisible. |
 | Follower | `request` | `conn`, `request` | A room request from that device, as the device sent it. |
 | Follower | `talk_end` | `conn`, `frames` | That device let go of the floor, or gave up asking for it. `frames` is how many audio frames of the turn the follower sent on the voice link ([voice](#voice-between-servers)). |
 | Follower | `gone` | `conn` | The connection closed, or has no room open here any more. |
@@ -553,8 +553,28 @@ not taken: the link is closed.
   closes the link.
 - The hub holds each account to the limits its own accounts have, and
   the follower as a whole to its own.
-- A follower passes an event on only when the connection has that room
-  open at that hub.
+- Ordinary room events require an open room on that link. Group
+  control can precede opening. Route it only to the named hub on
+  the authenticated connection. The host sends an answer without
+  a hub field value. The follower rejects an asserted source and
+  supplies the peer domain itself. Devices check that source and
+  the signed response against the outstanding request.
+
+### Binding a remote device
+
+The follower takes the login from its own authenticated connection.
+The hub checks that the canonical address belongs to that home.
+A missing login cannot establish a group session. Fetch the current
+signed list independently. Check the logged-in device against the
+membership certificate, identity and list. Consume the host's
+single-use challenge even on a failed answer. A different device
+on that same list cannot answer for this login. A changed list,
+lost link or expired session requires a fresh proof.
+
+Route contact identity requests to the recipient's home. The
+recipient can bind and confirm the agreement at the host before
+opening the conversation. Ownership queries and private restart
+approval stay local. A link grants no membership or staff powers.
 
 ### Dues
 

@@ -581,9 +581,13 @@ pub enum LinkFrame {
     /// request. `account` is its address, which must be on the follower's
     /// domain; `challenge` is what the follower gave the device to sign
     /// proofs with; `hidden`, whether the account is invisible.
+    #[debug("Conn(<redacted>)")]
     Conn {
         conn: u64,
         account: String,
+        /// Absent for a login with no enrolled device. This connection
+        /// cannot establish an MLS session until it authenticates again.
+        login: Option<Box<crate::binding::RemoteLogin>>,
         #[serde(with = "serde_with::As::<crate::B64>")]
         challenge: Vec<u8>,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -992,6 +996,14 @@ mod tests {
         let frames = [
             LinkFrame::Conn {
                 conn: 7,
+                login: Some(Box::new(crate::binding::RemoteLogin {
+                    account: crate::binding::Account {
+                        address: "sam@example.org".into(),
+                        incarnation: crate::binding::Id::fresh(),
+                        identity: [4; 32],
+                    },
+                    device: "device_1".into(),
+                })),
                 account: "sam@example.org".into(),
                 challenge: vec![1; 32],
                 hidden: false,
@@ -1063,6 +1075,8 @@ mod tests {
                 }],
             },
         ];
+        let shown = format!("{:?}", frames[0]);
+        assert!(!shown.contains("sam@example.org") && !shown.contains("device_1"));
         for frame in frames {
             let json = serde_json::to_string(&frame).unwrap();
             assert_eq!(serde_json::from_str::<LinkFrame>(&json).unwrap(), frame);

@@ -331,6 +331,37 @@ pub enum Request {
 }
 
 impl Request {
+    /// Both ends of a live federation link check the same login,
+    /// destination and selector before dispatch. An eligible route
+    /// still requires the host's challenge, access and mutation checks.
+    pub fn routed(
+        &self,
+        hub: &str,
+        home: &str,
+        login: &crate::binding::RemoteLogin,
+        selector: Option<Id>,
+    ) -> bool {
+        if self.needs_session() != selector.is_some()
+            || hub == home
+            || !login.belongs_to(home, &login.account.address)
+            || crate::federation::federation_domain(hub).as_deref() != Ok(hub)
+        {
+            return false;
+        }
+        match self {
+            Self::Ownership { .. } | Self::ApproveRestart { .. } => false,
+            Self::ContactIdentity { address } => {
+                crate::account_of_server(address, hub).as_ref() == Some(address)
+            }
+            Self::Proposer { lookup } => lookup.domain == hub,
+            Self::Challenge { room } => crate::valid_room(room),
+            Self::Bind { proof } => login.matches(hub, home, &proof.binding),
+            Self::Leave { place, .. } => place.account == login.account,
+            Self::RestartFollow { channel, .. } => channel.host == hub,
+            _ => true,
+        }
+    }
+
     /// A device can use several rooms on one connection. A binding
     /// reply already carries its own challenge. A signed departure
     /// can be delivered independently of any currently open room.
@@ -696,6 +727,7 @@ mod tests {
         };
         let reply = ServerMessage::Room {
             event: RoomEvent::Group {
+                hub: None,
                 answer: Box::new(Event::MoveReplay {
                     window: Box::new(window.clone()),
                 }),
@@ -771,6 +803,7 @@ mod tests {
         assert!(page.answers(&position, snapshot, Some(4)));
         let reply = ServerMessage::Room {
             event: RoomEvent::Group {
+                hub: None,
                 answer: Box::new(Event::Admissions {
                     page: Box::new(page),
                 }),
@@ -797,6 +830,7 @@ mod tests {
         assert!(frozen.admit_open(end - 1));
         let reply = ServerMessage::Room {
             event: RoomEvent::Group {
+                hub: None,
                 answer: Box::new(Event::Preparation {
                     room: frozen.room.clone(),
                     generation: frozen.generation,
@@ -810,7 +844,7 @@ mod tests {
         let encoded = reply.to_json();
         assert_eq!(ServerMessage::from_json(&encoded).unwrap(), reply);
         let ServerMessage::Room {
-            event: RoomEvent::Group { answer },
+            event: RoomEvent::Group { hub: None, answer },
         } = ServerMessage::from_json(&encoded).unwrap()
         else {
             panic!()
@@ -832,9 +866,46 @@ mod tests {
         assert_eq!(frozen.opened, Some(end - 1));
     }
     #[test]
+    fn a_group_route_names_the_host_even_before_the_room_opens() {
+        let login = crate::binding::RemoteLogin {
+            account: Account {
+                address: "kim@example.org".into(),
+                incarnation: Id::fresh(),
+                identity: [1; 32],
+            },
+            device: "device_1".into(),
+        };
+        let home = "example.org";
+        let hub = "hub.hermod.test";
+        let room = crate::to_b64(&[1; 32]);
+        let challenge = Request::Challenge { room: room.clone() };
+        let session = Some(Id::fresh());
+        assert!(challenge.routed(hub, home, &login, None));
+        assert!(!challenge.routed(hub, home, &login, session));
+        assert!(!challenge.routed(home, home, &login, None));
+        assert!(!challenge.routed(hub, "example.net", &login, None));
+        let query = Request::ContactIdentity {
+            address: "sam@hub.hermod.test".into(),
+        };
+        assert!(query.routed(hub, home, &login, None));
+        assert!(!query.routed("example.net", home, &login, None));
+        let read = Request::State { room };
+        assert!(!read.routed(hub, home, &login, None));
+        assert!(read.routed(hub, home, &login, session));
+        assert!(
+            !Request::Ownership {
+                candidate: None,
+                offer: None
+            }
+            .routed(hub, home, &login, session)
+        );
+    }
+
+    #[test]
     fn local_and_forwarded_requests_round_trip_without_printing_identifiers() {
         let room = crate::to_b64(&[1; 32]);
         let request = RoomRequest::Group {
+            hub: Some("hub.hermod.test".into()),
             session: None,
             action: Box::new(Request::Challenge { room: room.clone() }),
         };
@@ -850,6 +921,7 @@ mod tests {
         let session = Id::fresh();
         let query = ClientMessage::Room {
             request: RoomRequest::Group {
+                hub: None,
                 session: Some(session),
                 action: Box::new(Request::Ownership {
                     candidate: Some("sam@example.org".into()),
@@ -861,7 +933,7 @@ mod tests {
         assert!(matches!(
             &query,
             ClientMessage::Room {
-                request: RoomRequest::Group { session: Some(id), action }
+                request: RoomRequest::Group { hub: None, session: Some(id), action }
             } if *id == session && action.needs_session()
         ));
         assert!(!Request::Challenge { room: room.clone() }.needs_session());

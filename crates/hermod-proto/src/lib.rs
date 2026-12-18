@@ -3313,6 +3313,8 @@ impl std::fmt::Debug for ServerMessage {
 pub enum RoomRequest {
     #[debug("Group(<redacted>)")]
     Group {
+        /// Select the host before opening a room, including a contact awaiting consent.
+        hub: Option<String>,
         /// Select a live device proof on this connection. Never use
         /// whichever room happened to authenticate most recently.
         session: Option<binding::Id>,
@@ -4050,7 +4052,12 @@ pub enum LookupProblem {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum RoomEvent {
     #[debug("Group(<redacted>)")]
-    Group { answer: Box<wire::Event> },
+    Group {
+        /// Set by the receiving home from the authenticated link.
+        /// Local answers and answers on the link carry None.
+        hub: Option<String>,
+        answer: Box<wire::Event>,
+    },
     /// Sent once, right after login. Sign `challenge` to open rooms.
     Ready {
         #[serde(with = "serde_with::As::<crate::B64>")]

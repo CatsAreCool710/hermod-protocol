@@ -437,6 +437,7 @@ mod tests {
         };
         let up = ClientMessage::Room {
             request: RoomRequest::Group {
+                hub: Some("hub.hermod.test".into()),
                 session: Some(Id::fresh()),
                 action: Box::new(wire::Request::Upload {
                     part: full(Transfer::Submit),
@@ -445,6 +446,7 @@ mod tests {
         };
         let down = ServerMessage::Room {
             event: RoomEvent::Group {
+                hub: Some("hub.hermod.test".into()),
                 answer: Box::new(wire::Event::Part {
                     part: full(Transfer::Fetch {
                         snapshot: Id::fresh(),
