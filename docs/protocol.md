@@ -2027,6 +2027,13 @@ keeps the prior pins. This path never opens the retired room.
 
 ## Private restart delivery
 
+For a private start, include a room-sealed checkpoint in the
+starter's signed evidence pages. It contains the staged epoch-one
+tree, the corresponding sealed GroupInfo and the installed proposer.
+Bind the seal to the exact attempt. Match the signed export manifest
+and verify the tree and context against the approved first head.
+Public starts carry no private checkpoint.
+
 Use the minimal receipt only to locate the winner. For `RestartProof`
 bring that receipt, its exact attempt, the independently verified old
 head and the device's roster pin. The host checks current access and

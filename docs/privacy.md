@@ -244,6 +244,12 @@ the bounded replay headers, leaving the approval digest in the receipt.
 
 ## Restart recipients
 
+The existing verification bundle also holds the first new tree
+and its matching sealed export for private restarts. The host sees
+the added size. The same access checks, replay limits and erasure
+apply to the entire bundle. It contains no conversation content,
+history key or clear joining export.
+
 The host can see which device asks for a private restart grant, its
 temporary public key, the granting device and expiry. Expire pending
 delivery within seven days. The new room key goes only to the

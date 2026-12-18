@@ -4,6 +4,8 @@ What changed in each release of the Hermod protocol, the wire protocol and end-t
 
 ## [0.1.0] Unreleased
 
+- Seal the first usable tree of a private restart with its matching GroupInfo inside the bounded verification bundle.
+
 - Retry a signed departure to its original host even after forgetting the group. Ignore receipts on another route.
 
 - Resume retired handshake verification after a device restart from the last locally verified head, admissions and OpenMLS membership.

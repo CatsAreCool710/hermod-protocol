@@ -331,10 +331,10 @@ async fn private_restart(starter: &str, holder: &str) {
         )
         .unwrap();
     assert!(Proof::open(&old_key, &req, draft.restart_pages()).is_err());
-    let proof = Proof::open(&room, &req, draft.restart_pages()).unwrap();
-    assert_eq!(proof.tree, hub.tree);
-    assert_eq!(proof.info, hub.info);
-    assert_eq!(proof.pages, pages);
+    let bundle = Proof::open(&room, &req, draft.restart_pages()).unwrap();
+    assert_eq!(bundle.tree, hub.tree);
+    assert_eq!(bundle.info, hub.info);
+    assert_eq!(bundle.pages, pages);
     let fresh = Position {
         group: draft.attempt().group.clone(),
         epoch: 0,
@@ -680,6 +680,25 @@ async fn private_restart(starter: &str, holder: &str) {
         installed: Some(&hub.key),
         previous: Some((draft.head(), &first)),
     };
+    let checkpoint = bundle.first(&room, &req).unwrap();
+    assert!(bundle.first(&old_key, &req).is_err());
+    let mut different = req.clone();
+    different.create.attempt.attempt = hermod_proto::binding::Id::fresh();
+    assert!(bundle.first(&room, &different).is_err());
+    assert_eq!(checkpoint.installed, hub.key);
+    let snapshot = crate::round::Snapshot {
+        tree: &checkpoint.tree,
+        info: &checkpoint.info,
+    };
+    snapshot.open(&room, &live).unwrap();
+    assert!(
+        crate::round::Snapshot {
+            tree: draft.object(Object::PublicTree).unwrap(),
+            ..snapshot
+        }
+        .open(&room, &live)
+        .is_err()
+    );
     assert!(
         phone
             .grant_restart_key(&transition, &live, &room, &ask, &recipient, &allowed)

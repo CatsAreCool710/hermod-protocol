@@ -365,6 +365,12 @@ An inclusion path proves the historical entry only.
 
 ### Restart grants
 
+Export the epoch-one tree from the staged OpenMLS commit. Use
+the same sealed GroupInfo as the accepted change. Protect this
+checkpoint with a separate key derived from the new room secret
+and authenticate the complete restart attempt. The verification
+key alone cannot open it. Never reuse the initial tree for replay.
+
 The host and Owner verify the exact local ownership assignment.
 Other reviewers follow the pinned signed roster through any handover
 before selecting the single current Owner key. Verify its signature

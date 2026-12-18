@@ -81,6 +81,55 @@ pub struct Proof {
     pub info: Vec<u8>,
     #[serde(with = "serde_with::As::<Vec<hermod_proto::B64>>")]
     pub pages: Vec<Vec<u8>>,
+    #[serde(with = "serde_with::As::<hermod_proto::B64>")]
+    first: Vec<u8>,
+}
+
+/// Only the room key can open this part of the starter's signed
+/// evidence. The evidence grant cannot reveal a joining export.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct First {
+    #[serde(with = "serde_with::As::<hermod_proto::B64>")]
+    pub(crate) tree: Vec<u8>,
+    #[serde(with = "serde_with::As::<hermod_proto::B64>")]
+    pub(crate) info: Vec<u8>,
+    pub(crate) installed: Proposer,
+}
+
+impl First {
+    fn key(room: &RoomKey) -> Zeroizing<[u8; 32]> {
+        derive(&room.to_bytes(), "hermod private restart checkpoint v1")
+    }
+
+    pub(super) fn seal(
+        room: &RoomKey,
+        attempt: &Attempt,
+        tree: Vec<u8>,
+        info: &[u8],
+        installed: Option<&Proposer>,
+    ) -> Result<Vec<u8>> {
+        ensure!(
+            room.private()
+                && attempt.base == 0
+                && attempt.operation == Operation::StartOver
+                && room.id() == attempt.group.room
+                && tree.len() <= hermod_proto::MAX_TREE
+                && info.len() <= hermod_proto::MAX_GROUP_MESSAGE,
+            "invalid restart checkpoint"
+        );
+        let data = Self {
+            tree,
+            info: info.to_vec(),
+            installed: installed.context("missing restart proposer")?.clone(),
+        };
+        let plain = Zeroizing::new(serde_json::to_vec(&data)?);
+        Ok(seal(
+            &Self::key(room),
+            &serde_json::to_vec(attempt)?,
+            &plain,
+        ))
+    }
 }
 
 fn scope(a: &Attempt, n: usize) -> Result<Vec<u8>> {
@@ -95,6 +144,34 @@ pub(crate) fn review_key(room: &RoomKey) -> Zeroizing<[u8; 32]> {
 }
 
 impl Proof {
+    pub(crate) fn first(&self, room: &RoomKey, start: &StartOver) -> Result<First> {
+        let a = &start.create.attempt;
+        ensure!(
+            room.private()
+                && a.operation == Operation::StartOver
+                && a.base == 0
+                && room.id() == a.group.room
+                && self.state.digest() == start.frozen,
+            "wrong restart checkpoint"
+        );
+        let plain = Zeroizing::new(open(
+            &First::key(room),
+            &serde_json::to_vec(a)?,
+            &self.first,
+        )?);
+        let first: First = serde_json::from_slice(&plain)?;
+        ensure!(
+            first.tree.len() <= hermod_proto::MAX_TREE
+                && start
+                    .create
+                    .objects
+                    .iter()
+                    .any(|m| m.object == Object::SealedInfo && m.matches(&first.info)),
+            "unrelated first export"
+        );
+        Ok(first)
+    }
+
     /// Use only after the enclosing starter request and manifests have
     /// been checked. Repeat Recovery::verify with the prior trusted head.
     pub fn open<'a>(
@@ -109,7 +186,13 @@ impl Proof {
                 && start.create.valid(),
             "wrong review room"
         );
-        Self::open_evidence(&review_key(room), start, pages)
+        let proof = Self::open_evidence(&review_key(room), start, pages)?;
+        if room.private() {
+            proof.first(room, start)?;
+        } else {
+            ensure!(proof.first.is_empty(), "unexpected private checkpoint");
+        }
+        Ok(proof)
     }
 
     pub(crate) fn open_evidence<'a>(
@@ -151,7 +234,7 @@ pub(super) struct Start<'a> {
     verified: Verified,
     room: &'a RoomKey,
     place: &'a Signed<Place>,
-    private: bool,
+    pub(super) private: bool,
 }
 impl Start<'_> {
     pub(super) fn anchor(&self) -> &Signed<Head> {
@@ -166,8 +249,9 @@ impl Start<'_> {
             },
         }
     }
-    pub(super) fn sealed(&self, attempt: &Attempt) -> Result<Vec<Bytes>> {
+    pub(super) fn sealed(&self, attempt: &Attempt, first: Vec<u8>) -> Result<Vec<Bytes>> {
         let data = Proof {
+            first,
             state: self.frozen.signed.clone(),
             tree: self.frozen.tree.to_vec(),
             info: self.frozen.sealed_info.to_vec(),

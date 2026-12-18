@@ -187,13 +187,12 @@ impl Build<'_> {
         &self,
         signer: &ed25519_dalek::SigningKey,
         ctx: &GroupContext,
-        mut objects: Vec<Bytes>,
+        objects: Vec<Bytes>,
         room: &RoomKey,
         guest_note: Option<&hermod_proto::JoinNote>,
     ) -> Result<Draft> {
         let attempt = &self.auth.attempt;
         let previous = if let Some(start) = self.restart {
-            objects.extend(start.sealed(attempt)?);
             Some((start.anchor(), start.frozen.anchor))
         } else {
             self.base.previous
@@ -381,6 +380,21 @@ impl Build<'_> {
             kind: Object::SealedInfo,
             data: room.wrap_info(stage.epoch().as_u64(), &info),
         });
+        if let Some(start) = self.restart {
+            // The published GroupInfo describes the staged tree. The
+            // initial tree above belongs to the deliberately empty epoch.
+            let first = if start.private {
+                let tree = stage
+                    .export_ratchet_tree(provider.crypto(), group.export_ratchet_tree())?
+                    .context("missing first restart tree")?
+                    .tls_serialize_detached()?;
+                let info = &objects.last().context("missing sealed export")?.data;
+                restart::First::seal(room, attempt, tree, info, self.base.installed)?
+            } else {
+                Vec::new()
+            };
+            objects.extend(start.sealed(attempt, first)?);
+        }
         self.finish(
             device_key,
             stage.group_context(),
