@@ -4,6 +4,8 @@ What changed in each release of the Hermod protocol, the wire protocol and end-t
 
 ## [0.1.0] Unreleased
 
+- Stage a private restart on both authenticated room bindings without opening the new room. Reconnecting requires a new staging signature.
+
 - Check both private restart grant senders by replay from the approved first head. Keep a candidate room key isolated until both checks pass.
 
 - Seal the first usable tree of a private restart with its matching GroupInfo inside the bounded verification bundle.

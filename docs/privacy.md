@@ -117,6 +117,12 @@ ends signing immediately. Neither key can decrypt content.
 
 ## Fresh groups
 
+A private starter sends the host the new room's auth key on the
+authenticated link. The server can check the id as it would on open.
+The link can associate this attempt with the previous room. Staging
+creates no subscription, follower or room. The auth key stays out of
+shared restart headers and grants.
+
 The host learns the identity of the starter, the covered admissions and
 which eligible devices ask for evidence or private access. Each request
 identifies its purpose. Keep the signed transition

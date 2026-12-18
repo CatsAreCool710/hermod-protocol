@@ -148,6 +148,13 @@ calls it a turn (`turn`), and its id a turn id.
 
 ## Groups
 
+For a private restart the same device authenticates the old and
+new room bindings and signs their challenges, the exact submission
+digest and the new room's auth key. The auth key checks the room
+id. It cannot open the sealed group or decrypt messages. A staging
+signature grants no access. Activation still needs verified coverage
+and the Owner's signature on the unchanged rules.
+
 There is one group per conversation, in the conversation's room (see
 [Rooms](privacy.md#rooms)): a channel, or two contacts who added each
 other. The room key protects current joining material, admission notes

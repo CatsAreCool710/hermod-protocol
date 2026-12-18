@@ -312,6 +312,89 @@ async fn private_restart(starter: &str, holder: &str) {
     assert_ne!(room, old_key);
     assert_eq!(phone.restart_room(draft.attempt()).unwrap(), room);
     assert!(!phone.is_ready(&room.id()));
+    {
+        use hermod_proto::{
+            binding::{Id, Pending},
+            wire::Request,
+        };
+        let t = phone.now();
+        let prior = phone.enroll(account, &hub.at.group).unwrap();
+        let next = phone.retained(draft.actor()).unwrap();
+        let bind = |key: &RoomKey, slot: &crate::membership::Enrollment| {
+            let pending = Pending::issue(
+                hub.channel.host.clone(),
+                hermod_proto::split_address(starter).1.unwrap().to_owned(),
+                account.clone(),
+                key.id(),
+                Id::fresh(),
+                t,
+            )
+            .unwrap();
+            let proof = slot
+                .proof(&phone, &hub.channel.host, pending.challenge(), &current)
+                .unwrap();
+            (pending.accept(proof.clone(), &current, t).unwrap(), proof)
+        };
+        let (old_session, from) = bind(&old_key, &prior);
+        let (destination, to) = bind(&room, &next);
+        let (reconnected, _) = bind(&old_key, &prior);
+        let (rebound, _) = bind(&room, &next);
+        assert!(phone.stage_restart(&to, &to, &draft).is_err());
+        assert!(phone.stage_restart(&to, &from, &draft).is_err());
+        let stage = phone.stage_restart(&from, &to, &draft).unwrap();
+        let wire = serde_json::to_vec(&stage).unwrap();
+        let Request::StageRestart {
+            previous: source,
+            signed,
+            mut mutation,
+        } = serde_json::from_slice(&wire).unwrap()
+        else {
+            unreachable!()
+        };
+        assert_eq!(source, old_session.binding().challenge.session);
+        let (scope, _, start) = signed
+            .staging(&old_session, &destination, &current, &mutation, t)
+            .unwrap();
+        assert_eq!(scope.auth().as_slice(), room.auth_key());
+        assert_eq!(&start.create.attempt, draft.attempt());
+        assert!(
+            signed
+                .staging(&reconnected, &destination, &current, &mutation, t)
+                .is_none()
+        );
+        assert!(
+            signed
+                .staging(&old_session, &rebound, &current, &mutation, t)
+                .is_none()
+        );
+        assert!(
+            signed
+                .staging(&old_session, &destination, &previous, &mutation, t)
+                .is_none()
+        );
+        assert!(
+            signed
+                .staging(
+                    &old_session,
+                    &destination,
+                    &current,
+                    &mutation,
+                    from.binding.challenge.expires
+                )
+                .is_none()
+        );
+        mutation.body.push(b' ');
+        mutation.signature = to
+            .binding
+            .authorize(&phone.device_key, &mutation.attempt, &mutation.body)
+            .unwrap();
+        assert!(mutation.verified(&destination, &current, t).is_some());
+        assert!(
+            signed
+                .staging(&old_session, &destination, &current, &mutation, t)
+                .is_none()
+        );
+    }
     assert_ne!(draft.attempt().group.group, hub.at.group.group);
     assert_eq!(
         draft.attempt().group.generation,

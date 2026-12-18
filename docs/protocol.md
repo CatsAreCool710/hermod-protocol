@@ -2027,6 +2027,17 @@ keeps the prior pins. This path never opens the retired room.
 
 ## Private restart delivery
 
+For a private attempt, authenticate a second session for the fresh
+destination. Send `StageRestart` on that session with the previous
+session selector, the signed mutation and a device signature binding
+both challenges, the mutation digest and the destination auth key.
+Both sessions must belong to the same device and live connection.
+Validate the frozen view, continuing place and exact upload manifests.
+Only these uploads and this submission may use the staging slot.
+Discard it on expiry, replacement of either binding or disconnect.
+Activation repeats the full checks including the Owner's approval.
+Never open the tentative room. A public restart keeps its existing id.
+
 For a private start, include a room-sealed checkpoint in the
 starter's signed evidence pages. It contains the staged epoch-one
 tree, the corresponding sealed GroupInfo and the installed proposer.

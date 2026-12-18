@@ -326,6 +326,13 @@ pub enum Request {
     RestartState {
         position: Position,
     },
+    /// Sent on the destination binding. Look up the previous binding
+    /// on this same device connection. Neither binding opens a room.
+    StageRestart {
+        previous: Id,
+        signed: Signed<crate::restart::staging::Stage>,
+        mutation: Mutation,
+    },
     RestartReview {
         position: Position,
     },

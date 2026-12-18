@@ -16,6 +16,7 @@ use std::collections::{HashMap, HashSet};
 pub mod approval;
 pub mod handshake;
 pub mod replay;
+pub mod staging;
 
 #[derive(derive_more::Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[debug("Device(<redacted>)")]

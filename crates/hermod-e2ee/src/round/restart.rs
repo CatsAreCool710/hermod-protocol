@@ -397,6 +397,35 @@ impl Device {
         Ok((room, draft))
     }
 
+    /// Stage a private draft on the authenticated link without opening
+    /// the new room. Rebinding after a disconnect needs a new signature.
+    pub fn stage_restart(
+        &mut self,
+        old: &hermod_proto::binding::Proof,
+        new: &hermod_proto::binding::Proof,
+        draft: &Draft,
+    ) -> Result<hermod_proto::wire::Request> {
+        use hermod_proto::{restart::staging::Stage, wire::Request};
+        let room = self.restart_room(draft.attempt())?;
+        ensure!(room.private(), "public restart uses its existing room");
+        let mutation = draft
+            .authorize(self, new)
+            .context("incorrect starter binding")?;
+        let scope = Stage::new(
+            &old.binding,
+            &new.binding,
+            &mutation,
+            room.auth_key().as_slice().try_into()?,
+        )
+        .context("inconsistent staging request")?;
+        let signed = Signed::sign(&scope, &self.device_key).context("invalid staging scope")?;
+        Ok(Request::StageRestart {
+            previous: old.binding.challenge.session,
+            signed,
+            mutation,
+        })
+    }
+
     pub fn restart_room(&mut self, attempt: &Attempt) -> Result<RoomKey> {
         let value = Zeroizing::new(
             block(get(&mut self.conn, &name(attempt)))?.context("no pending restart key")?,
