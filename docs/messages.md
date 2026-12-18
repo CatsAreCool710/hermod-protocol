@@ -168,11 +168,7 @@ How to read the tables:
 | `leave_channel` | `room` | Releases the channel membership. Send the signed departure for the occupied group place separately. |
 | `visibility` | `hidden` | Hides this connection from the others in its rooms, or shows it. |
 | `close` | `room` | Deletes a room of two contacts for both. |
-| `group` | `action` | [Contact confirmation](protocol.md#confirming-a-contact) uses `contact_identity` with an address, `confirm_contact` with the signed agreement and `contact_status` with the invitation digest. Answers are `contact_identity` with the account or `contact_confirmed` with the agreement and signed receipt. A `contact_ended` account notice carries both host and home proofs. |
-| `fetch` | `room`, optional `from_epoch` | Asks for the group's state. Answer: `state`. |
-| `tree` | `room`, `epoch`, `data` (bytes), optional `more` | A part of the sealed ratchet tree of the group that this connection's next `create` or `commit` for the room makes: epoch 0 for a `create`, the epoch after the commit's for a `commit`. Parts come in order, each at most 256 KiB (`TREE_PART`) and in all at most 4 MiB (`MAX_TREE`). Every part but the last has `more` true. There is no answer. A tree over the cap is dropped: its `commit` is still taken, and the room keeps no tree until a later one fits. |
-| `create` | `room`, `group_info` (bytes), `closable` | Starts the group of an open room at epoch 0. Its tree comes first, in `tree` requests. Answer: `accepted` or `rejected`. |
-| `commit` | `room`, `epoch`, `commit` (bytes), `group_info` (bytes) | A commit made in `epoch`. The tree of the epoch after it comes first, in `tree` requests. The answer is `accepted` or `rejected`. The others get `committed`. |
+| `group` | optional `session`, `action` | Select a bound device on this connection. The action's `kind` picks the request. Use `challenge` and `bind` to establish a session. Use `state`, `snapshot`, `replay` and `fetch` for verified reads. Send bounded `upload` parts, then `submit` a [signed mutation](protocol.md#checking-staged-commits). Recover the same attempt with `status`. [Contact confirmation](protocol.md#confirming-a-contact) uses `contact_identity` with an address, `confirm_contact` with the signed agreement and `contact_status` with the invitation digest. Answers are `contact_identity` with the account or `contact_confirmed` with the agreement and signed receipt. A `contact_ended` account notice carries both host and home proofs. |
 | `due_refused` | `room`, `id`, `reason` | This device will not carry out the due `id`. `reason` is a `DueRefusal`. There is no answer. |
 | `post` | `room`, optional `to`, `data` (bytes) | A sealed note for the room's other connections, or for connection `to`. They get `posted`. |
 | `talk_start` | `room`, `note` (bytes), `quality`, optional `admin` (bytes), optional `owner` (bytes) | Asks for the floor. `note` is the sealed talk note. `quality` is the voice quality the talk is sent at: the server refuses a quality above the highest that it or the channel's rules allow, at any packet length, and holds the talk's sound to what that quality sends. `admin` is a staff signature that takes the floor. `owner` is the hash of the token that deletes the recording. Answer: `talk_granted`, `busy` or `listen_only`. |
@@ -233,11 +229,7 @@ How to read the tables:
 | `joined` | `room`, `sub` | Another connection opened the room. |
 | `left` | `room`, `sub` | Another connection left the room. |
 | `closed` | `room` | The room was deleted, or does not exist any more. |
-| `state` | `room`, optional `epoch`, `commits`, optional `group_info` (bytes) | Answer to `fetch`. There is no `epoch` when the room has no group. Each commit is a `RoomCommit`. With a `group_info`, the group's tree follows in `tree` events. |
-| `tree` | `room`, `epoch`, `data` (bytes), optional `more` | A part of the sealed ratchet tree of the room's group at `epoch`, right after a `state` with a `group_info`. Parts come in order; every part but the last has `more` true. A room whose group has grown past `MAX_TREE` has no tree: one empty part, and no one can join. |
-| `accepted` | `room`, `epoch` | This connection's `create` or `commit` was taken. The group is now in `epoch`. |
-| `rejected` | `room`, `reason` | It was not taken, usually because another came first. Send `fetch` and try again. Every `create` or `commit` the server does not take gets one, whatever turned it away. |
-| `committed` | `room`, `epoch`, `commit` (bytes), optional `accept` | Another connection's commit was taken. |
+| `group` | `answer` | The answer's `event` selects the payload. Check the signed position before joining. Use `snapshot` and `part` for bounded downloads, `commit` for live changes and replay, and `status` for a specific attempt. A receipt applies only to that submission. |
 | `posted` | `room`, `from`, `data` (bytes) | A note that connection `from` posted. |
 | `talk_granted` | `room`, `stream` | This connection holds the floor. |
 | `busy` | `room`, `note` (bytes) | The floor is taken. `note` is the talker's sealed talk note. |
@@ -417,7 +409,7 @@ See [reports](protocol.md#reports) for what each field means.
 | `ListedChannel` | Each of `channels` in `channel_list` | `name`, optional `description`, `invite_only`, `requests`, `local`. |
 | `Listing` | `listing` in `channel_listed` | `name`, optional `description`. |
 | `JoinRequest` | Each of `waiting` in `join_requests` | `from`, `at`, `token`. |
-| `RoomCommit` | Each of `commits` in `state` | `epoch`, `commit` (bytes), optional `accept`. |
+| `RoomCommit` | `record` in the group answer `commit` | `commit` identifies the accepted change and its objects. `replay` identifies the evidence manifest. `sequence` orders the change. Verify the accompanying signed `head` and fetch the complete evidence before applying it. |
 | `Due` | `due` in `due` | `rules`, `devices` (`address`, `list`), `refresh` or `history` (`address`, `device`, `epoch`, `key`, `keep`). Rules and refresh are bare strings. |
 | `DueRefusal` | `reason` in `due_refused` | `bad_backing`, `not_in_group`, `too_old` or `not_yet`. |
 | `SignedChannelAction` | `action` in `kick`, `keep_guest` and `clear_listener` | `action` (a `ChannelAction`), `by` (the signer’s identity key), `signature` (bytes). At most 2 KiB. |

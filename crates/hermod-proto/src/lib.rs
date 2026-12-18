@@ -171,10 +171,9 @@ pub const MAX_NAME_CHARS: usize = 32;
 /// Largest GroupInfo or commit the server keeps, in bytes.
 pub const MAX_GROUP_MESSAGE: usize = 256 * 1024;
 
-/// Largest ratchet tree the server keeps, sealed, in bytes. A group's
-/// tree takes about 570 bytes for each member device, so this holds
-/// about 7,300 of them. The tree goes apart from the GroupInfo, in parts
-/// ([`RoomRequest::Tree`], [`RoomEvent::Tree`]).
+/// Maximum encoded public ratchet tree. Send parts under an
+/// authenticated group attempt or a single snapshot manifest
+/// ([`objects::Manifest`], [`objects::Part`]).
 pub const MAX_TREE: usize = 4 * 1024 * 1024;
 
 /// Largest part of a ratchet tree in one message, in bytes: as base64, a
@@ -1022,19 +1021,12 @@ impl TicketTerms {
 /// server that knows a ticket's hash and its record, as the channel's
 /// server does, cannot let anyone in with it.
 ///
-/// The channel's server takes a new member only with it
-/// ([`RoomRequest::Open`]), keeps it, and hands it to the channel's
-/// members: with the group changes the account's devices send
-/// ([`RoomEvent::Committed`], [`RoomCommit`]), for a guest
-/// ([`GuestInfo::accept`], [`guest::Link`]) and for a
-/// Listener ([`RoomEvent::Passes`]). A member's device acts on the
-/// account's own signature only, never on the server's word:
-///
-/// - it holds the account to listen-only;
-/// - it takes a guest out of the encrypted group when the pass is
-///   over;
-/// - it takes out a newcomer whose ticket no member made
-///   ([`JoinNote`]).
+/// The channel host checks this on admission ([`RoomRequest::Open`]).
+/// The joining device includes the acceptance and ticket record in
+/// the sealed [`JoinNote`]. Members check them against the admission
+/// before sending in that epoch. They also check guest and Listener
+/// terms ([`guest::Link`], [`RoomEvent::Passes`]). An expired guest
+/// or a refused join needs a backed removal from the host.
 #[derive(derive_more::Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct JoinAccept {
     /// The account's address, `name@domain`.
@@ -3759,52 +3751,6 @@ pub enum RoomRequest {
         #[debug("<redacted>")]
         room: String,
     },
-    /// Ask for the group's state: the commits since `from_epoch` if they are
-    /// all still kept, otherwise the GroupInfo to join with.
-    Fetch {
-        #[debug("<redacted>")]
-        room: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        from_epoch: Option<u64>,
-    },
-    /// A part of the sealed ratchet tree of the group that this
-    /// connection's next `Create` or `Commit` for the room makes: epoch 0
-    /// for a `Create`, the epoch after the commit's for a `Commit`. The
-    /// parts come in order, each at most [`TREE_PART`] bytes and in all
-    /// at most [`MAX_TREE`], and the last has `more` false. A `Create` or
-    /// `Commit` whose tree has not all come first is turned away. A tree
-    /// over the cap is dropped, but its `Commit` is taken, so a group
-    /// that has grown too large can still take people out; the room
-    /// keeps no tree until a later commit's fits.
-    Tree {
-        #[debug("<redacted>")]
-        room: String,
-        epoch: u64,
-        #[serde(with = "serde_with::As::<crate::B64>")]
-        data: Vec<u8>,
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        more: bool,
-    },
-    /// Start the group of an open room that has none yet, at epoch 0.
-    /// A `closable` room may be deleted by anyone in it (two contacts);
-    /// channels' rooms are not.
-    Create {
-        #[debug("<redacted>")]
-        room: String,
-        #[serde(with = "serde_with::As::<crate::B64>")]
-        group_info: Vec<u8>,
-        closable: bool,
-    },
-    /// A commit made in `epoch`, with the GroupInfo of the epoch after it.
-    Commit {
-        #[debug("<redacted>")]
-        room: String,
-        epoch: u64,
-        #[serde(with = "serde_with::As::<crate::B64>")]
-        commit: Vec<u8>,
-        #[serde(with = "serde_with::As::<crate::B64>")]
-        group_info: Vec<u8>,
-    },
     /// This device will not carry out the due `id` it was asked to
     /// ([`RoomEvent::Due`]), and why. The server asks another device.
     DueRefused {
@@ -4458,60 +4404,6 @@ pub enum RoomEvent {
         #[debug("<redacted>")]
         room: String,
     },
-    /// Answer to `Fetch`; `epoch` is `None` when the group does not exist.
-    /// With a GroupInfo, the group's ratchet tree follows, in `Tree`
-    /// events.
-    State {
-        #[debug("<redacted>")]
-        room: String,
-        epoch: Option<u64>,
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        commits: Vec<RoomCommit>,
-        #[serde(
-            default,
-            skip_serializing_if = "Option::is_none",
-            with = "serde_with::As::<Option<crate::B64>>"
-        )]
-        group_info: Option<Vec<u8>>,
-    },
-    /// A part of the sealed ratchet tree of the room's group at `epoch`,
-    /// right after a `State` with a GroupInfo. The parts come in order;
-    /// the last has `more` false. A room whose group has grown past
-    /// [`MAX_TREE`] has none: one empty part, and no one can join.
-    Tree {
-        #[debug("<redacted>")]
-        room: String,
-        epoch: u64,
-        #[serde(with = "serde_with::As::<crate::B64>")]
-        data: Vec<u8>,
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        more: bool,
-    },
-    /// Your `Create` or `Commit` was accepted: the group is now in `epoch`.
-    Accepted {
-        #[debug("<redacted>")]
-        room: String,
-        epoch: u64,
-    },
-    /// Your `Create` or `Commit` was turned away, usually because another
-    /// came first. Fetch and try again.
-    Rejected {
-        #[debug("<redacted>")]
-        room: String,
-        reason: String,
-    },
-    /// Someone else's commit was accepted. `accept` is what the account
-    /// whose device sent it signed when it joined the channel with a
-    /// join ticket, if it did ([`JoinAccept`], [`JoinNote`]).
-    Committed {
-        #[debug("<redacted>")]
-        room: String,
-        epoch: u64,
-        #[serde(with = "serde_with::As::<crate::B64>")]
-        commit: Vec<u8>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        accept: Option<JoinAccept>,
-    },
     /// A note posted in the room by connection `from`.
     Posted {
         #[debug("<redacted>")]
@@ -4736,17 +4628,6 @@ pub enum RoomEvent {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         request: Option<String>,
     },
-}
-
-/// One commit in [`RoomEvent::State`].
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct RoomCommit {
-    pub epoch: u64,
-    #[serde(with = "serde_with::As::<crate::B64>")]
-    pub commit: Vec<u8>,
-    /// As in [`RoomEvent::Committed`].
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub accept: Option<JoinAccept>,
 }
 
 /// Bytes as base64url without padding, in JSON; padding is accepted when
@@ -7312,38 +7193,36 @@ mod tests {
         assert_eq!(MOST_GUEST_SECONDS, 2_592_000);
     }
 
-    /// Dues, the requests that carry them out or refuse them, and the
-    /// portable staff actions in requests and events.
+    /// No unbound tree, change or acceptance can enter through the
+    /// room codec. All such operations use the typed group envelope.
+    #[test]
+    fn group_changes_need_the_group_envelope() {
+        for request in [
+            r#"{"type":"fetch","room":"r","from_epoch":2}"#,
+            r#"{"type":"tree","room":"r","epoch":5,"data":"_w","more":true}"#,
+            r#"{"type":"tree","room":"r","epoch":5,"data":"_w"}"#,
+            r#"{"type":"create","room":"r","group_info":"_w","closable":true}"#,
+            r#"{"type":"commit","room":"r","epoch":4,"commit":"_w","group_info":"_w"}"#,
+        ] {
+            let frame = format!(r#"{{"type":"room","request":{request}}}"#);
+            assert!(ClientMessage::from_json(&frame).is_err());
+        }
+        for event in [
+            r#"{"type":"state","room":"r","epoch":1,"group_info":"_w"}"#,
+            r#"{"type":"tree","room":"r","epoch":1,"data":"_w"}"#,
+            r#"{"type":"accepted","room":"r","epoch":1}"#,
+            r#"{"type":"rejected","room":"r","reason":"retry"}"#,
+            r#"{"type":"committed","room":"r","epoch":1,"commit":"_w"}"#,
+        ] {
+            let frame = format!(r#"{{"type":"room","event":{event}}}"#);
+            assert!(ServerMessage::from_json(&frame).is_err());
+        }
+    }
+
+    /// Non-removal dues, refusals and portable staff actions.
     #[test]
     fn dues_and_what_backs_them_are_written_as_documented() {
         let room = |request| ClientMessage::Room { request }.to_json();
-        assert_eq!(
-            room(RoomRequest::Commit {
-                room: "r".into(),
-                epoch: 4,
-                commit: vec![0xff],
-                group_info: vec![0xff],
-            }),
-            r#"{"type":"room","request":{"type":"commit","room":"r","epoch":4,"commit":"_w","group_info":"_w"}}"#
-        );
-        assert_eq!(
-            room(RoomRequest::Tree {
-                room: "r".into(),
-                epoch: 5,
-                data: vec![0xff],
-                more: true,
-            }),
-            r#"{"type":"room","request":{"type":"tree","room":"r","epoch":5,"data":"_w","more":true}}"#
-        );
-        assert_eq!(
-            room(RoomRequest::Tree {
-                room: "r".into(),
-                epoch: 5,
-                data: vec![0xff],
-                more: false,
-            }),
-            r#"{"type":"room","request":{"type":"tree","room":"r","epoch":5,"data":"_w"}}"#
-        );
         assert_eq!(
             room(RoomRequest::DueRefused {
                 room: "r".into(),
@@ -8458,38 +8337,10 @@ mod tests {
         assert_eq!(ServerMessage::from_json(&ready.to_json()).unwrap(), ready);
 
         let events = [
-            RoomEvent::State {
-                room: "r".into(),
-                epoch: None,
-                commits: vec![],
-                group_info: Some(vec![1, 2, 3]),
-            },
-            RoomEvent::State {
-                room: "r".into(),
-                epoch: Some(2),
-                commits: vec![RoomCommit {
-                    epoch: 1,
-                    commit: vec![9],
-                    accept: None,
-                }],
-                group_info: None,
-            },
             RoomEvent::TalkEnded {
                 room: "r".into(),
                 stream: 7,
                 reason: None,
-            },
-            RoomEvent::Tree {
-                room: "r".into(),
-                epoch: 2,
-                data: vec![1; TREE_PART],
-                more: true,
-            },
-            RoomEvent::Tree {
-                room: "r".into(),
-                epoch: 2,
-                data: vec![2],
-                more: false,
             },
             RoomEvent::Limits {
                 room: "r".into(),
@@ -8525,22 +8376,7 @@ mod tests {
             let msg = wrap(e);
             assert_eq!(ServerMessage::from_json(&msg.to_json()).unwrap(), msg);
         }
-        let bare = wrap(RoomEvent::State {
-            room: "r".into(),
-            epoch: Some(1),
-            commits: vec![],
-            group_info: None,
-        });
-        assert!(!bare.to_json().contains("group_info"));
-        // A whole part of a tree fits in a frame with room to spare.
-        let part = wrap(RoomEvent::Tree {
-            room: "r".repeat(64),
-            epoch: u64::MAX,
-            data: vec![0xff; TREE_PART],
-            more: true,
-        });
-        assert!(part.to_json().len() < MAX_FRAME / 2);
-        // So does a whole part of a history bundle, both ways.
+        // A full history part fits in a frame in either direction.
         let part = wrap(RoomEvent::HistoryBundle {
             room: "r".repeat(64),
             due: u64::MAX,

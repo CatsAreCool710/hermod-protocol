@@ -418,6 +418,47 @@ mod tests {
     }
 
     #[test]
+    fn a_full_tree_part_fits_in_both_room_frames() {
+        use crate::{ClientMessage, RoomEvent, RoomRequest, ServerMessage, wire};
+        let full = |transfer| {
+            let bytes = vec![0xff; TREE_PART];
+            let manifest = Manifest::describe(
+                attempt(Operation::Adopt),
+                transfer,
+                Object::PublicTree,
+                &bytes,
+            )
+            .unwrap();
+            Part {
+                manifest,
+                index: 0,
+                bytes,
+            }
+        };
+        let up = ClientMessage::Room {
+            request: RoomRequest::Group {
+                session: Some(Id::fresh()),
+                action: Box::new(wire::Request::Upload {
+                    part: full(Transfer::Submit),
+                }),
+            },
+        };
+        let down = ServerMessage::Room {
+            event: RoomEvent::Group {
+                answer: Box::new(wire::Event::Part {
+                    part: full(Transfer::Fetch {
+                        snapshot: Id::fresh(),
+                    }),
+                }),
+            },
+        };
+        assert!(up.to_json().len() < MAX_FRAME / 2);
+        assert!(down.to_json().len() < MAX_FRAME / 2);
+        assert_eq!(ClientMessage::from_json(&up.to_json()).unwrap(), up);
+        assert_eq!(ServerMessage::from_json(&down.to_json()).unwrap(), down);
+    }
+
+    #[test]
     fn a_maximum_tree_has_sixteen_bounded_parts_and_one_digest() {
         let a = attempt(Operation::Adopt);
         let bytes = vec![91; MAX_TREE];
