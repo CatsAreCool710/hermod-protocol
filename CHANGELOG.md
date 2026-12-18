@@ -4,6 +4,8 @@ What changed in each release of the Hermod protocol, the wire protocol and end-t
 
 ## [0.1.0] Unreleased
 
+- Check that a signed change of rules or device list cancels only the matching removal cause.
+
 - Keep the sealed admission of each occupied device for checking a missed removal after reopening the local store.
 
 - Replace a cancelled restart draft atomically after verifying a newer removal or ownership revision for the same previous head.

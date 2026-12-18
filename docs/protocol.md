@@ -1553,7 +1553,11 @@ The host signs `proposed::State` for one group, epoch, control and
 removal revision, installed generation and batch. Keep missing evidence
 explicit. Only a held batch with every required proof can go forward
 for verification. A cancellation must identify the affected cause and
-supply the later verifiable fact. Refusing a nomination leaves all
+supply the later verifiable fact. Compare it with the saved cause.
+Newer signed rules allowing that account can end a ban in the same
+channel creation. A newer signed list restoring that device can end
+a delisting. Neither cancels a signed departure. Check each overlapping
+cause separately. Refusing a nomination leaves all
 causes intact. Keep the exact signed source bytes for replay.
 
 Use `Authenticated` for the MLS authenticated data. Carry one complete

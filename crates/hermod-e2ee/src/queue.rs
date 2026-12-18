@@ -12,7 +12,7 @@ use hermod_mls::intake;
 use hermod_proto::{
     control::Origin,
     due::MOST_REMOVALS,
-    proposed::{Cancellation, Proposed, State, Target},
+    proposed::{Cancellation, Cause, Proposed, State, Superseding, Target},
     record::Signed,
 };
 use openmls::prelude::*;
@@ -51,6 +51,40 @@ pub(crate) fn current(conn: &mut SqliteConnection, base: &Base<'_>) -> Result<St
     Ok(state)
 }
 
+// The application verifies the later fact against its trusted authority.
+// Also compare it with the evidence we actually saved for this cause.
+// Deferred targets may have only an identifier in the earlier batch.
+fn consistent(old: &State, new: &State, target: &Target, cancel: &Cancellation) -> bool {
+    old.available
+        .iter()
+        .filter(|e| e.id == cancel.cause)
+        .all(|e| match (&e.source, &cancel.superseding) {
+            (_, Superseding::Revoked { .. }) => true,
+            (
+                Cause::Ban {
+                    authority: before, ..
+                },
+                Superseding::Rules { authority, .. },
+            ) => {
+                before.channel == authority.channel
+                    && before.private == authority.private
+                    && before.revision < authority.revision
+                    && authority.revision <= new.position.control_revision
+            }
+            (Cause::Delisted { list: before, .. }, Superseding::Devices { list }) => {
+                let p = &target.place;
+                let key = &p.account.identity;
+                e.source.covers_delisting(p, before)
+                    && before.open(key).zip(list.open(key)).is_some_and(|(a, b)| {
+                        a.version < b.version
+                            && a.address == b.address
+                            && b.has(&p.device, &p.device_key)
+                    })
+            }
+            _ => false,
+        })
+}
+
 fn supersedes(
     old: &State,
     new: &State,
@@ -85,6 +119,7 @@ fn supersedes(
             ensure!(
                 new.canceled.iter().any(|c| c.reference == target.reference
                     && c.cause == *id
+                    && consistent(old, new, target, c)
                     && verified(target, c)),
                 "unproved cancellation"
             );

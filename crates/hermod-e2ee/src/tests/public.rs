@@ -932,6 +932,37 @@ async fn a_nominee_and_talker_commit_the_same_set_and_late_answers_cannot_settle
         cause: later.target.cause,
         superseding: hermod_proto::proposed::Superseding::Devices { list },
     });
+    // A valid listing for Sam cannot withdraw Sam's signed departure,
+    // even with the correct cause and proposal reference.
+    let mut unrelated = state.clone();
+    let leaving = unrelated.proposals.pop().unwrap().target;
+    unrelated.available.clear();
+    unrelated.held = false;
+    let restored = accounts.secret(sam.address()).sign_device_list(
+        sam.address(),
+        4,
+        vec![hermod_proto::keys::DeviceEntry {
+            device: sam.id.clone(),
+            key: sam.device_key(),
+        }],
+    );
+    unrelated
+        .canceled
+        .push(hermod_proto::proposed::Cancellation {
+            reference: leaving.reference,
+            cause: leaving.cause,
+            superseding: hermod_proto::proposed::Superseding::Devices { list: restored },
+        });
+    assert!(unrelated.matches_roster(&hub.roster));
+    let err = bo
+        .synchronize(
+            &hub.base(),
+            &origin,
+            &Signed::sign(&unrelated, &issuer).unwrap(),
+            |_, _| true,
+        )
+        .unwrap_err();
+    assert_eq!(err.to_string(), "unproved cancellation");
     let current = Current {
         at: &hub.at,
         occupied: &hub.roster,
