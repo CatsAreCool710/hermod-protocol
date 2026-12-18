@@ -302,7 +302,7 @@ fn replay_checks_every_executed_change_before_advancing_the_private_pin() {
     use ed25519_dalek::Signer;
     use succession::{
         ConditionalTransfer, Countersignature, Joint,
-        replay::{Continuation, Executed, Review},
+        replay::{Claim, Continuation, Evidence, Executed, Grant, Review},
     };
     use transfer::{Carried, ContinueRoster};
     let room = crate::to_b64(&[7; 32]);
@@ -334,24 +334,107 @@ fn replay_checks_every_executed_change_before_advancing_the_private_pin() {
     let admins = prior.admins(None).unwrap();
     let pin = admins.pin.clone();
     let mut executed = vec![];
+    let mut saved = vec![];
+    let mut cancelled = vec![];
     let mut leaving = original;
     for (n, who) in [(2, "bo"), (3, "ana")] {
         let to = person(who, n);
+        let grant = Signed::sign(
+            &OwnerChange {
+                authority: authority.clone(),
+                assignment: leaving.clone(),
+                actor: leaving.owner.clone(),
+                operation: Id::fresh(),
+                change: Change::SuccessorOffer {
+                    candidate: to.clone(),
+                },
+            },
+            &key(n - 1),
+        )
+        .unwrap();
         let permit = ConditionalTransfer {
             from: leaving.clone(),
             to: to.clone(),
             authority: authority.clone(),
-            offer: Digest([n; 32]),
+            offer: grant.digest(),
             place: Digest([11; 32]),
         };
         let transfer = Signed::sign(&permit, &key(n - 1)).unwrap();
         authority.revision += 1;
+        let accept = Signed::sign(
+            &OwnerChange {
+                authority: authority.clone(),
+                assignment: leaving.clone(),
+                actor: to.clone(),
+                operation: Id::fresh(),
+                change: Change::SuccessorReply {
+                    offer: grant.digest(),
+                    answer: Reply::Accept,
+                },
+            },
+            &key(n),
+        )
+        .unwrap();
         let reply = Countersignature {
             transfer: transfer.digest(),
             accepted: authority.clone(),
-            reply: Digest([n + 8; 32]),
+            reply: accept.digest(),
         };
+        assert_eq!(
+            transfer.countersignature(
+                &Consent {
+                    offer: grant,
+                    reply: accept
+                },
+                &leaving,
+                &authority,
+                &to,
+                Digest([11; 32])
+            ),
+            Some(reply.clone())
+        );
         let acceptance = Signed::sign(&reply, &key(n)).unwrap();
+        authority.revision += 1;
+        saved.push(Evidence {
+            channel: authority.channel.clone(),
+            owner: leaving.owner.clone(),
+            member: to.clone(),
+            place: Digest([11; 32]),
+            since: 2,
+            standing: None,
+            grant: Grant::Unobserved,
+        });
+        for (actor, signer, change) in [
+            (
+                leaving.owner.clone(),
+                n - 1,
+                Change::SuccessorClear {
+                    offer: permit.offer,
+                },
+            ),
+            (
+                to.clone(),
+                n,
+                Change::SuccessorReply {
+                    offer: permit.offer,
+                    answer: Reply::Withdraw,
+                },
+            ),
+        ] {
+            let change = Signed::sign(
+                &OwnerChange {
+                    authority: authority.clone(),
+                    actor,
+                    assignment: leaving.clone(),
+                    operation: Id::fresh(),
+                    change,
+                },
+                &key(signer),
+            )
+            .unwrap();
+            cancelled.push((authority.clone(), change));
+        }
+        // A private change took this revision. Only a party may have its receipt.
         authority.revision += 1;
         let mut end = event(Standing::Closed, 1);
         end.account = leaving.owner.clone();
@@ -427,9 +510,53 @@ fn replay_checks_every_executed_change_before_advancing_the_private_pin() {
     };
     let bytes = serde_json::to_vec(&page).unwrap();
     let page: Continuation = serde_json::from_slice(&bytes).unwrap();
-    let verified = page
-        .verify(&check, |c| c.transfer.place == Digest([11; 32]))
-        .unwrap();
+    let local = |c: &Claim<'_>| saved.iter().find(|f| f.owner == c.closure.account).cloned();
+    // Neither grant was visible to the returning member. With both
+    // dispositions and the independent places, the chain is complete.
+    let verified = page.verify(&check, local).unwrap();
+    for (head, record) in &cancelled {
+        let mut found = false;
+        assert!(
+            page.verify(&check, |c| {
+                let mut evidence = local(c)?;
+                if c.cancelled(head, record) {
+                    found = true;
+                    evidence.grant = Grant::Ended;
+                }
+                Some(evidence)
+            })
+            .is_none()
+        );
+        assert!(found);
+    }
+    assert_eq!(
+        page.verify(&check, |c| Some(Evidence {
+            grant: Grant::Accepted(c.grant),
+            ..local(c)?
+        })),
+        Some(verified.clone())
+    );
+    for change in 0..7 {
+        assert!(
+            page.verify(&check, |c| {
+                let mut evidence = local(c)?;
+                if c.transfer.to == person("ana", 3) {
+                    match change {
+                        0 => evidence.grant = Grant::Accepted(Digest([45; 32])),
+                        1 => evidence.since = c.accepted.revision,
+                        2 => evidence.place = Digest([142; 32]),
+                        3 => evidence.channel.creation = Id::fresh(),
+                        4 => evidence.member.incarnation = Id::fresh(),
+                        5 => evidence.standing = Some(Digest([12; 32])),
+                        _ => return None,
+                    }
+                }
+                Some(evidence)
+            })
+            .is_none(),
+            "incorrect local evidence {change}"
+        );
+    }
     let succession::replay::Link::Owner { link } = &page.link else {
         panic!()
     };
@@ -500,7 +627,7 @@ fn replay_checks_every_executed_change_before_advancing_the_private_pin() {
             event: Signed::sign(&retired, &key(7)).unwrap(),
             renewal: renewal.clone(),
         };
-        let current = linked.verify(&check, |_| true).unwrap();
+        let current = linked.verify(&check, local).unwrap();
         assert_eq!(
             current.admins(None).unwrap().roster.admins[0].key,
             change.next
@@ -515,10 +642,10 @@ fn replay_checks_every_executed_change_before_advancing_the_private_pin() {
             event: Signed::sign(&retired, &key(7)).unwrap(),
             renewal,
         };
-        assert!(linked.verify(&check, |_| true).is_none());
+        assert!(linked.verify(&check, local).is_none());
     }
     assert!(
-        page.verify(&check, |c| c.transfer.to != person("bo", 2))
+        page.verify(&check, |c| local(c).filter(|e| e.member != person("bo", 2)))
             .is_none()
     );
     let mut wrong = pin.clone();
@@ -529,7 +656,7 @@ fn replay_checks_every_executed_change_before_advancing_the_private_pin() {
                 pin: &wrong,
                 ..check
             },
-            |_| true
+            local
         )
         .is_none()
     );
@@ -563,7 +690,7 @@ fn replay_checks_every_executed_change_before_advancing_the_private_pin() {
             _ => step.joint.acceptance = page.executed[1].joint.acceptance.clone(),
         }
         assert!(
-            bad.verify(&check, |_| true).is_none(),
+            bad.verify(&check, local).is_none(),
             "accepted alteration {change}"
         );
     }

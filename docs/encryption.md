@@ -19,6 +19,12 @@ check the host signature on the request and ciphertext digests.
 A lost reply needs a new recipient. Neither room nor history keys
 participate. Verify every signed link before using the new roster.
 
+The host selects the still-active grant at closure. A device
+matches both signatures to the exact grant, verifies the signed
+standing history and checks its own evidence of the continuing
+place. It refuses a known cancellation even when every signature
+on the delivered link is valid.
+
 A linked replacement requires both account keys to sign the same
 identity change. The previous key must also authorize that exact
 roster and the rules signed under the replacement key.

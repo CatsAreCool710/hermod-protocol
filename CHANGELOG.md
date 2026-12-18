@@ -4,6 +4,8 @@ What changed in each release of the Hermod protocol, the wire protocol and end-t
 
 ## [0.1.0] Unreleased
 
+- Limit reliance on the host at private succession to the last status of the signed grant. Require independent admission and standing evidence for every link.
+
 - Verify the first roster after private succession when the new Owner links a replacement identity or already has an accepted designation.
 
 - Recover executed private succession links through a device-bound sealed reply before asking for restart evidence.

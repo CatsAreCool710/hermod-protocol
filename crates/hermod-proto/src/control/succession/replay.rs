@@ -57,8 +57,78 @@ pub struct Review<'a> {
 pub struct Claim<'a> {
     pub transfer: &'a ConditionalTransfer,
     pub grant: Digest,
+    pub accepted: &'a Authority,
     pub closure: &'a AccountStanding,
     pub decision: &'a OwnershipDecision,
+}
+
+/// The last privately observed grant for this term at closure. A pending
+/// offer does not replace an acceptance. Retain cancellations, withdrawals
+/// and lapses even after a candidate returns.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Grant {
+    Unobserved,
+    Accepted(Digest),
+    Ended,
+}
+
+impl Claim<'_> {
+    /// Supply the saved head and the signed operation for an acknowledged
+    /// cancellation or withdrawal. A staged or refused operation is not a
+    /// receipt. An inconsistent ordering must also withhold the pin.
+    pub fn cancelled(&self, head: &Authority, change: &Signed<OwnerChange>) -> bool {
+        let from = &self.transfer.from;
+        let offer = self.transfer.offer;
+        head.private
+            && head.channel == self.accepted.channel
+            && (change
+                .decision(&from.owner, head, from)
+                .is_some_and(|body| body.change == Change::SuccessorClear { offer })
+                || change
+                    .decision(&self.transfer.to, head, from)
+                    .is_some_and(|body| {
+                        body.change
+                            == Change::SuccessorReply {
+                                offer,
+                                answer: Reply::Withdraw,
+                            }
+                    }))
+    }
+}
+
+/// Local evidence at this closure. Never deserialize these fields from a
+/// delivery. Resolve the non-guest admission independently, including its
+/// uninterrupted validity since the offer. Return None for gaps or conflicts.
+#[derive(Clone)]
+pub struct Evidence {
+    pub channel: Channel,
+    pub owner: Account,
+    pub member: Account,
+    pub place: Digest,
+    /// Revision at which this continuous place began.
+    pub since: u64,
+    /// Last signed standing record before closure, from a verified
+    /// sequence without an outstanding suspension. An isolated predecessor
+    /// cannot rule out a suspension hidden behind a later disable.
+    pub standing: Option<Digest>,
+    pub grant: Grant,
+}
+
+impl Evidence {
+    fn confirms(&self, claim: &Claim<'_>, prior: Option<Digest>) -> bool {
+        let transfer = claim.transfer;
+        self.channel == transfer.authority.channel
+            && self.owner == transfer.from.owner
+            && self.member == transfer.to
+            && self.place == transfer.place
+            && self.since <= transfer.authority.revision
+            && (self.standing == prior || (self.standing.is_none() && claim.closure.sequence == 2))
+            && match self.grant {
+                Grant::Unobserved => true,
+                Grant::Accepted(known) => known == claim.grant,
+                Grant::Ended => false,
+            }
+    }
 }
 
 impl<'a> Review<'a> {
@@ -141,7 +211,7 @@ impl Executed {
         state: &mut ChannelState,
         room: &str,
         review: &Review<'_>,
-        allowed: &mut impl FnMut(Claim<'_>) -> bool,
+        evidence: &mut impl FnMut(&Claim<'_>) -> Option<Evidence>,
     ) -> Option<Account> {
         let host = &review.channel.host;
         let admins = state.admins_at(Some(review.pin), host, true)?.roster.admins;
@@ -153,7 +223,19 @@ impl Executed {
         let grant = Consent::binding(transfer.offer, reply.reply);
         let (origin, event) = review.standing(&self.event)?;
         let previous = match &self.previous {
-            Some(s) => Some(review.standing(s)?.1),
+            Some(s) => {
+                let (issuer, old) = review.standing(s)?;
+                if old.sequence == 0
+                    || (old.sequence == 1
+                        && !matches!(
+                            s.advance(&issuer, &old.account, None, None, review.now),
+                            Progress::Next(_)
+                        ))
+                {
+                    return None;
+                }
+                Some(old)
+            }
             None => None,
         };
         let decision = self.decision.open(&origin.key.key)?;
@@ -199,13 +281,17 @@ impl Executed {
             },
             review.now,
         )?;
+        // Only the active status of this exact, countersigned grant may
+        // come from the disposition. All other inputs remain independent.
+        let claim = Claim {
+            transfer: &transfer,
+            grant,
+            accepted: &reply.accepted,
+            closure: &event,
+            decision: &decision,
+        };
         if closure.suspended
-            || !allowed(Claim {
-                transfer: &transfer,
-                grant,
-                closure: &event,
-                decision: &decision,
-            })
+            || !evidence(&claim)?.confirms(&claim, self.previous.as_ref().map(Signed::digest))
         {
             return None;
         }
@@ -232,7 +318,7 @@ impl Continuation {
     pub fn verify(
         &self,
         review: &Review<'_>,
-        mut allowed: impl FnMut(Claim<'_>) -> bool,
+        mut evidence: impl FnMut(&Claim<'_>) -> Option<Evidence>,
     ) -> Option<ChannelState> {
         if self.prior.inheritance.is_some()
             || self.prior.rosters.len() > MAX_ROSTERS
@@ -244,7 +330,7 @@ impl Continuation {
         let mut state = self.prior.clone();
         let mut incoming = None;
         for step in &self.executed {
-            incoming = Some(step.apply(&mut state, &self.room, review, &mut allowed)?);
+            incoming = Some(step.apply(&mut state, &self.room, review, &mut evidence)?);
         }
         let owner = incoming?;
         match &self.link {

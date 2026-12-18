@@ -203,6 +203,13 @@ can see the request, routing and reply sizes, but receives no
 plaintext succession history. Keep the authoritative links with
 the channel. Discard each short-lived delivery after verification.
 
+A member who was away relies on the signed disposition for the
+last private grant status. A dishonest host could hide a cancellation
+from someone who lacks its receipt if the former nominee signs
+the continuation. Both parties' original signatures are still
+required. Other offers and cancellations stay private. A conflicting
+local receipt stops replay.
+
 If the successor continued under a linked identity, this device
 also receives the signed retirement and the authorization for this
 channel. The private account review and other channels stay local.

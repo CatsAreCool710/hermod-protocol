@@ -6,7 +6,7 @@ use hermod_proto::{
     binding::{Binding, Channel, Group},
     control::succession::{
         delivery::{Delivery, Lookup},
-        replay::{Claim, Continuation, Review},
+        replay::{Claim, Continuation, Evidence, Review},
     },
     federation::ServerKey,
     moderation::{ChannelState, RosterPin},
@@ -72,7 +72,7 @@ impl Pending {
         binding: &Binding,
         answer: &Event,
         keys: &[ServerKey],
-        allowed: impl FnMut(Claim<'_>) -> bool,
+        evidence: impl FnMut(&Claim<'_>) -> Option<Evidence>,
     ) -> Option<ChannelState> {
         let now = device.now();
         let q = self.signed.lookup(binding, now)?;
@@ -105,7 +105,7 @@ impl Pending {
                 keys,
                 now,
             },
-            allowed,
+            evidence,
         )
     }
 }

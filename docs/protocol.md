@@ -1674,6 +1674,23 @@ span a term held by someone else. Request the next link from
 the resulting pin if needed. Missing, expired, revoked or conflicting
 evidence leaves the device waiting. Check the restart separately.
 
+For each executed private transfer the signed disposition decides
+only whether that exact grant was still active at closure. A member
+who never saw the designation may rely on that selection. Compare
+it with any saved acceptance and any acknowledged cancellation,
+withdrawal, lapse or supersession. A pending offer does not cancel
+the active grant. Refuse a conflicting receipt.
+
+Use the saved channel creation, account lifetimes and verified
+non-guest place at closure. The same place must have held since
+the offer. Leaving and returning cannot restore it. Check the role
+and its uninterrupted term from the pinned chain. Verify the ordered
+standing records separately. If the signed predecessor is itself
+later than the first event, match it to the last independently
+verified standing record with no active suspension. An intervening
+disable cannot lift a suspension. Wait on a gap or an unresolved
+restriction. Keep the old roster pin until every step verifies.
+
 An incoming Owner can sign the first roster while linking a new
 identity. In that case require the signed home retirement event,
 both identity signatures, the per-channel renewal and unchanged
