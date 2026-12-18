@@ -581,6 +581,8 @@ impl Signed<RestartKeyRequest> {
 #[serde(deny_unknown_fields)]
 pub struct RestartKeyGrant {
     pub request: Digest,
+    /// Signed head of the checked group at the moment of issue.
+    pub head: Digest,
     pub by: Admission,
     pub expires: i64,
     #[serde(with = "serde_with::As::<crate::B64>")]
@@ -601,6 +603,7 @@ impl Signed<RestartKeyGrant> {
     ) -> Option<RestartKeyGrant> {
         let g = self.open(&signer.device_key)?;
         (g.request == request.digest()
+            && g.head != Digest([0; 32])
             && request
                 .recipient(
                     &recipient.recipient,

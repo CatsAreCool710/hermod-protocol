@@ -255,6 +255,12 @@ temporary public key, the granting device and expiry. Expire pending
 delivery within seven days. The new room key goes only to the
 authorized device.
 
+The host can tell which signed head a grant sender used and which
+parts of the live handshake log the returning device needs. Send
+those parts sealed to the eligible device on its prior connection.
+The follower forwards ciphertext. Keep no extra transcript,
+membership certificate or content for this check.
+
 ## What staff can see
 
 Staff tools list hosted public channels only. An invite-only channel

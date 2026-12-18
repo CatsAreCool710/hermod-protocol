@@ -727,24 +727,38 @@ async fn private_restart(starter: &str, holder: &str) {
             .grant_restart_key(&transition, &live, &room, &ask, &recipient, &right)
             .is_err()
     );
+    use crate::grant::Responder;
+    let sender = Responder::listed(&grant.grant_locator().unwrap(), &latest).unwrap();
+    assert!(Responder::listed(&old_place, &latest).is_none());
+    let wrong = Responder::listed(&old_place, &previous).unwrap();
     assert!(
-        old.open_restart_key(&transition, &old_right, &ask, draft.actor(), &grant)
+        old.open_restart_key(&transition, &old_right, &ask, &sender, &grant)
             .is_err()
     );
     assert!(
         sibling
-            .open_restart_key(&transition, &allowed, &ask, &old_place, &grant)
+            .open_restart_key(&transition, &allowed, &ask, &wrong, &grant)
             .is_err()
     );
     assert_eq!(
         sibling
-            .open_restart_key(&transition, &allowed, &ask, draft.actor(), &grant)
+            .open_restart_key(&transition, &allowed, &ask, &sender, &grant)
+            .unwrap()
+            .from_saved(&transition, draft.restart_pages())
+            .unwrap()
+            .accept(
+                &sibling,
+                &transition,
+                &allowed,
+                draft.head().digest(),
+                |_| Some(latest.clone())
+            )
             .unwrap(),
         room
     );
     assert!(
         sibling
-            .open_restart_key(&transition, &allowed, &ask, draft.actor(), &grant)
+            .open_restart_key(&transition, &allowed, &ask, &sender, &grant)
             .is_err()
     );
     assert!(!sibling.is_ready(&room.id()));
@@ -811,27 +825,15 @@ async fn private_restart(starter: &str, holder: &str) {
     let answer = phone
         .grant_restart_key(&transition, &live, &room, &inspect, &who, &offline_right)
         .unwrap();
+    let early = Responder::listed(&answer.grant_locator().unwrap(), &latest_list).unwrap();
     assert!(
         offline
-            .open_restart_key(
-                &transition,
-                &offline_right,
-                &inspect,
-                draft.actor(),
-                &answer
-            )
+            .open_restart_key(&transition, &offline_right, &inspect, &early, &answer)
             .is_err()
     );
     assert!(
         offline
-            .open_restart_evidence(
-                &headers,
-                &offline_right,
-                &inspect,
-                draft.actor(),
-                &answer,
-                []
-            )
+            .open_restart_evidence(&headers, &offline_right, &inspect, &early, &answer, [])
             .is_err()
     );
     let recovered = offline
@@ -839,7 +841,7 @@ async fn private_restart(starter: &str, holder: &str) {
             &headers,
             &offline_right,
             &inspect,
-            draft.actor(),
+            &early,
             &answer,
             draft.restart_pages(),
         )
@@ -850,7 +852,7 @@ async fn private_restart(starter: &str, holder: &str) {
                 &headers,
                 &offline_right,
                 &inspect,
-                draft.actor(),
+                &early,
                 &answer,
                 draft.restart_pages()
             )
@@ -859,11 +861,11 @@ async fn private_restart(starter: &str, holder: &str) {
     assert!(!offline.is_ready(&room.id()));
     let earlier = Frozen {
         origin: &origin,
-        signed: &recovered.state,
+        signed: &recovered.proof.state,
         anchor,
-        tree: &recovered.tree,
-        sealed_info: &recovered.info,
-        pages: &recovered.pages,
+        tree: &recovered.proof.tree,
+        sealed_info: &recovered.proof.info,
+        pages: &recovered.proof.pages,
     };
     let checked = Recovery {
         old_room: &old_key,
@@ -892,24 +894,43 @@ async fn private_restart(starter: &str, holder: &str) {
                 &headers,
                 &offline_right,
                 &join,
-                draft.actor(),
+                &early,
                 &room_answer,
                 draft.restart_pages()
             )
             .is_err()
     );
+    let signer = room_answer.grant_locator().unwrap();
+    let tentative = offline
+        .open_restart_key(
+            &confirmed,
+            &offline_right,
+            &join,
+            &Responder::listed(&signer, &latest_list).unwrap(),
+            &room_answer,
+        )
+        .unwrap()
+        .from_inspection(&confirmed, &recovered)
+        .unwrap();
+    assert!(tentative.complete());
+    assert!(!offline.is_ready(&room.id()));
+    let mut senders = Vec::new();
     assert_eq!(
-        offline
-            .open_restart_key(
+        tentative
+            .accept(
+                &offline,
                 &confirmed,
                 &offline_right,
-                &join,
-                draft.actor(),
-                &room_answer
+                draft.head().digest(),
+                |by| {
+                    senders.push(by.clone());
+                    Some(latest_list.clone())
+                }
             )
             .unwrap(),
         room
     );
+    assert_eq!(senders, vec![signer.clone(), signer]);
     assert!(!offline.is_ready(&room.id()));
     let other = sibling.request_restart_key(&transition, &allowed).unwrap();
     assert_ne!(other, ask);
@@ -919,15 +940,205 @@ async fn private_restart(starter: &str, holder: &str) {
     sibling.test_now = Some(sibling.now() + GRANT_SECONDS + 1);
     assert!(
         sibling
-            .open_restart_key(&transition, &allowed, &other, draft.actor(), &another)
+            .open_restart_key(&transition, &allowed, &other, &sender, &another)
             .is_err()
     );
     sibling.test_now = None;
     assert!(
         sibling
-            .open_restart_key(&transition, &allowed, &other, draft.actor(), &another)
+            .open_restart_key(&transition, &allowed, &other, &sender, &another)
             .is_err()
     );
+    // A phone which joined after activation supplies the room key
+    // while the starter is offline. The evidence signer was the starter.
+    // No sender admission is supplied by the receiving fixture.
+    use hermod_proto::{
+        proposed::ReplayEvidence,
+        restart::handshake::{Delivery, Handshake},
+        wire::{Event, Request},
+    };
+    let slot = sibling.enroll(account, &accepted.current.group).unwrap();
+    let note = hermod_proto::JoinNote {
+        ticket: Some(issued.clone()),
+        accept: Some(secret.sign_join_accept(&old_key.id(), starter, &ticket, 0, false, 2)),
+    }
+    .to_bytes();
+    let joined = sibling
+        .join_group(
+            &room,
+            &live,
+            &slot,
+            crate::round::Join {
+                snapshot: crate::round::Snapshot {
+                    tree: &checkpoint.tree,
+                    info: &checkpoint.info,
+                },
+                note: &note,
+                origin: &origin,
+                state: &Signed::sign(&clean, &server).unwrap(),
+            },
+        )
+        .unwrap();
+    let next = Position {
+        epoch: 2,
+        revision: live.at.revision + 1,
+        ..live.at.clone()
+    };
+    let joined_head = joined.head().open(&joined.actor().device_key).unwrap();
+    let new = Base {
+        at: &next,
+        occupied: &[draft.actor().clone(), joined.actor().clone()],
+        previous: Some((joined.head(), &joined_head)),
+        ..live
+    };
+    assert!(
+        sibling
+            .settle(&Status {
+                attempt: joined.attempt().clone(),
+                submission: joined.submission(),
+                current: next.clone(),
+                outcome: Outcome::Accepted,
+                winner: Some(joined.attempt().attempt)
+            })
+            .unwrap()
+    );
+    let (_, _, clean) = announcement(&new);
+    sibling
+        .synchronize(
+            &new,
+            &origin,
+            &Signed::sign(&clean, &server).unwrap(),
+            |_, _| false,
+        )
+        .unwrap();
+    assert_eq!(
+        sibling
+            .review(&new, true, |_| AdmissionReview::Authorized(&latest_list))
+            .unwrap(),
+        Gate::Released
+    );
+    let enrollment = offline.enroll(account, &hub.at.group).unwrap();
+    let home = hermod_proto::split_address(starter).1.unwrap();
+    let challenge = hermod_proto::binding::Pending::issue(
+        hub.channel.host.clone(),
+        home.into(),
+        account.clone(),
+        hub.at.group.room.clone(),
+        Id::fresh(),
+        offline.now(),
+    )
+    .unwrap();
+    if home != hub.channel.host {
+        assert!(
+            enrollment
+                .proof(&offline, home, challenge.challenge(), &latest_list)
+                .is_err()
+        );
+    }
+    let bound = enrollment
+        .proof(
+            &offline,
+            &hub.channel.host,
+            challenge.challenge(),
+            &latest_list,
+        )
+        .unwrap()
+        .binding;
+    let item = Handshake {
+        head: joined.head().clone(),
+        evidence: ReplayEvidence {
+            actor: joined.actor().clone(),
+            installed: Some(hub.key.clone()),
+            successor: None,
+            proposals: vec![],
+            rosters: vec![],
+        },
+        commit: joined.object(Object::Commit).unwrap().to_vec(),
+        sealed_join: Some(joined.object(Object::SealedJoin).unwrap().to_vec()),
+    };
+    let bytes = serde_json::to_vec(&item).unwrap();
+    for mode in 0..5 {
+        let ask = offline
+            .request_restart_key(&confirmed, &offline_right)
+            .unwrap();
+        let answer = sibling
+            .grant_restart_key(&confirmed, &new, &room, &ask, &who, &offline_right)
+            .unwrap();
+        let by = answer.grant_locator().unwrap();
+        let mut replay = offline
+            .open_restart_key(
+                &confirmed,
+                &offline_right,
+                &ask,
+                &Responder::listed(&by, &latest_list).unwrap(),
+                &answer,
+            )
+            .unwrap()
+            .from_inspection(&confirmed, &recovered)
+            .unwrap();
+        assert!(!replay.complete());
+        let final_head = joined.head().digest();
+        if mode == 0 {
+            assert!(
+                replay
+                    .accept(&offline, &confirmed, &offline_right, final_head, |_| Some(
+                        latest_list.clone()
+                    ))
+                    .is_err()
+            );
+            continue;
+        }
+        let mut reviewed = false;
+        while !replay.complete() {
+            let pending = replay.request(&offline, &bound).unwrap();
+            let Request::RetiredHandshake { request } = pending.request() else {
+                unreachable!()
+            };
+            let lookup = request.lookup(&bound, offline.now()).unwrap();
+            let cursor = lookup.grant.unwrap();
+            assert_eq!(cursor.after, 1);
+            assert_eq!(cursor.grant, answer.digest());
+            assert_eq!(lookup.previous, draft.head().digest());
+            let ciphertext =
+                hermod_mls::handshake::deliver(&request, &bound, offline.now(), &bytes).unwrap();
+            let delivery = Signed::sign(&Delivery::new(&request, &ciphertext), &server).unwrap();
+            replay = replay
+                .receive(
+                    &offline,
+                    &bound,
+                    std::slice::from_ref(&key),
+                    pending,
+                    &Event::RetiredHandshake {
+                        delivery,
+                        ciphertext,
+                    },
+                    |_, side, opened| {
+                        reviewed = opened == Some(note.as_slice()) && side.actor == by;
+                        reviewed
+                    },
+                )
+                .unwrap();
+        }
+        assert!(reviewed);
+        assert!(!offline.is_ready(&room.id()));
+        let destination = if mode == 1 {
+            draft.head().digest()
+        } else {
+            final_head
+        };
+        let result = replay.accept(&offline, &confirmed, &offline_right, destination, |p| {
+            if (mode == 2 && p == draft.actor()) || (mode == 3 && p == &by) {
+                None
+            } else {
+                Some(latest_list.clone())
+            }
+        });
+        if mode == 4 {
+            assert_eq!(result.unwrap(), room)
+        } else {
+            assert!(result.is_err())
+        }
+    }
     phone.restart_saved(draft.attempt()).unwrap();
     assert!(phone.restart_room(draft.attempt()).is_err());
 }

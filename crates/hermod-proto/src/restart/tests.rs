@@ -235,11 +235,19 @@ fn grants_expire_with_their_request_and_bind_the_new_group_and_recipient() {
     );
     let grant = RestartKeyGrant {
         request: signed.digest(),
+        head: digest(8),
         by: leaf(2),
         expires: request.expires,
         sealed_key: vec![4; 80],
     };
     let reply = Signed::sign(&grant, &key(2)).unwrap();
+    assert_eq!(reply.grant_locator(), Some(leaf(2)));
+    assert!(
+        Signed::sign(&grant, &key(3))
+            .unwrap()
+            .grant_locator()
+            .is_none()
+    );
     assert_eq!(reply.grant(&leaf(2), &signed, &request, 11), Some(grant));
     assert!(reply.grant(&leaf(3), &signed, &request, 11).is_none());
     let mut changed = request.clone();

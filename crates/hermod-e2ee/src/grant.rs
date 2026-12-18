@@ -29,6 +29,21 @@ use openmls::prelude::{
 };
 use zeroize::Zeroizing;
 
+mod isolated;
+pub use isolated::{Candidate, Inspection, Review};
+
+/// Check the device against the latest list for its independently
+/// pinned identity. This does not certify any place in the group.
+pub struct Responder(Admission);
+
+impl Responder {
+    pub fn listed(by: &Admission, list: &hermod_proto::keys::SignedDeviceList) -> Option<Self> {
+        let known = list.open(&by.account.identity)?;
+        (known.address == by.account.address && known.has(&by.device, &by.device_key))
+            .then(|| Self(by.clone()))
+    }
+}
+
 /// The caller also verifies the new epoch and its successors against
 /// public state, and checks current access on each use of this record.
 pub struct Transition<'a> {
@@ -334,6 +349,7 @@ impl Device {
             .map_err(|_| anyhow!("restart key sealing failed"))?;
         let grant = RestartKeyGrant {
             request: request.digest(),
+            head: base.previous.context("missing grant head")?.0.digest(),
             by: by.clone(),
             expires: r.expires,
             sealed_key: sealed.tls_serialize_detached()?,
@@ -341,25 +357,25 @@ impl Device {
         Signed::sign(&grant, &self.device_key).context("grant too large")
     }
 
-    /// The sender must be independently authenticated in the current
-    /// group. Consuming a grant never opens a device's admission gate.
+    /// The signer identifies a candidate. Only the disposable replay
+    /// can establish that this device actually occupies the claimed leaf.
     pub fn open_restart_key(
         &mut self,
         transition: &Transition<'_>,
         right: &Right<'_>,
         request: &Signed<RestartKeyRequest>,
-        signer: &Admission,
+        signer: &Responder,
         grant: &Signed<RestartKeyGrant>,
-    ) -> Result<RoomKey> {
+    ) -> Result<Candidate> {
         self.expire_restart_keys()?;
         let now = self.now();
         let r = transition.recipient(request, &self.recipient(right)?, right, now)?;
         ensure!(r.purpose == Purpose::Room, "wrong grant purpose");
-        let key = self.open_key(&r, request, signer, grant)?;
+        let (key, body) = self.open_key(&r, request, signer, grant)?;
         let room = RoomKey::from_bytes(*key);
         ensure!(room.id() == r.group.room, "wrong granted key");
         self.cancel_restart_key(request.digest())?;
-        Ok(room)
+        Ok(Candidate::new(room, r, body, grant.digest()))
     }
 
     /// This path returns the old evidence only. Run Recovery::verify
@@ -369,10 +385,10 @@ impl Device {
         checkpoint: &Checkpoint<'_>,
         right: &Right<'_>,
         request: &Signed<RestartKeyRequest>,
-        signer: &Admission,
+        signer: &Responder,
         grant: &Signed<RestartKeyGrant>,
         pages: impl IntoIterator<Item = &'a [u8]>,
-    ) -> Result<Proof> {
+    ) -> Result<Inspection> {
         self.expire_restart_keys()?;
         let now = self.now();
         let recipient = self.recipient(right)?;
@@ -392,22 +408,22 @@ impl Device {
             .request
             .open(&checkpoint.review.starter.key)
             .context("invalid restart request")?;
-        let key = self.open_key(&r, request, signer, grant)?;
+        let (key, body) = self.open_key(&r, request, signer, grant)?;
         let proof = Proof::open_evidence(&key, &start, pages)?;
         self.cancel_restart_key(request.digest())?;
-        Ok(proof)
+        Ok(Inspection::new(proof, r, body))
     }
 
     fn open_key(
         &mut self,
         r: &RestartKeyRequest,
         request: &Signed<RestartKeyRequest>,
-        signer: &Admission,
+        signer: &Responder,
         grant: &Signed<RestartKeyGrant>,
-    ) -> Result<Zeroizing<[u8; 32]>> {
+    ) -> Result<(Zeroizing<[u8; 32]>, RestartKeyGrant)> {
         let now = self.now();
         let g = grant
-            .grant(signer, request, r, now)
+            .grant(&signer.0, request, r, now)
             .context("invalid private grant")?;
         let secret: Vec<u8> = block(
             sqlx::query_scalar(
@@ -420,13 +436,13 @@ impl Device {
         )?
         .context("missing recipient key")?;
         let secret = Zeroizing::new(secret);
-        let cipher = HpkeCiphertext::tls_deserialize_exact(g.sealed_key)?;
+        let cipher = HpkeCiphertext::tls_deserialize_exact(&g.sealed_key)?;
         let key = Zeroizing::new(
             self.crypto
                 .hpke_open(hpke(), &cipher, &secret, &scope(request, r.purpose), &[])
                 .map_err(|_| anyhow!("grant does not open"))?,
         );
-        Ok(Zeroizing::new(key.as_slice().try_into()?))
+        Ok((Zeroizing::new(key.as_slice().try_into()?), g))
     }
 
     pub fn cancel_restart_key(&mut self, request: Digest) -> Result<()> {

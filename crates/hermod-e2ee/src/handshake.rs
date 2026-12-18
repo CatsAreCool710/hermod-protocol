@@ -10,7 +10,7 @@ use anyhow::{Context, Result, anyhow, bail, ensure};
 use hermod_mls::{intake, observer::head, policy::View};
 use hermod_proto::{
     TREE_PART,
-    binding::{Admission, Binding, Operation},
+    binding::{Admission, Binding, Group, Operation},
     federation::ServerKey,
     keylog::Proposer,
     objects::REPLAY_COMMITS,
@@ -18,7 +18,7 @@ use hermod_proto::{
     record::{Digest, Signed},
     restart::{
         AdmissionProof, Head, Restarted,
-        handshake::{self, Chunk, Delivery, Handshake, Lookup, MAX_SEALED},
+        handshake::{self, Chunk, Delivery, GrantCursor, Handshake, Lookup, MAX_SEALED},
     },
     wire::{Event, Request},
 };
@@ -69,6 +69,7 @@ pub struct Replay {
     tmp: OpenMlsRustCrypto,
     public: PublicGroup,
     receipt: Digest,
+    grant: Option<(Group, Digest)>,
     last: Digest,
     old: Head,
     signed: Signed<Head>,
@@ -100,8 +101,6 @@ impl Replay {
         keys: &[ServerKey],
         now: i64,
     ) -> Result<Self> {
-        let (signed, old) = base.previous.context("missing saved head")?;
-        let installed = base.installed.context("missing saved key")?;
         let restart = keys
             .iter()
             .find_map(|k| {
@@ -123,11 +122,32 @@ impl Replay {
                 && next.control_revision >= base.at.control_revision,
             "wrong restart receipt"
         );
+        Self::new(
+            room,
+            base,
+            snapshot,
+            receipt.digest(),
+            restart.previous,
+            None,
+        )
+    }
+
+    pub(crate) fn new(
+        room: &RoomKey,
+        base: &Base<'_>,
+        snapshot: Snapshot<'_>,
+        receipt: Digest,
+        last: Digest,
+        grant: Option<(Group, Digest)>,
+    ) -> Result<Self> {
+        let (signed, old) = base.previous.context("missing saved head")?;
+        let installed = base.installed.context("missing saved key")?;
         Ok(Self {
             tmp: Default::default(),
             public: snapshot.open(room, base)?,
-            receipt: receipt.digest(),
-            last: restart.previous,
+            receipt,
+            last,
+            grant,
             old: old.clone(),
             signed: signed.clone(),
             position: base.at.clone(),
@@ -152,6 +172,19 @@ impl Replay {
         }
     }
 
+    fn cursor(&self) -> (&Group, Option<GrantCursor>) {
+        match &self.grant {
+            None => (&self.position.group, None),
+            Some((old, grant)) => (
+                old,
+                Some(GrantCursor {
+                    grant: *grant,
+                    after: self.position.epoch,
+                }),
+            ),
+        }
+    }
+
     pub fn request(&self, device: &Device, binding: &Binding) -> Result<Pending> {
         ensure!(
             !self.complete() && self.changes < REPLAY_COMMITS - 1,
@@ -162,9 +195,11 @@ impl Replay {
             .crypto
             .derive_hpke_keypair(hpke(), seed.as_slice())
             .map_err(|_| anyhow!("handshake key generation failed"))?;
+        let (group, grant) = self.cursor();
         let ask = Lookup {
             channel: self.old.channel.clone(),
-            group: self.position.group.clone(),
+            group: group.clone(),
+            grant,
             receipt: self.receipt,
             previous: self.signed.digest(),
             index: (self.bytes.len() / TREE_PART).try_into()?,
@@ -208,7 +243,7 @@ impl Replay {
         ensure!(
             room.id() == self.position.group.room
                 && q.channel == self.old.channel
-                && q.group == self.position.group
+                && (&q.group, q.grant) == self.cursor()
                 && q.receipt == self.receipt
                 && q.previous == self.signed.digest()
                 && usize::from(q.index) * TREE_PART == self.bytes.len()
@@ -251,14 +286,20 @@ impl Replay {
                 Chunk::digest(&self.bytes) == chunk.digest,
                 "conflicting retired handshake"
             );
-            let (_, key) = room.handshake_keys(device, self.last)?;
-            let plain = open(
-                device,
-                &key,
-                &handshake::info(self.receipt, q.previous),
-                &self.bytes,
-            )?;
-            let change: Handshake = serde_json::from_slice(&plain)?;
+            let change: Handshake = if self.grant.is_some() {
+                // Already sealed to this recipient's fresh HPKE key.
+                // Live records need no extra retired copy.
+                serde_json::from_slice(&self.bytes)?
+            } else {
+                let (_, key) = room.handshake_keys(device, self.last)?;
+                let plain = open(
+                    device,
+                    &key,
+                    &handshake::info(self.receipt, q.previous),
+                    &self.bytes,
+                )?;
+                serde_json::from_slice(&plain)?
+            };
             self.apply(room, change, review)?;
             self.bytes.clear();
             self.expected = None;

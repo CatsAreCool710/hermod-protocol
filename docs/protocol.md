@@ -2053,6 +2053,20 @@ before replying. Repeat the access checks on delivery. Cancellation,
 use and expiry retire the private half. Neither the request nor the
 grant admits a device.
 
+Each grant signs the exact current group head and the sender's
+admission. Use the signed sender as a locator only. Verify its
+account key and latest signed device list. Open the evidence
+reply in isolation. Verify all predecessor evidence before the
+separate room request. Bind each reply to its own challenge.
+
+Use the previous authenticated connection to request new changes
+with a grant cursor on the handshake lookup. Bind the exact room
+grant digest, epoch, preceding signed head, receipt, prior group,
+challenge, page and fresh HPKE recipient. Without this cursor the
+lookup reads only the retired predecessor. Recheck entitlement
+and the live grant at every part. Stop on a changed head.
+Never serve a clear initial export or extend the replay window.
+
 ## Late audio
 
 A device settling its own member change keeps the same bounded

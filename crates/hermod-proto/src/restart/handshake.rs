@@ -1,5 +1,5 @@
 //! A returning member can be behind the head that authorized a restart.
-//! Only old handshakes can bridge that gap. No snapshots, application
+//! A grant reviewer also needs the new chain after epoch one. No snapshots, application
 //! traffic, initial exports or history grants are accepted here.
 use super::*;
 use crate::{
@@ -75,11 +75,21 @@ pub struct Lookup {
     pub group: Group,
     pub receipt: Digest,
     pub previous: Digest,
+    /// Absent when reading the predecessor. A grant lookup stays on
+    /// the old binding and selects the next change in the new group.
+    pub grant: Option<GrantCursor>,
     pub index: u8,
     pub nonce: Id,
     pub session: Id,
     pub issued: i64,
     pub hpke: [u8; 32],
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GrantCursor {
+    pub grant: Digest,
+    pub after: u64,
 }
 impl Sealed for Lookup {}
 impl Statement for Lookup {
@@ -93,6 +103,11 @@ impl Signed<Lookup> {
         (q.channel.host == b.hub
             && q.group.room == b.room
             && q.group.valid()
+            && q.grant.is_none_or(|cursor| {
+                cursor.after > 0
+                    && cursor.after < REPLAY_COMMITS as u64
+                    && cursor.grant != Digest([0; 32])
+            })
             && usize::from(q.index) < MAX_PARTS
             && q.session == b.session
             && q.nonce == b.nonce

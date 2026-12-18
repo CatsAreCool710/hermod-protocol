@@ -43,6 +43,18 @@ pub struct Signed<T> {
     statement: PhantomData<T>,
 }
 
+impl Signed<crate::restart::RestartKeyGrant> {
+    /// Untrusted locator for fetching the sender's signed device list.
+    /// Never create an admission from this. Check the grant signature
+    /// and find the exact admission in independently verified MLS state.
+    pub fn grant_locator(&self) -> Option<crate::binding::Admission> {
+        use crate::restart::RestartKeyGrant;
+        (self.bytes.len() <= RestartKeyGrant::LIMIT).then_some(())?;
+        let hint: RestartKeyGrant = serde_json::from_slice(&self.bytes).ok()?;
+        self.open(&hint.by.device_key).map(|g| g.by)
+    }
+}
+
 impl<T: Statement> Signed<T> {
     pub fn sign(statement: &T, key: &SigningKey) -> Option<Self> {
         let bytes = serde_json::to_vec(statement).ok()?;

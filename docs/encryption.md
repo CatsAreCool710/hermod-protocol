@@ -371,6 +371,16 @@ checkpoint with a separate key derived from the new room secret
 and authenticate the complete restart attempt. The verification
 key alone cannot open it. Never reuse the initial tree for replay.
 
+Open the proposed key inside a disposable verifier. Start an
+OpenMLS public group from the checked first head. Authenticate
+each change through the room grant's signing head, including the
+original admission notes and removal backing. Match each grant
+sender to the exact occupied admission at signing and on delivery.
+Recheck current signed device lists and exclusions, even if both
+replies came from one device. Drop the candidate on error, expiry
+or interruption. Only the completed check releases the key for
+a normal self-join. The admission wait remains in force.
+
 The host and Owner verify the exact local ownership assignment.
 Other reviewers follow the pinned signed roster through any handover
 before selecting the single current Owner key. Verify its signature
