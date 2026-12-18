@@ -818,8 +818,9 @@ impl Device {
                 group.epoch().as_u64() == status.current.epoch,
                 "tentative epoch mismatch"
             );
-            if draft.attempt().operation == Operation::Join {
-                joining::accept(&mut tx, &draft, &group, now)?;
+            let joined = draft.attempt().operation == Operation::Join;
+            if joined {
+                joining::accept(&mut tx, &draft, &group)?;
             }
             if let Some(old) = current_group_id(&mut tx, room)
                 && old != id
@@ -842,6 +843,11 @@ impl Device {
                 .roster
                 .save(&mut tx, &group, &status.current, &draft.head, &accepted)?;
             note_places(&mut tx, &group, now);
+            if joined {
+                // Record our own admission after the baseline. Otherwise
+                // every earlier occupant looks like a witnessed join.
+                arrival(&mut tx, &group, &draft.actor, now)?;
+            }
         } else {
             match draft.attempt().operation {
                 Operation::Join => {

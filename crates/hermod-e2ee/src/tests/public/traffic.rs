@@ -2086,6 +2086,21 @@ async fn a_device_that_renews_its_keys_is_not_idle() {
     let mut lee = accounts.device("lee@example.org").await;
     join(&mut server, &mut lee);
     assert!(lee.quiet_members(&room(), 30).is_empty());
+    for leaf in 0..3 {
+        let prior = lee.observation(&room(), leaf).unwrap();
+        assert!(!prior.saw_change);
+        assert_eq!(prior.admitted, None);
+    }
+    let own = lee.observation(&room(), 3).unwrap();
+    assert!(own.saw_change);
+    assert_eq!(own.admitted, lee.epoch(&room()));
+    server.catch_up(&mut bo);
+    renewed(&mut server, &mut bo);
+    server.catch_up(&mut lee);
+    let changed = lee.observation(&room(), 1).unwrap();
+    assert!(changed.saw_change);
+    assert_eq!(changed.admitted, None);
+    assert!(!lee.observation(&room(), 2).unwrap().saw_change);
 }
 
 #[tokio::test(flavor = "multi_thread")]

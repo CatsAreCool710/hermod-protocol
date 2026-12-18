@@ -4,6 +4,8 @@ What changed in each release of the Hermod protocol, the wire protocol and end-t
 
 ## [0.1.0] Unreleased
 
+- Distinguish the leaves already present at self-join from admissions and renewals observed by the joining device.
+
 - Measure both idle observations over the full policy interval ending when the host signed, even when the two devices learned of a change at different times.
 
 - Check that a signed change of rules or device list cancels only the matching removal cause.

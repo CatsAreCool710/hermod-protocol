@@ -569,7 +569,9 @@ the relevant facts.
   observed interval of unchanged keys (30 to 365 days). Both records
   must cover all those days up to the signed observation time. A
   member may have learned of the last change later than the host.
-  Waiting to replay the record cannot fill a gap. Unknowns wait.
+  Waiting to replay the record cannot fill a gap. A joining device
+  starts observing the existing leaves at its own join. It cannot
+  testify to a key change just by seeing the first tree. Unknowns wait.
 
 A structurally safe but disputed removal leaves a durable audit, even
 on the removed device. Report an unjustified removal and let an eligible

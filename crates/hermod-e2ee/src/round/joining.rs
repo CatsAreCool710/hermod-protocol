@@ -290,17 +290,20 @@ pub(super) fn reject(conn: &mut SqliteConnection, draft: &Draft) -> Result<()> {
     }
     Ok(())
 }
-pub(super) fn accept(
-    conn: &mut SqliteConnection,
-    draft: &Draft,
-    group: &MlsGroup,
-    now: i64,
-) -> Result<()> {
+pub(super) fn accept(conn: &mut SqliteConnection, draft: &Draft, group: &MlsGroup) -> Result<()> {
     if draft.parked {
         move_group(conn, draft.attempt(), Slot::Retire)?;
     }
     if let Some(old) = &draft.replaced {
         crate::membership::replace(conn, old, &draft.actor)?;
     }
-    super::arrival(conn, group, &draft.actor, now)
+    // A fresh snapshot cannot show what happened during an absence.
+    // Discard the previous observation window only on acceptance.
+    let grp = base16ct::lower::encode_string(group.group_id().as_slice());
+    block(
+        sqlx::query("DELETE FROM hermod_places WHERE grp = ?")
+            .bind(grp)
+            .execute(conn),
+    )?;
+    Ok(())
 }

@@ -1564,6 +1564,10 @@ For an idle removal, compute the start of the signed policy interval
 as `issuer.at - days * 86400`. Both the host's last renewal and the
 member's independent observation of the same unchanged keys must date
 from that second or earlier. Check the signed time even on later replay.
+When a self-join succeeds, start a new local observation window.
+The joiner saw its own arrival. The other leaves in its first tree
+have unknown local entry times until it witnesses a new admission.
+Observing a renewal alone does not establish the original entry time.
 
 Use `Authenticated` for the MLS authenticated data. Carry one complete
 source per required id in ascending id order. Map each distinct reference
