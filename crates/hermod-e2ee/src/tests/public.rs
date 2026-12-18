@@ -753,6 +753,31 @@ mod restart;
 mod traffic;
 
 #[tokio::test(flavor = "multi_thread")]
+async fn departure_keeps_the_original_host_after_forgetting_and_reopening() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("prior.db");
+    let mut people = Accounts::default();
+    let mut kim = people.open(Some(&path), "kim@example.org").await;
+    let hub = Hub::create(&mut kim).await;
+    let mut wrong = hub.roster[0].clone();
+    wrong.group.generation += 1;
+    assert!(kim.queue_departure(&wrong).is_err());
+    let signed = kim.queue_departure(&hub.roster[0])?;
+    kim.forget(&room());
+    kim.close().await?;
+    let mut kim = people.open(Some(&path), "kim@example.org").await;
+    assert!(kim.checkpoint(&room())?.is_none());
+    assert!(!kim.departure_delivered("elsewhere.example", signed.digest())?);
+    let pending = kim.departures()?;
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].host, hub.channel.host);
+    assert_eq!(pending[0].signed, signed);
+    assert!(kim.departure_delivered(&hub.channel.host, signed.digest())?);
+    assert!(kim.departures()?.is_empty());
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_nominee_and_talker_commit_the_same_set_and_late_answers_cannot_settle_a_retry() {
     let mut accounts = Accounts::default();
     let mut kim = accounts.device("kim@example.org").await;
@@ -788,12 +813,22 @@ async fn a_nominee_and_talker_commit_the_same_set_and_late_answers_cannot_settle
     let origin = origin(&key);
     let departure = sam.queue_departure(target).unwrap();
     assert_eq!(sam.queue_departure(target).unwrap(), departure);
-    assert_eq!(sam.departures().unwrap(), vec![departure.clone()]);
+    let records = sam.departures().unwrap();
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].signed, departure);
+    assert_eq!(records[0].host, hub.channel.host);
     assert!(
-        !sam.departure_delivered(hermod_proto::record::Digest([0; 32]))
+        !sam.departure_delivered(&hub.channel.host, hermod_proto::record::Digest([0; 32]))
             .unwrap()
     );
-    assert!(sam.departure_delivered(departure.digest()).unwrap());
+    assert!(
+        !sam.departure_delivered("elsewhere.example", departure.digest())
+            .unwrap()
+    );
+    assert!(
+        sam.departure_delivered(&hub.channel.host, departure.digest())
+            .unwrap()
+    );
     assert!(sam.departures().unwrap().is_empty());
     state.held = true;
     let later = hub.leave(bo_join.actor());

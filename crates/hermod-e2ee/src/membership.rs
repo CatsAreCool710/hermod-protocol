@@ -432,6 +432,15 @@ fn departure_name(id: hermod_proto::record::Digest) -> String {
     format!("departure:{}", hermod_proto::to_b64(&id.0))
 }
 
+/// Encrypted device storage only. The destination is never part of
+/// the wire statement or a hint obtained from a later room.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PendingDeparture {
+    pub host: String,
+    pub signed: Signed<Departure>,
+}
+
 impl Device {
     /// Keep the original device signature until receipt, including
     /// if the room has already gone from the local channel list.
@@ -440,41 +449,59 @@ impl Device {
         let pending = self.departures()?;
         if let Some(saved) = pending
             .iter()
-            .find(|d| d.open(&a.device_key).is_some_and(|v| v.place == *a))
+            .find(|d| d.signed.open(&a.device_key).is_some_and(|v| v.place == *a))
         {
-            return Ok(saved.clone());
+            return Ok(saved.signed.clone());
         }
         ensure!(
             pending.len() < crate::MOST_LEAVES_KEPT,
             "unacknowledged departures full"
         );
         let record = self.depart(a).context("wrong departing device")?;
+        let saved = PendingDeparture {
+            host: crate::retirement::departure_host(&mut self.conn, &a.group)?,
+            signed: record.clone(),
+        };
         block(set(
             &mut self.conn,
             &departure_name(record.digest()),
-            &serde_json::to_string(&record)?,
+            &serde_json::to_string(&saved)?,
         ))?;
         Ok(record)
     }
-    pub fn departures(&mut self) -> Result<Vec<Signed<Departure>>> {
-        let rows: Vec<String> = block(
-            sqlx::query_scalar(
-                "SELECT value FROM hermod_device WHERE key LIKE 'departure:%' ORDER BY key",
+    pub fn departures(&mut self) -> Result<Vec<PendingDeparture>> {
+        let rows: Vec<(String, String)> = block(
+            sqlx::query_as(
+                "SELECT key,value FROM hermod_device WHERE key LIKE 'departure:%' ORDER BY key",
             )
             .fetch_all(&mut self.conn),
         )?;
         rows.iter()
-            .map(|s| {
-                let signed: Signed<Departure> = serde_json::from_str(s)?;
+            .map(|(name, s)| {
+                let pending: PendingDeparture = serde_json::from_str(s)?;
                 ensure!(
-                    signed.open(&self.device_key()).is_some(),
+                    departure_name(pending.signed.digest()) == *name
+                        && hermod_proto::validate_domain(&pending.host)
+                            .is_ok_and(|h| h == pending.host)
+                        && pending.signed.open(&self.device_key()).is_some(),
                     "damaged departure"
                 );
-                Ok(signed)
+                Ok(pending)
             })
             .collect()
     }
-    pub fn departure_delivered(&mut self, receipt: hermod_proto::record::Digest) -> Result<bool> {
+    pub fn departure_delivered(
+        &mut self,
+        host: &str,
+        receipt: hermod_proto::record::Digest,
+    ) -> Result<bool> {
+        let Some(data) = block(get(&mut self.conn, &departure_name(receipt)))? else {
+            return Ok(false);
+        };
+        let pending: PendingDeparture = serde_json::from_str(&data)?;
+        if pending.host != host || pending.signed.digest() != receipt {
+            return Ok(false);
+        }
         Ok(block(
             sqlx::query("DELETE FROM hermod_device WHERE key=?")
                 .bind(departure_name(receipt))

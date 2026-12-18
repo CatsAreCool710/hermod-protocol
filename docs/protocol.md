@@ -2058,7 +2058,11 @@ A new group or replacement starts with a separate live window.
 A later target keeps its admission, reference and all cause ids
 when the active batch shrinks. A cancellation still needs a signed
 superseding fact. Resolve the exact signed departure by digest.
-An old receipt cannot clear another departure from the same room.
+Keep the host from the accepted creation and generation beside the
+signature in local encrypted storage. Retry to that host even after
+the room leaves the device's channel list. Require both the issuing
+host and exact digest to clear a departure. An old receipt cannot
+clear another departure from the same room.
 
 ## Proving an existing place
 

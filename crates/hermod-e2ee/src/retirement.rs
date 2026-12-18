@@ -40,6 +40,20 @@ fn save(conn: &mut SqliteConnection, room: &str, local: &Local) -> Result<()> {
     ))
 }
 
+/// Capture the authenticated destination before the room disappears
+/// from the account's list. Never infer it from a reused room name.
+pub(crate) fn departure_host(conn: &mut SqliteConnection, group: &Group) -> Result<String> {
+    let local = load(conn, &group.room)?.context("no prior channel")?;
+    let known = local.copy.binding().context("unknown channel creation")?;
+    ensure!(
+        known.channel.host == local.host
+            && !local.copy.closed()
+            && End::observed(known.channel.clone(), group).as_ref() == Some(known),
+        "different departure group"
+    );
+    Ok(local.host)
+}
+
 /// Called in the acceptance transaction, both on replay and on an
 /// originating device. A later creation gets a fresh instance.
 pub(crate) fn bind(conn: &mut SqliteConnection, channel: &Channel, group: &Group) -> Result<()> {
@@ -225,7 +239,8 @@ impl Device {
             groups.push(a.group.group.clone());
             membership::erase(&mut tx, &a)?;
         }
-        for record in departures {
+        for pending in departures {
+            let record = pending.signed;
             if record
                 .open(&device)
                 .is_some_and(|d| d.place.group.room == room)
