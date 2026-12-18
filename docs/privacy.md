@@ -63,6 +63,13 @@ A terminal notice is private to the account. It carries the channel
 binding and final generation, without a name or disciplinary details.
 Erase it on acknowledgment or after 30 days.
 
+For remote delivery the recipient's home sees the same member
+notice, its origin, account binding and expiry. The host drops
+forwarding evidence on receipt or expiry. The home applies the
+original deadline even after a retry. A contact ending carries the
+other party's signed final standing and an invitation digest. Keep
+that proof pending until delivery. It contains no message content.
+
 ### Forwarding a private case
 
 Only the verified host may receive an opaque case binding. Its service

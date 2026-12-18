@@ -634,7 +634,8 @@ pub enum Forwarded {
     },
     Notice {
         account: Account,
-        result: Box<AccountResult>,
+        notice: Box<MemberNotice>,
+        expires: Option<i64>,
     },
 }
 impl Forwarded {
@@ -663,6 +664,31 @@ impl Forwarded {
         let d = header.open(&origin.key.key)?;
         let d = header.received(origin, host, d.purpose, bytes, now)?;
         let body: Self = serde_json::from_slice(bytes).ok()?;
+        if let Self::Notice {
+            account,
+            notice,
+            expires,
+        } = &body
+        {
+            // The destination rechecks the exact local account and route.
+            // A contact ending also needs the evidence for the saved pair.
+            if !account.at_home(host)
+                || origin.domain == host
+                || notice.channel.host != origin.domain
+                || i64::try_from(notice.revision).is_err()
+                || !match &notice.change {
+                    ChannelNotice::ChannelChanged { .. } => true,
+                    ChannelNotice::ChannelEnded { .. } => expires.is_some(),
+                    ChannelNotice::ContactEnded { .. } => expires.is_none(),
+                    _ => false,
+                }
+                || expires.is_some_and(|until| {
+                    until <= d.issuer.at || until > d.issuer.at.saturating_add(30 * 86400)
+                })
+            {
+                return None;
+            }
+        }
         (d.purpose == body.purpose()).then_some((d, body))
     }
 }
@@ -961,6 +987,75 @@ mod tests {
             receipt
         );
         assert_eq!(format!("{receipt:?}"), "DeletionReceipt");
+    }
+
+    #[test]
+    fn a_host_can_forward_only_its_members_changes_to_their_home() {
+        let signer = SigningKey::from_bytes(&[4; 32]);
+        let key = signer.verifying_key().to_bytes().to_vec();
+        let server = ServerKey {
+            id: key_id(&key),
+            key,
+            generation: 1,
+            since: 1,
+            expires: 100,
+        };
+        let origin = server.origin("example.org");
+        let account = Account {
+            address: "kim@hermod.test".into(),
+            incarnation: Id::fresh(),
+            identity: [6; 32],
+        };
+        let mut notice = MemberNotice {
+            id: Id::fresh(),
+            channel: crate::binding::Channel {
+                host: "example.org".into(),
+                creation: Id::fresh(),
+                origin_hash: [4; 32],
+            },
+            revision: 3,
+            change: ChannelNotice::ChannelEnded { generation: 2 },
+        };
+        let accepts = |notice: &MemberNotice, expires: Option<i64>, host: &str| {
+            let bytes = serde_json::to_vec(&Forwarded::Notice {
+                account: account.clone(),
+                notice: Box::new(notice.clone()),
+                expires,
+            })
+            .unwrap();
+            let d = Delivery {
+                issuer: Issuance {
+                    domain: origin.domain.into(),
+                    generation: 1,
+                    key: server.id.clone(),
+                    at: 5,
+                },
+                destination: host.into(),
+                purpose: Purpose::Notice,
+                id: Id::fresh(),
+                body: Delivery::body(&bytes),
+            };
+            Forwarded::received(
+                &Signed::sign(&d, &signer).unwrap(),
+                &origin,
+                host,
+                &bytes,
+                10,
+            )
+            .is_some()
+        };
+        let home = "hermod.test";
+        assert!(accepts(&notice, Some(5 + 30 * 86400), home));
+        assert!(!accepts(&notice, None, home));
+        assert!(!accepts(&notice, Some(6 + 30 * 86400), home));
+        assert!(!accepts(&notice, Some(20), "example.net"));
+        notice.channel.host = "example.net".into();
+        assert!(!accepts(&notice, Some(20), home));
+        notice.channel.host = "example.org".into();
+        notice.change = ChannelNotice::SuccessorLapsed {
+            offer: Digest([7; 32]),
+        };
+        assert!(!accepts(&notice, None, home));
     }
 
     #[test]

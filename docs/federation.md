@@ -600,6 +600,12 @@ Retry without an open device until the host acknowledges durable
 storage and any resulting holds. A duplicate gets a receipt again.
 A receipt for a superseded list cannot clear its replacement.
 
+In the other direction, the host queues member notices for the
+recipient's home in order. Each delivery binds the original notice,
+recipient and deadline. Verify the home route and current identity
+before delivery. A stale recipient gets no notice. The same receipt
+format applies so the sender cannot probe for a replacement account.
+
 A hub that cannot reach a follower lets the dues that wait for the
 follower's devices wait; they are carried out when the link is back, or
 by a device on another server.

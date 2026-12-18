@@ -1742,6 +1742,16 @@ A signed device list travels as `Forwarded::Devices` with the full
 account binding. A link cannot assign a room task. The host compares
 the list to occupied admissions, including disconnected contacts.
 
+`Forwarded::Notice` carries one account, one member notice and an
+optional absolute expiry. Only the channel host can send it, and only
+to that account's home. Allow channel changes, channel endings and
+contact endings. Ownership offers and their outcomes stay local.
+Include the original 30-day deadline on a channel ending and on any
+earlier pending change already subject to that deadline. A late
+delivery can be acknowledged without reviving an expired notice.
+The home checks the recipient's identity, lifetime and route before
+placing the notice in its authenticated queue.
+
 Freeze an existing sealed group at cutover. A verified existing member’s
 open, even stale, is durable. Under the same lock retire only a still
 unopened generation at or after 30 days, before admitting a late open.

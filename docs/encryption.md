@@ -1850,6 +1850,12 @@ A digest of the OpenMLS group id distinguishes an adopted instance.
 Never infer that digest from a sealed group or reuse a closure notice
 as permission to erase another copy.
 
+For a forwarded contact ending, check the host's signed ending
+against the saved invitation digest and notice id. Independently
+verify the final standing against the other account and its home
+key history. A federation receipt only acknowledges durable delivery.
+Keep the surviving peer's local history.
+
 ## Finishing local retirement
 
 At retirement remove matching group state through OpenMLS, including

@@ -4,6 +4,8 @@ What changed in each release of the Hermod protocol, the wire protocol and end-t
 
 ## [0.1.0] Unreleased
 
+- Limit forwarded notices to member changes from the channel host for the recipient's home. Sign the original channel closure deadline with the delivery.
+
 - Remove device-list dues and the link's due frame. Send signed lists through the durable delivery and receipt exchange for the exact account lifetime.
 
 - Route group requests to their host before opening a room. Bind a remote login to its account lifetime and device. The receiving home identifies the source of a group answer.
