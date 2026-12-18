@@ -23,24 +23,29 @@ pub struct Pending {
 
 impl crate::RoomKey {
     /// Use the ordinary admission at a verified tree head. Resolve the
-    /// authorized issuer from the pinned pre-join state after checking
-    /// the original terms, any guest retention and later disqualifications.
+    /// original room and authorized issuer from the pinned admission
+    /// history, including continuity across moves. Check the original
+    /// terms, any guest retention and later disqualifications.
     /// A host's account row or the transfer digest is never an input.
-    pub fn invited_member<'a>(
+    pub fn invited_member<'a, 'b>(
         &self,
         base: &crate::round::Base<'a>,
         leaf: &'a hermod_proto::binding::Admission,
         proof: &hermod_proto::restart::AdmissionProof,
-        issuer: impl FnOnce(&hermod_proto::JoinNote) -> Option<[u8; 32]>,
+        origin: impl FnOnce(&hermod_proto::JoinNote) -> Option<(&'b str, [u8; 32])>,
     ) -> Option<(hermod_proto::control::CurrentMember<'a>, Digest)> {
         use hermod_proto::{JoinNote, control::CurrentMember, restart::Basis};
+        if self.id() != base.at.group.room {
+            return None;
+        }
         let member =
             CurrentMember::from_join(base.channel, base.at, base.occupied, leaf, &proof.head)?;
         let note = JoinNote::from_bytes(&self.admission_note(base, leaf, proof).ok()?);
+        let (original, issuer) = origin(&note)?;
         let Basis::Invitation { proof } = Basis::invitation(
-            &self.id(),
+            original,
             member.account(),
-            &issuer(&note)?,
+            &issuer,
             note.ticket.as_ref()?,
             note.accept.as_ref()?,
         )?

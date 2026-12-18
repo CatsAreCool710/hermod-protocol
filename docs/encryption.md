@@ -21,6 +21,11 @@ the independently derived place with the transfer. A repeated
 leaf index cannot substitute for the original admission. Keep
 the old pin if any required history is missing.
 
+After a change of room key, open the self-join with the key of the
+group that accepted it. Verify the invitation and acceptance with
+the original room id from the same channel's verified history.
+Never infer that id from a matching name or an unverified reply.
+
 A device generates a fresh in-memory OpenMLS HPKE recipient for
 one succession request. Bind the seal to the signed request and
 check the host signature on the request and ciphertext digests.

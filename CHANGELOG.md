@@ -4,6 +4,8 @@ What changed in each release of the Hermod protocol, the wire protocol and end-t
 
 ## [0.1.0] Unreleased
 
+- Check a continuing member's original invitation after a change of room key while verifying the self-join in the current group.
+
 - Require an occupied device with ordinary MLS join evidence for succession and direct handoff. Losing the last device ends the offer or designation.
 
 - Limit reliance on the host at private succession to the last status of the signed grant. Require independent admission and standing evidence for every link.

@@ -266,6 +266,17 @@ async fn a_public_join_replays_without_the_old_private_ticket_or_room_key() -> a
 
 #[tokio::test(flavor = "multi_thread")]
 async fn an_owner_candidate_needs_the_original_join_and_a_still_occupied_leaf() {
+    check_candidate(&lobby().id()).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_continuing_member_joins_in_the_new_room_with_the_original_signed_place() {
+    let original = crate::RoomKey::random().id();
+    assert_ne!(original, lobby().id());
+    check_candidate(&original).await;
+}
+
+async fn check_candidate(original: &str) {
     use hermod_proto::{JoinNote, JoinTicket, TicketTerms, restart::Basis};
     let mut accounts = Accounts::default();
     let mut kim = accounts.device("kim@example.org").await;
@@ -276,22 +287,18 @@ async fn an_owner_candidate_needs_the_original_join_and_a_still_occupied_leaf() 
     let ticket = JoinTicket::random();
     let room = lobby();
     let signed = kim.secret().unwrap().sign_ticket(
-        &room.id(),
+        original,
         &kim.address,
         (&ticket.hash(), &ticket.key()),
         &TicketTerms::default(),
         100,
     );
-    let accepted = bo.secret().unwrap().sign_join_accept(
-        &room.id(),
-        &candidate.address,
-        &ticket,
-        0,
-        false,
-        101,
-    );
+    let accepted =
+        bo.secret()
+            .unwrap()
+            .sign_join_accept(original, &candidate.address, &ticket, 0, false, 101);
     let issuer = hub.roster[0].account.identity;
-    let expected = Basis::invitation(&room.id(), &candidate, &issuer, &signed, &accepted).unwrap();
+    let expected = Basis::invitation(original, &candidate, &issuer, &signed, &accepted).unwrap();
     let note = JoinNote {
         ticket: Some(signed),
         accept: Some(accepted),
@@ -304,15 +311,29 @@ async fn an_owner_candidate_needs_the_original_join_and_a_still_occupied_leaf() 
     let leaf = join.actor();
     let base = hub.base();
     let read = |base: &Base<'_>, leaf: &Admission| {
-        room.invited_member(base, leaf, proof, |n| (n == &note).then_some(issuer))
-            .map(|(member, proof)| (member.account().clone(), Basis::Invitation { proof }))
+        room.invited_member(base, leaf, proof, |n| {
+            (n == &note).then_some((original, issuer))
+        })
+        .map(|(member, proof)| (member.account().clone(), Basis::Invitation { proof }))
     };
     assert_eq!(read(&base, leaf), Some((candidate, expected)));
     assert!(room.invited_member(&base, leaf, proof, |_| None).is_none());
     assert!(
-        room.invited_member(&base, leaf, proof, |_| Some([0; 32]))
+        room.invited_member(&base, leaf, proof, |_| Some((original, [0; 32])))
             .is_none()
     );
+    let wrong = crate::RoomKey::random().id();
+    assert!(
+        room.invited_member(&base, leaf, proof, |_| Some((&wrong, issuer)))
+            .is_none()
+    );
+    let current = room.id();
+    if original != current {
+        assert!(
+            room.invited_member(&base, leaf, proof, |_| Some((&current, issuer)))
+                .is_none()
+        );
+    }
     assert!(
         read(
             &Base {
