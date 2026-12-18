@@ -307,10 +307,83 @@ impl Start<'_> {
             guest,
         })
     }
-    pub(super) fn save(&self, conn: &mut SqliteConnection, attempt: &Attempt) -> Result<()> {
+    pub(super) fn save(&self, conn: &mut SqliteConnection, draft: &Draft) -> Result<()> {
+        let attempt = draft.attempt();
+        let previous = self.frozen.anchor;
+        let index = SavedStart {
+            previous: previous.clone(),
+            frozen: self.verified.frozen(),
+            attempt: attempt.clone(),
+            submission: draft.submission(),
+            first: draft.head().digest(),
+        };
+        let prior = &previous.attempt.group;
+        let end = crate::retirement::bind_start(conn, &previous.channel, prior)?;
+        ensure!(
+            find(conn, &prior.room, &end)?.is_none(),
+            "restart already awaiting settlement"
+        );
+        block(set(
+            conn,
+            &locator(attempt),
+            &serde_json::to_string(&index)?,
+        ))?;
         let key = Zeroizing::new(hermod_proto::to_b64(&self.room.to_bytes()));
         block(set(conn, &name(attempt), &key))
     }
+}
+
+/// A local index for a starter that crashed before saving the room
+/// in its vault. No key, ticket, content, or new source of authority.
+/// The caller must still check the exact result and transition.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SavedStart {
+    pub previous: Head,
+    pub frozen: Digest,
+    pub attempt: Attempt,
+    pub submission: Digest,
+    pub first: Digest,
+}
+
+fn locator(a: &Attempt) -> String {
+    format!("restart-from:{}", hermod_proto::to_b64(&a.attempt.0))
+}
+
+pub(crate) fn find(
+    conn: &mut SqliteConnection,
+    room: &str,
+    end: &hermod_proto::retirement::End,
+) -> Result<Option<SavedStart>> {
+    let mut found = None;
+    let rows: Vec<(String, String)> = block(
+        sqlx::query_as("SELECT key,value FROM hermod_device WHERE key GLOB 'restart-from:*'")
+            .fetch_all(conn),
+    )?;
+    for (key, record) in rows {
+        let saved: SavedStart = serde_json::from_str(&record)?;
+        let previous = &saved.previous.attempt.group;
+        if previous.room != room
+            || hermod_proto::retirement::End::observed(saved.previous.channel.clone(), previous)
+                .as_ref()
+                != Some(end)
+        {
+            continue;
+        }
+        let a = &saved.attempt;
+        ensure!(
+            found.is_none()
+                && locator(a) == key
+                && previous.valid()
+                && a.group.valid()
+                && a.operation == Operation::StartOver
+                && a.base == 0
+                && previous.generation.checked_add(1) == Some(a.group.generation),
+            "conflicting saved start"
+        );
+        found = Some(saved);
+    }
+    Ok(found)
 }
 
 fn name(a: &Attempt) -> String {
@@ -318,14 +391,56 @@ fn name(a: &Attempt) -> String {
 }
 pub(crate) fn discard(conn: &mut SqliteConnection, a: &Attempt) -> Result<()> {
     block(
-        sqlx::query("DELETE FROM hermod_device WHERE key=?")
+        sqlx::query("DELETE FROM hermod_device WHERE key IN (?,?)")
             .bind(name(a))
+            .bind(locator(a))
             .execute(conn),
     )?;
     Ok(())
 }
 
 impl Device {
+    /// Match the exact prior creation and MLS generation. A status
+    /// response can be lost on either side of local settlement.
+    pub fn saved_start(
+        &mut self,
+        channel: &Channel,
+        previous: &Group,
+    ) -> Result<Option<SavedStart>> {
+        let end = hermod_proto::retirement::End::observed(channel.clone(), previous)
+            .context("invalid predecessor")?;
+        let Some(saved) = find(&mut self.conn, &previous.room, &end)? else {
+            return Ok(None);
+        };
+        ensure!(
+            &saved.previous.attempt.group == previous,
+            "another predecessor"
+        );
+        let key = self.restart_room(&saved.attempt)?;
+        if let Some(d) = self.draft(&key.id())? {
+            ensure!(
+                d.attempt() == &saved.attempt
+                    && d.submission() == saved.submission
+                    && d.head().digest() == saved.first,
+                "unrelated restart draft"
+            );
+        } else {
+            let pin = self
+                .checkpoint(&key.id())?
+                .context("missing settled start")?;
+            let base = pin.base();
+            ensure!(
+                base.channel == channel
+                    && base.at.group == saved.attempt.group
+                    && base
+                        .previous
+                        .is_some_and(|(h, _)| h.digest() == saved.first),
+                "different settled start"
+            );
+        }
+        Ok(Some(saved))
+    }
+
     /// Persist the new room key with its attempt. On loss of the answer,
     /// recover it by attempt until it has been saved to the local vault.
     pub fn start_over(
@@ -427,6 +542,10 @@ impl Device {
     }
 
     pub fn restart_room(&mut self, attempt: &Attempt) -> Result<RoomKey> {
+        let record =
+            block(get(&mut self.conn, &locator(attempt)))?.context("unknown restart attempt")?;
+        let saved: SavedStart = serde_json::from_str(&record)?;
+        ensure!(saved.attempt == *attempt, "different restart attempt");
         let value = Zeroizing::new(
             block(get(&mut self.conn, &name(attempt)))?.context("no pending restart key")?,
         );

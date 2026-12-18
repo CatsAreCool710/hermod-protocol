@@ -79,6 +79,24 @@ pub(crate) fn bind(conn: &mut SqliteConnection, channel: &Channel, group: &Group
     )
 }
 
+/// A replacement phone can have verified a prior head without having
+/// held an MLS signer there. Never overwrite a different local binding.
+pub(crate) fn bind_start(
+    conn: &mut SqliteConnection,
+    channel: &Channel,
+    group: &Group,
+) -> Result<End> {
+    let end = End::observed(channel.clone(), group).context("invalid previous group")?;
+    if let Some(local) = load(conn, &group.room)? {
+        ensure!(
+            local.host == channel.host && local.copy.binding().is_none_or(|known| known == &end),
+            "different local channel incarnation"
+        );
+    }
+    bind(conn, channel, group)?;
+    Ok(end)
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum Action {
     /// No local retirement decision.
@@ -190,6 +208,22 @@ impl Device {
     fn retire_copy(&mut self, room: &str, mut local: Local) -> Result<Action> {
         self.hold_output(room);
         let draft = self.draft(room)?;
+        // Only a still-tentative private destination belongs to this
+        // cleanup. A settled destination has its own copy and instance.
+        let mut candidate = None;
+        if let Some(end) = local.copy.binding()
+            && let Some(saved) = round::restart::find(&mut self.conn, room, end)?
+            && saved.attempt.group.room != room
+            && let Some(d) = self.draft(&saved.attempt.group.room)?
+        {
+            ensure!(
+                d.attempt() == &saved.attempt
+                    && d.submission() == saved.submission
+                    && d.head().digest() == saved.first,
+                "conflicting private restart"
+            );
+            candidate = Some(d);
+        }
         let departures = self.departures()?;
         let device = self.device_key();
         let mut tx = block(self.conn.begin())?;
@@ -199,6 +233,17 @@ impl Device {
             "copy changed"
         );
         let mut groups = Vec::new();
+        if let Some(start) = candidate {
+            let a = start.attempt();
+            groups.push(a.group.group.clone());
+            membership::erase(&mut tx, start.actor())?;
+            round::restart::discard(&mut tx, a)?;
+            block(
+                sqlx::query("DELETE FROM hermod_device WHERE key=?")
+                    .bind(round::draft_key(&a.group.room))
+                    .execute(&mut *tx),
+            )?;
+        }
         for label in ["group", "pending"] {
             if let Some(s) = block(get(&mut tx, &format!("{label}:{room}")))? {
                 let id = unhex(&s).context("invalid saved group")?;

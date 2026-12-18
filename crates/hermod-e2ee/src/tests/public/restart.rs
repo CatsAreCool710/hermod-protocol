@@ -31,16 +31,21 @@ impl Review for Check<'_> {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_replacement_phone_checks_every_leaf_and_starts_a_fresh_private_group() {
-    private_restart("kim@example.org", "kim@example.org").await;
+    private_restart("kim@example.org", "kim@example.org", false).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_local_or_remote_member_can_prepare_but_only_ana_can_release_the_restart() {
-    private_restart("kim@example.org", "ana@example.org").await;
-    private_restart("kim@example.net", "ana@example.org").await;
+    private_restart("kim@example.org", "ana@example.org", false).await;
+    private_restart("kim@example.net", "ana@example.org", false).await;
 }
 
-async fn private_restart(starter: &str, holder: &str) {
+#[tokio::test(flavor = "multi_thread")]
+async fn a_private_restart_waiting_for_the_owner_is_erased_only_on_exact_closure() {
+    private_restart("kim@example.net", "ana@example.org", true).await;
+}
+
+async fn private_restart(starter: &str, holder: &str, close: bool) {
     let mut accounts = Accounts::default();
     let mut old = accounts.device(starter).await;
     let dir = tempfile::tempdir().unwrap();
@@ -667,9 +672,71 @@ async fn private_restart(starter: &str, holder: &str) {
     drop(phone);
     let mut phone = accounts.open(Some(&path), starter).await;
     assert_eq!(phone.restart_room(draft.attempt()).unwrap(), room);
+    let saved = phone
+        .saved_start(&hub.channel, &hub.at.group)
+        .unwrap()
+        .unwrap();
+    assert_eq!(&saved.attempt, draft.attempt());
+    assert_eq!(saved.submission, draft.submission());
+    assert_eq!(saved.frozen, verified.frozen());
+    assert_eq!(saved.first, draft.head().digest());
+    assert_eq!(saved.previous, *anchor);
+    let mut wrong = saved.attempt.clone();
+    wrong.revision += 1;
+    assert!(phone.restart_room(&wrong).is_err());
+    let mut different = hub.channel.clone();
+    different.creation = Id::fresh();
+    assert!(
+        phone
+            .saved_start(&different, &hub.at.group)
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        phone
+            .saved_start(&hub.channel, &wrong.group)
+            .unwrap()
+            .is_none()
+    );
     assert!(!phone.settle(&accepted).unwrap());
     assert!(phone.draft(&room.id()).unwrap().is_some());
     assert!(!phone.is_ready(&room.id()));
+    if close {
+        use hermod_proto::retirement::{Answer, End};
+        let check = |phone: &mut Device, creation: &Channel| {
+            let (pending, q) = phone.check_retirement(&hub.channel.host, &old_key).unwrap();
+            let answer = Signed::sign(
+                &Answer {
+                    check: q.check,
+                    ended: End::observed(creation.clone(), &hub.at.group),
+                },
+                &server,
+            )
+            .unwrap();
+            phone
+                .settle_retirement(pending, &answer, std::slice::from_ref(&key), phone.now())
+                .unwrap()
+        };
+        assert_eq!(check(&mut phone, &different), None);
+        assert!(phone.retained(draft.actor()).is_ok());
+        assert_eq!(phone.restart_room(draft.attempt()).unwrap(), room);
+        assert!(matches!(
+            check(&mut phone, &hub.channel),
+            Some(crate::retirement::Action::Cleanup(_))
+        ));
+        drop(phone);
+        let mut reopened = accounts.open(Some(&path), starter).await;
+        assert!(reopened.draft(&room.id()).unwrap().is_none());
+        assert!(reopened.retained(draft.actor()).is_err());
+        assert!(reopened.restart_room(draft.attempt()).is_err());
+        assert!(
+            reopened
+                .saved_start(&hub.channel, &hub.at.group)
+                .unwrap()
+                .is_none()
+        );
+        return;
+    }
     let review = hermod_proto::restart::approval::Review {
         state: &state,
         channel: &channel,
@@ -951,6 +1018,14 @@ async fn private_restart(starter: &str, holder: &str) {
             .unwrap()
     );
     assert!(old.request_restart_key(&transition, &old_right).is_err());
+    assert_eq!(
+        phone
+            .saved_start(&hub.channel, &hub.at.group)
+            .unwrap()
+            .unwrap()
+            .first,
+        draft.head().digest()
+    );
     assert!(sibling.request_restart_key(&transition, &right).is_err());
     let ask = sibling.request_restart_key(&transition, &allowed).unwrap();
     assert_eq!(
@@ -1425,5 +1500,11 @@ async fn private_restart(starter: &str, holder: &str) {
         }
     }
     phone.restart_saved(draft.attempt()).unwrap();
+    assert!(
+        phone
+            .saved_start(&hub.channel, &hub.at.group)
+            .unwrap()
+            .is_none()
+    );
     assert!(phone.restart_room(draft.attempt()).is_err());
 }

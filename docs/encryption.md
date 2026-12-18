@@ -162,6 +162,14 @@ id. It cannot open the sealed group or decrypt messages. A staging
 signature grants no access. Activation still needs verified coverage
 and the Owner's signature on the unchanged rules.
 
+The starter records the previous signed head's verified fields,
+frozen digest, new attempt, first head digest and submission digest
+in the encrypted device store with the tentative group. A restart
+after a crash looks up the exact previous creation and generation.
+It rechecks the draft or settled first head. The local index and
+temporary room key are deleted together on rejection or once the
+accepted room has been saved. The index cannot authorize a start.
+
 There is one group per conversation, in the conversation's room (see
 [Rooms](privacy.md#rooms)): a channel, or two contacts who added each
 other. The room key protects current joining material, admission notes

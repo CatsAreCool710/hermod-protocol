@@ -122,7 +122,7 @@ impl Draft {
     }
 }
 
-fn draft_key(room: &str) -> String {
+pub(crate) fn draft_key(room: &str) -> String {
     format!("draft:{room}")
 }
 pub(crate) fn waiting(conn: &mut SqliteConnection, room: &str) -> bool {
@@ -499,7 +499,7 @@ impl Device {
         let draft = build.stage(&self.device_key, enrollment, room, &mut group, &provider)?;
         enrollment.retain(&mut tx, &actor)?;
         if let Some(start) = restart {
-            start.save(&mut tx, draft.attempt())?;
+            start.save(&mut tx, &draft)?;
         }
         draft.save(&mut tx)?;
         block(tx.commit())?;
