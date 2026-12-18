@@ -332,6 +332,60 @@ fn hostile_hub_add_and_other_proposals_are_dropped_before_storage() {
 }
 
 #[test]
+fn a_retiring_signer_cannot_add_or_sign_for_the_successor_context() {
+    let mut old = room();
+    old.key.status = KeyStatus::Retiring;
+    let mut next = room();
+    next.key.generation = old.key.generation + 1;
+    assert!(old.key.can_restart_with(&next.key));
+    let view = View::check(&old.public, &old.at, Some(&old.key), &old.roster).unwrap();
+    assert!(view.target(&old.roster[1]).is_ok());
+    let (kp, _) = package(&old);
+    let add = external_add(&old, kp);
+    let msg = intake::handshake(&old.public, &wire(&add), ContentType::Proposal).unwrap();
+    let processed = old
+        .public
+        .process_message(old.hub.crypto(), msg.clone())
+        .unwrap();
+    assert!(intake::proposal(&old.public, processed).is_err());
+    let processed = old.g.process_message(&old.p, msg).unwrap();
+    assert!(intake::proposal(old.g.public_group(), processed).is_err());
+    assert_eq!(old.g.pending_proposals().count(), 0);
+    for status in [KeyStatus::Retired, KeyStatus::Revoked] {
+        let stopped = Proposer {
+            status,
+            ..old.key.clone()
+        };
+        let view = View::check(&old.public, &old.at, Some(&stopped), &old.roster).unwrap();
+        assert!(view.target(&old.roster[1]).is_err());
+    }
+    // The old signer knows the exact new id, epoch and leaf.
+    assert!(View::check(&next.public, &next.at, Some(&old.key), &next.roster).is_err());
+    let wrong = ExternalProposal::new_remove::<P>(
+        LeafNodeIndex::new(next.roster[1].leaf),
+        next.g.group_id().clone(),
+        next.g.epoch(),
+        &old.external,
+        SenderExtensionIndex::new(0),
+    )
+    .unwrap();
+    let msg = intake::handshake(&next.public, &wire(&wrong), ContentType::Proposal).unwrap();
+    assert!(
+        next.public
+            .process_message(next.hub.crypto(), msg.clone())
+            .is_err()
+    );
+    assert!(next.g.process_message(&next.p, msg).is_err());
+    assert_eq!(next.g.pending_proposals().count(), 0);
+    assert!(
+        next.public
+            .queued_proposals(next.hub.storage())
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
 fn an_inline_or_previously_stored_add_is_never_merged() {
     for by_ref in [true, false] {
         let mut r = room();
@@ -598,6 +652,19 @@ async fn only_the_persisted_installed_key_can_make_a_remove_for_this_leaf() {
     let view = View::check(&r.public, &r.at, Some(&r.key), &r.roster).unwrap();
     let other = SigningService::generate(&Storage::new(&mut conn)).unwrap();
     assert!(other.remove(view.target(&r.roster[1]).unwrap()).is_err());
+    let retained = Proposer {
+        status: KeyStatus::Retiring,
+        ..r.key.clone()
+    };
+    let old = View::check(&r.public, &r.at, Some(&retained), &r.roster).unwrap();
+    assert!(key.remove(old.target(&r.roster[1]).unwrap()).is_ok());
+    let moved = room_with_key(Some(Proposer {
+        generation: 2,
+        key: other.public().try_into().unwrap(),
+        ..r.key.clone()
+    }));
+    let new = View::check(&moved.public, &moved.at, Some(&moved.key), &moved.roster).unwrap();
+    assert!(key.remove(new.target(&moved.roster[1]).unwrap()).is_err());
     let bytes = key.remove(view.target(&r.roster[1]).unwrap()).unwrap();
     let msg = intake::handshake(&r.public, &bytes, ContentType::Proposal).unwrap();
     let processed = r.public.process_message(r.hub.crypto(), msg).unwrap();

@@ -424,6 +424,10 @@ A replacement phone opens the old sealed GroupInfo locally and
 uses a disposable OpenMLS public group to verify the snapshot.
 It checks the trusted member head, logged proposer, every occupied
 place and every external Remove. Missing evidence stops recovery.
+Routine rotation leaves the old Remove signer available only to
+groups that still name it. Verify its logged status and the exact
+sender extension at the frozen epoch. A revoked key cannot authorize
+recovery. Install the current active key in the fresh context.
 The new group begins with one authorized device. No old path secret,
 history key or old member signer is used to create it.
 

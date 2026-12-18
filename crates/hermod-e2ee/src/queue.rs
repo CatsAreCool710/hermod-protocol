@@ -147,7 +147,9 @@ impl Device {
                 && now < origin.key.expires
                 && base
                     .installed
-                    .is_some_and(|p| p.generation == state.generation)
+                    .is_some_and(|p| p.generation == state.generation
+                        && (p.allows_removes()
+                            || (state.held && state.excluded().next().is_none())))
                 && state.position == *base.at
                 && state.matches_roster(base.occupied)
                 && !round::waiting(&mut self.conn, room),

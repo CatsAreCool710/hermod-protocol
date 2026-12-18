@@ -4,6 +4,8 @@ What changed in each release of the Hermod protocol, the wire protocol and end-t
 
 ## [0.1.0] Unreleased
 
+- Verify retiring Remove keys against the exact installed MLS sender. Keep ordinary restart evidence through rotation and reject later retirement or revocation for live work.
+
 - Require a device-authorized request for a private case reference. Keep private rooms out of ordinary report forwarding. A complaint can still be reviewed without a reference.
 
 - Limit forwarded notices to member changes from the channel host for the recipient's home. Sign the original channel closure deadline with the delivery.

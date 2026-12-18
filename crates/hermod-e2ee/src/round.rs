@@ -563,6 +563,7 @@ impl Device {
         let state = crate::queue::current(&mut self.conn, base)?;
         ensure!(
             eligible
+                && base.installed.is_some_and(Proposer::allows_removes)
                 && base.occupied.contains(actor)
                 && !base.occupied.iter().any(|a| a.account == actor.account
                     && a.device == actor.device

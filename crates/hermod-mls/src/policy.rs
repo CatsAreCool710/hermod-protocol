@@ -102,7 +102,7 @@ impl<'a> View<'a> {
             .installed
             .ok_or_else(|| anyhow!("no installed proposer"))?;
         ensure!(
-            key.status == KeyStatus::Active && self.places.get(&place.leaf) == Some(&place),
+            key.allows_removes() && self.places.get(&place.leaf) == Some(&place),
             "unavailable removal target"
         );
         Ok(Target {
@@ -165,6 +165,10 @@ impl<'a> View<'a> {
                 );
                 match operation {
                     Operation::Remove => {
+                        ensure!(
+                            self.installed.is_some_and(Proposer::allows_removes),
+                            "unavailable Remove signer"
+                        );
                         for Removal { reference, leaf } in resolved(stage, *index)? {
                             let place = self
                                 .places

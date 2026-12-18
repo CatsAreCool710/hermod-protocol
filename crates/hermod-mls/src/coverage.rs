@@ -63,10 +63,9 @@ impl View<'_> {
         ensure!(
             state.binds(frozen.anchor, frozen.origin, now)
                 && state.position == *self.at
-                && self
-                    .installed
-                    .is_some_and(|key| key.domain == frozen.origin.domain
-                        && key.generation == state.installed)
+                && self.installed.is_some_and(|key| key.allows_removes()
+                    && key.domain == frozen.origin.domain
+                    && key.generation == state.installed)
                 && frozen.anchor.context
                     == Digest::of("public group context", &[&ctx.tls_serialize_detached()?])
                 && frozen.anchor.tree.0.as_slice() == ctx.tree_hash()

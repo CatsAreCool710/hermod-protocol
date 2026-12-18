@@ -13,7 +13,10 @@ use serde::{Deserialize, Serialize};
 #[serde(rename_all = "snake_case")]
 pub enum KeyStatus {
     Active,
+    /// Still installed in older contexts. Never select for a new context.
     Retiring,
+    /// No remaining context. Only historical verification is possible.
+    Retired,
     Revoked,
 }
 
@@ -29,6 +32,22 @@ pub struct Proposer {
     pub at: i64,
 }
 impl Proposer {
+    /// Call on the verified status of the key in this exact MLS context.
+    pub fn allows_removes(&self) -> bool {
+        matches!(self.status, KeyStatus::Active | KeyStatus::Retiring)
+    }
+
+    /// The old tree proves coverage. A fresh group must use the active
+    /// record at the same checked log head, even across several rotations.
+    pub fn can_restart_with(&self, active: &Self) -> bool {
+        active.status == KeyStatus::Active
+            && (self == active
+                || (self.status == KeyStatus::Retiring
+                    && self.domain == active.domain
+                    && self.generation < active.generation
+                    && active.follows(self)))
+    }
+
     pub(super) fn valid(&self) -> bool {
         self.generation != 0
             && crate::validate_domain(&self.domain).is_ok_and(|v| v == self.domain)
@@ -46,6 +65,7 @@ impl Proposer {
                     && match old.status {
                         KeyStatus::Active => true,
                         KeyStatus::Retiring => self.status != KeyStatus::Active,
+                        KeyStatus::Retired => self.status == KeyStatus::Retired,
                         KeyStatus::Revoked => self.status == KeyStatus::Revoked,
                     }
             }
@@ -127,8 +147,8 @@ impl VerifiedProposer {
     pub fn active(&self) -> Option<&Proposer> {
         (self.proposer.status == KeyStatus::Active).then_some(&self.proposer)
     }
-    /// Current status of this exact key, separate from permission to
-    /// issue a new proposal. Never resurrect a previously revoked key.
+    /// Current status of this exact installed key. Retain the last
+    /// checked status as a floor, including after retirement or revocation.
     pub fn status_of(&self, installed: &Proposer) -> Option<&Proposer> {
         let record = if self.proposer.generation == installed.generation {
             &self.proposer
@@ -244,13 +264,18 @@ impl Discovery {
                     && previous.at <= h.at
                     && previous.key.as_slice() != origin.key.key
                     && path.index != 0
-                    && path.index <= proof.inclusion.index
                     && ((n == p.generation
                         && previous == p
                         && path.index == proof.inclusion.index)
                         || (n < p.generation
                             && previous.status != KeyStatus::Active
-                            && p.follows(previous)))
+                            && previous.key != p.key
+                            && ((path.index < proof.inclusion.index && p.follows(previous))
+                                // The last old group may end, or its
+                                // signer be revoked, after the new entry.
+                                || (path.index > proof.inclusion.index
+                                    && !previous.allows_removes()
+                                    && previous.at >= p.at))))
                     && matches!(path.open(h),Some(Entry::Proposer{proposer}) if &proposer==previous) =>
                 {}
             _ => return Err(NotLogged),
@@ -429,6 +454,60 @@ mod tests {
             let mut bad = answer(&log, &q, entry(2), 3);
             bad.inspected = path;
             assert_eq!(q.verify(&bad, &origin, 32), Err(LogProblem::NotLogged));
+        }
+    }
+    #[test]
+    fn only_the_installed_generation_can_keep_signing_until_its_terminal_entry() {
+        let server = server();
+        let origin = server.origin(DOMAIN);
+        for terminal in [KeyStatus::Retired, KeyStatus::Revoked] {
+            let mut l = log();
+            let old = entry(1);
+            let active = entry(2);
+            let retained = Proposer {
+                status: KeyStatus::Retiring,
+                at: active.at,
+                ..old.clone()
+            };
+            l.push(retained.entry().unwrap());
+            l.push(active.entry().unwrap());
+            let q = lookup(None).inspect(1).unwrap();
+            let proof = answer(&l, &q, active.clone(), 3);
+            let first = q.verify(&proof, &origin, 32).unwrap();
+            let current = first.active().unwrap();
+            let checked = first.status_of(&old).unwrap();
+            assert!(checked.allows_removes());
+            assert!(checked.can_restart_with(current));
+            assert!(!checked.can_restart_with(&retained));
+            assert!(!checked.can_restart_with(&old));
+            assert!(!checked.can_restart_with(&Proposer {
+                domain: "example.org".into(),
+                ..active.clone()
+            }));
+            assert!(!checked.can_restart_with(&Proposer {
+                key: old.key,
+                ..active.clone()
+            }));
+
+            let final_record = Proposer {
+                at: active.at + 1,
+                status: terminal,
+                ..retained.clone()
+            };
+            l.push(final_record.entry().unwrap());
+            let q = lookup(Some(&first)).inspect(1).unwrap();
+            let proof = answer(&l, &q, active.clone(), 3);
+            let later = q.verify(&proof, &origin, 32).unwrap();
+            assert_eq!(later.active(), Some(current));
+            assert_eq!(later.status_of(checked), Some(&final_record));
+            assert!(!final_record.allows_removes());
+            assert!(!final_record.can_restart_with(current));
+            assert!(first.status_of(&final_record).is_none());
+            assert!(!retained.follows(&final_record));
+            l.push(retained.entry().unwrap());
+            let q = lookup(Some(&later)).inspect(1).unwrap();
+            let proof = answer(&l, &q, active, 3);
+            assert_eq!(q.verify(&proof, &origin, 32), Err(LogProblem::NotLogged));
         }
     }
     #[test]

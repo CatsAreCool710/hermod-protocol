@@ -250,6 +250,13 @@ impl Device {
         private: bool,
         review: &mut impl Review,
     ) -> Result<(RoomKey, Draft)> {
+        ensure!(
+            recovery
+                .base
+                .installed
+                .is_some_and(|k| k.can_restart_with(current)),
+            "wrong restart proposer"
+        );
         let verified = recovery.verify(self, review)?;
         let who = Recipient {
             account: right.place.account.clone(),

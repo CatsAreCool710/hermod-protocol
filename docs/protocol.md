@@ -1584,8 +1584,23 @@ Set `Lookup.inspect` to ask for the latest status of one installed
 generation. The signed reply covers that selector, its answer and
 the current key. Require both inclusions at the same head. Check the
 historical key against the exact key installed at that epoch. Fetch
-intermediate generations separately. A retiring key can finish an
-existing batch. A verified revocation invalidates those references.
+intermediate generations separately. Retain the last checked status
+for each generation. A terminal status can appear after the current
+generation's entry. Neither terminal status can go back to retiring.
+
+On ordinary rotation the new key is active. The retiring key can
+issue backed Removes, including for newly discovered causes, only
+while the exact key is still the sole external sender in the verified
+group context. Drain removals before the settings commit. Once that
+commit lands, reject old signatures in the new epoch. When the last
+such context changes or ends, erase the signing pair and log
+`retired`. Only historical verification remains.
+
+For a fresh start, inspect the frozen tree and all signed Removes
+under its installed active or retiring key. Start the new generation
+with the current active key from the same verified answer. A
+verified revocation of either signer stops its use immediately
+and invalidates pending references under that key.
 In that case keep the hold and the underlying causes through the
 settings change. Never accept an old inclusion alone as revocation.
 

@@ -110,6 +110,10 @@ regularly thereafter. A timeout never clears one.
 The server publishes one active Remove proposer per domain. The public
 log shows key changes and their times. These entries carry no account
 tag, channel, device, group or usage count.
+During routine rotation the host retains the old Remove key until
+the last group using it changes keys or ends. A retirement entry
+reveals when that generation fell out of use. Emergency revocation
+ends signing immediately. Neither key can decrypt content.
 
 ## Fresh groups
 
