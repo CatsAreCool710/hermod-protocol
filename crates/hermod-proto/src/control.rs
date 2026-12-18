@@ -261,10 +261,11 @@ pub enum Accepted {
 
 impl Consent {
     pub fn digest(&self) -> Digest {
-        Digest::of(
-            "owner consent",
-            &[&self.offer.digest().0, &self.reply.digest().0],
-        )
+        Self::binding(self.offer.digest(), self.reply.digest())
+    }
+
+    fn binding(offer: Digest, reply: Digest) -> Digest {
+        Digest::of("owner consent", &[&offer.0, &reply.0])
     }
 
     pub fn check(
@@ -393,7 +394,7 @@ pub fn on_closure(
     if decision.private && decision.suspended {
         return Disposition::Delete;
     }
-    let mut remaining: Vec<_> = admins
+    let remaining: Vec<_> = admins
         .iter()
         .filter(|a| !is_owner(a, &assignment.owner))
         .cloned()
@@ -423,23 +424,28 @@ pub fn on_closure(
             {
                 return Disposition::Wait;
             }
-            if let Some(a) = remaining.iter_mut().find(|a| {
-                a.key == candidate.identity || same_address(&a.address, &candidate.address)
-            }) {
-                if a.key != candidate.identity || !same_address(&a.address, &candidate.address) {
-                    return Disposition::Wait;
-                }
-                a.level = Level::Owner;
-            } else {
-                remaining.push(Admin {
-                    address: candidate.address.clone(),
-                    key: candidate.identity.to_vec(),
-                    level: Level::Owner,
-                });
-            }
-            Disposition::Continue(remaining)
+            install_successor(remaining, candidate).map_or(Disposition::Wait, Disposition::Continue)
         }
     }
+}
+
+fn install_successor(mut remaining: Vec<Admin>, candidate: &Account) -> Option<Vec<Admin>> {
+    if let Some(a) = remaining
+        .iter_mut()
+        .find(|a| a.key == candidate.identity || same_address(&a.address, &candidate.address))
+    {
+        if a.key != candidate.identity || !same_address(&a.address, &candidate.address) {
+            return None;
+        }
+        a.level = Level::Owner;
+    } else {
+        remaining.push(Admin {
+            address: candidate.address.clone(),
+            key: candidate.identity.to_vec(),
+            level: Level::Owner,
+        });
+    }
+    Some(remaining)
 }
 
 /// Reversible restrictions cannot authorize a change of ownership.

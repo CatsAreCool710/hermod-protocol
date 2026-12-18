@@ -334,6 +334,9 @@ pub enum Request {
         channel: crate::binding::Channel,
         previous: crate::binding::Group,
     },
+    Succession {
+        request: Signed<crate::control::succession::delivery::Lookup>,
+    },
     RestartProof {
         attempt: Attempt,
         anchor: Box<crate::restart::replay::Anchor>,
@@ -526,6 +529,11 @@ pub enum Event {
     RestartProof {
         headers: Box<crate::restart::RestartHeaders>,
         recipient: Signed<crate::restart::Place>,
+    },
+    Succession {
+        delivery: Signed<crate::control::succession::delivery::Delivery>,
+        #[serde(with = "serde_with::As::<crate::B64>")]
+        ciphertext: Vec<u8>,
     },
     RestartKeyRequested {
         request: Signed<RestartKeyRequest>,

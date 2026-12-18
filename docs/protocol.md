@@ -1661,6 +1661,19 @@ original roster. A verified continuation starts the next roster chain.
 Retain the previous signatures and continuation for devices that still
 have a pin on the previous chain.
 
+Use a device-signed `Succession` request on the authenticated
+binding with the exact group, creation, saved pin, fresh HPKE key
+and a short deadline. On the retired binding also name the exact
+restart receipt. Return one executed continuation at a time to a
+continuing device. Verify the signed response against the request
+and host key history. Start at the saved pin, check each executed
+pair against the final account event, preceding signed event if
+present, disposition and known control history, then verify the
+successor's continuation with unchanged rules. A transfer cannot
+span a term held by someone else. Request the next link from
+the resulting pin if needed. Missing, expired, revoked or conflicting
+evidence leaves the device waiting. Check the restart separately.
+
 ## Starting a channel over
 
 Keep a device-signed `Head` over the accepted change, prior head, group,

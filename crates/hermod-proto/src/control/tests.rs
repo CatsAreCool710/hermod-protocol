@@ -233,6 +233,188 @@ fn the_exercisable_transfer_binds_both_records_and_the_exact_verified_place() {
     );
 }
 
+#[test]
+fn replay_checks_every_executed_change_before_advancing_the_private_pin() {
+    use crate::moderation::{ChannelState, NextRoster};
+    use ed25519_dalek::Signer;
+    use succession::{
+        ConditionalTransfer, Countersignature, Joint,
+        replay::{Continuation, Executed, Review},
+    };
+    use transfer::{Carried, ContinueRoster};
+    let room = crate::to_b64(&[7; 32]);
+    let admin = |a: &Account| Admin {
+        address: a.address.clone(),
+        key: a.identity.to_vec(),
+        level: Level::Owner,
+    };
+    let roster = |n, body| {
+        let roster = serde_json::to_vec(&body).unwrap();
+        SignedRoster {
+            signature: key(n)
+                .sign(&SignedRoster::signed_message(&roster))
+                .to_bytes()
+                .to_vec(),
+            roster,
+            by: key(n).verifying_key().to_bytes().to_vec(),
+        }
+    };
+    let original = owner();
+    let mut authority = head();
+    let first = roster(
+        1,
+        NextRoster::first(&room).roster(vec![admin(&original.owner)]),
+    );
+    authority.roster = Digest(first.hash());
+    authority.channel.origin_hash = crate::moderation::first_link(&room);
+    let prior = ChannelState::start(&room, first).unwrap();
+    let admins = prior.admins(None).unwrap();
+    let pin = admins.pin.clone();
+    let mut executed = vec![];
+    let mut leaving = original;
+    for (n, who) in [(2, "bo"), (3, "ana")] {
+        let to = person(who, n);
+        let permit = ConditionalTransfer {
+            from: leaving.clone(),
+            to: to.clone(),
+            authority: authority.clone(),
+            offer: Digest([n; 32]),
+            place: Digest([11; 32]),
+        };
+        let transfer = Signed::sign(&permit, &key(n - 1)).unwrap();
+        authority.revision += 1;
+        let reply = Countersignature {
+            transfer: transfer.digest(),
+            accepted: authority.clone(),
+            reply: Digest([n + 8; 32]),
+        };
+        let acceptance = Signed::sign(&reply, &key(n)).unwrap();
+        authority.revision += 1;
+        let mut end = event(Standing::Closed, 1);
+        end.account = leaving.owner.clone();
+        let event = Signed::sign(&end, &key(7)).unwrap();
+        let decision = Signed::sign(
+            &OwnershipDecision {
+                issuer: issuer(),
+                authority: authority.clone(),
+                holding: leaving.holding,
+                event: event.digest(),
+                suspension: None,
+                grant: Some(Consent::binding(permit.offer, reply.reply)),
+                operation: Id::fresh(),
+            },
+            &key(7),
+        )
+        .unwrap();
+        authority.revision += 1;
+        authority.transition = Some(decision.digest());
+        executed.push(Executed {
+            joint: Joint {
+                transfer,
+                acceptance,
+            },
+            event,
+            decision,
+            previous: None,
+        });
+        leaving = Assignment {
+            owner: to,
+            holding: Id::fresh(),
+        };
+    }
+    let next = Carried {
+        roster: roster(
+            3,
+            admins.next().unwrap().roster(vec![admin(&leaving.owner)]),
+        ),
+        rules: None,
+    };
+    let signature = Signed::sign(
+        &OwnerChange {
+            authority: authority.clone(),
+            actor: leaving.owner.clone(),
+            assignment: leaving,
+            operation: Id::fresh(),
+            change: Change::ContinueRoster {
+                next_roster: Digest(next.roster.hash()),
+                carried_rules: None,
+            },
+        },
+        &key(3),
+    )
+    .unwrap();
+    let page = Continuation {
+        room,
+        prior,
+        executed,
+        link: ContinueRoster {
+            authority: signature,
+            next,
+        },
+    };
+    let keys = [server()];
+    let check = Review {
+        pin: &pin,
+        channel: &authority.channel,
+        keys: &keys,
+        now: 101,
+    };
+    let bytes = serde_json::to_vec(&page).unwrap();
+    let page: Continuation = serde_json::from_slice(&bytes).unwrap();
+    let verified = page
+        .verify(&check, |c| c.transfer.place == Digest([11; 32]))
+        .unwrap();
+    assert_eq!(
+        verified.rosters.as_slice(),
+        std::slice::from_ref(&page.link.next.roster)
+    );
+    assert!(
+        page.verify(&check, |c| c.transfer.to != person("bo", 2))
+            .is_none()
+    );
+    let mut wrong = pin.clone();
+    wrong.hash[0] ^= 1;
+    assert!(
+        page.verify(
+            &Review {
+                pin: &wrong,
+                ..check
+            },
+            |_| true
+        )
+        .is_none()
+    );
+    for change in 0..7 {
+        let mut bad = page.clone();
+        let step = &mut bad.executed[0];
+        let mut order = step.decision.open(&keys[0].key).unwrap();
+        match change {
+            0 => {
+                bad.executed.remove(0);
+            }
+            1 => bad.executed.reverse(),
+            2 => {
+                order.grant = None;
+                step.decision = Signed::sign(&order, &key(7)).unwrap();
+            }
+            3 => {
+                order.suspension = Some(Id::fresh());
+                step.decision = Signed::sign(&order, &key(7)).unwrap();
+            }
+            4 => {
+                order.authority.channel.creation = Id::fresh();
+                step.decision = Signed::sign(&order, &key(7)).unwrap();
+            }
+            5 => bad.link.next.roster.signature[0] ^= 1,
+            _ => step.joint.acceptance = page.executed[1].joint.acceptance.clone(),
+        }
+        assert!(
+            bad.verify(&check, |_| true).is_none(),
+            "accepted alteration {change}"
+        );
+    }
+}
+
 fn closed(standing: Standing, grant: Option<Digest>) -> Option<FinalClosure> {
     let k = server();
     let at = origin(&k);

@@ -13,6 +13,12 @@ keys with separate purposes. They refer to the invitation by its
 verified place digest. They contain no room key or ticket and confer
 no access to past or future content.
 
+A device generates a fresh in-memory OpenMLS HPKE recipient for
+one succession request. Bind the seal to the signed request and
+check the host signature on the request and ciphertext digests.
+A lost reply needs a new recipient. Neither room nor history keys
+participate. Verify every signed link before using the new roster.
+
 A last-member decision uses the caller's verified MLS admissions
 and the host's current membership records. A signed last-member
 confirmation cannot authorize unconditional channel deletion.

@@ -2,6 +2,9 @@
 //! the designation nor its acceptance goes into a member's proof.
 use super::*;
 
+pub mod delivery;
+pub mod replay;
+
 /// Only an executed transfer on final closure in good standing. This
 /// never authorizes a handoff, a promotion or an appointment on its own.
 #[derive(derive_more::Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

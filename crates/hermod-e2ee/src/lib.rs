@@ -50,6 +50,7 @@ pub mod replay;
 pub mod retirement;
 pub mod room;
 pub mod round;
+pub mod succession;
 
 use std::collections::{HashMap, VecDeque};
 use std::convert::Infallible;

@@ -140,7 +140,7 @@ impl Inheritance {
 }
 
 impl crate::moderation::ChannelState {
-    fn matches_authority(&self, head: &Authority, room: &str) -> bool {
+    pub(super) fn matches_authority(&self, head: &Authority, room: &str) -> bool {
         self.rosters
             .last()
             .is_some_and(|r| head.binds(r, self.policy.as_ref()))
@@ -256,12 +256,17 @@ impl crate::moderation::ChannelState {
         }
         let result = proof.resolve(before, host, home, now)?;
         if let Resolution::Inherit { head, effective } = &result {
-            self.inheritance = Some(Inheritance {
-                digest: head.transition?,
-                verified: Some(Box::new(((**head).clone(), effective.clone()))),
-            });
+            self.inherit((**head).clone(), effective.clone())?;
         }
         Some(result)
+    }
+
+    pub(super) fn inherit(&mut self, head: Authority, effective: Vec<Admin>) -> Option<()> {
+        self.inheritance = Some(Inheritance {
+            digest: head.transition?,
+            verified: Some(Box::new((head, effective))),
+        });
+        Some(())
     }
 
     /// The caller retains the exact proof chain and this signed link.

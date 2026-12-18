@@ -6,6 +6,7 @@ pub mod intake;
 pub mod observer;
 pub mod policy;
 pub mod storage;
+pub mod succession;
 
 use hermod_proto::binding::Membership;
 use openmls::prelude::{Ciphersuite, Credential, CredentialType};

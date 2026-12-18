@@ -196,6 +196,13 @@ effect. These statements identify the two accounts, authority and
 place by signed bindings. They omit private offers, invitation
 labels and unrelated designations.
 
+The recovery reply is sealed for one continuing device. That
+device sees the executed parties, signed roster, rules, final
+account event and its signed predecessor when present. A relay
+can see the request, routing and reply sizes, but receives no
+plaintext succession history. Keep the authoritative links with
+the channel. Discard each short-lived delivery after verification.
+
 An authorized restart review discloses the old signed policy, the
 rosters from the device's pin and the signed approval to its follower
 in transit. The approval includes an opaque holding id. The host and
