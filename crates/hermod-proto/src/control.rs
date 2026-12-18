@@ -732,6 +732,7 @@ impl Signed<OwnershipDecision> {
 pub mod closure;
 pub mod leave;
 pub mod settlement;
+pub mod succession;
 pub mod transfer;
 
 #[cfg(test)]

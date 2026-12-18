@@ -132,6 +132,11 @@ pub enum Change {
     Owner {
         request: Signed<OwnerChange>,
     },
+    /// Required for private successor offers and positive replies.
+    Conditional {
+        request: Signed<OwnerChange>,
+        signature: crate::control::succession::Signature,
+    },
     TransferComplete {
         transfer: Box<TransferComplete>,
     },
@@ -211,6 +216,7 @@ impl Mutation {
                     && c.home != c.hub
             }
             Change::Owner { .. }
+            | Change::Conditional { .. }
             | Change::TransferComplete { .. }
             | Change::ContinueRoster { .. }
             | Change::Grant { .. } => a.operation == Operation::Control,
@@ -401,6 +407,9 @@ pub struct OwnershipView {
     pub head: Authority,
     pub assignment: Assignment,
     pub candidate: Option<Account>,
+    /// Verified invitation digest for this private candidate only.
+    pub place: Option<Digest>,
+    pub conditional: Option<Signed<crate::control::succession::ConditionalTransfer>>,
     pub pending: Option<Signed<OwnerChange>>,
     pub successor: Option<crate::control::Consent>,
 }

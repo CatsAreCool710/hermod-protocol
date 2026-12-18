@@ -8,6 +8,11 @@ order without holding content keys.
 Each room keeps its own challenge and verified device binding.
 The session id selects that binding and grants no authority by itself.
 
+Both private succession signatures use the existing account signing
+keys with separate purposes. They refer to the invitation by its
+verified place digest. They contain no room key or ticket and confer
+no access to past or future content.
+
 A last-member decision uses the caller's verified MLS admissions
 and the host's current membership records. A signed last-member
 confirmation cannot authorize unconditional channel deletion.

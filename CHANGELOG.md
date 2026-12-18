@@ -4,6 +4,8 @@ What changed in each release of the Hermod protocol, the wire protocol and end-t
 
 ## [0.1.0] Unreleased
 
+- Bind private succession to two signatures so members can verify a transfer without the original offer and invitation.
+
 - Verify private restarts against the pinned Owner and prior signed rules on reconnect. Only the host and Owner compare the local assignment id.
 
 - Verify retiring Remove keys against the exact installed MLS sender. Keep ordinary restart evidence through rotation and reject later retirement or revocation for live work.

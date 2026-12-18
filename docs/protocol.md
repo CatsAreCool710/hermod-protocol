@@ -1618,6 +1618,18 @@ Only a current member on the same host can accept. The recipient checks
 the proposed change and signs the reply over the exact offer. Sending an
 offer alone never changes authority or removes the sender.
 
+For a private succession use `Conditional` with the signed offer.
+The Owner also signs a `ConditionalTransfer` for final closure in
+good standing. It binds the exact assignment, authority, candidate,
+offer digest and verified invitation digest. Check that the place
+is current and the account is a local member who is not a guest.
+The candidate checks the two signatures and countersigns that
+transfer with the later acceptance head and reply digest. Send
+the signed reply with this countersignature. Neither party needs
+to be online when the other signs. Check the pair against the
+original records and the same place at acceptance and execution.
+Decline, withdrawal and ordinary handoff keep their own actions.
+
 `TransferComplete` carries the accepted offer and reply, the outgoing
 Owner’s signed next roster and the incoming Owner’s signed copy of
 the existing policy under the next index. Check the hash, predecessor,

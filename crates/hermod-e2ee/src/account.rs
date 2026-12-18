@@ -332,6 +332,50 @@ impl AccountSecret {
         hermod_proto::record::Signed::sign(change, &key)
     }
 
+    /// The caller verifies the non-guest place and the current authority
+    /// independently. Sign the public part only for this exact private
+    /// decision. Neither action alone transfers the channel.
+    pub fn sign_conditional_change(
+        &self,
+        change: &hermod_proto::control::OwnerChange,
+        place: hermod_proto::record::Digest,
+        pending: Option<(
+            &hermod_proto::record::Signed<hermod_proto::control::OwnerChange>,
+            &hermod_proto::record::Signed<hermod_proto::control::succession::ConditionalTransfer>,
+        )>,
+    ) -> Option<hermod_proto::wire::Change> {
+        use hermod_proto::{
+            control::{
+                Consent,
+                succession::{ConditionalTransfer, Signature},
+            },
+            record::Signed,
+        };
+        let request = self.sign_owner_change(change)?;
+        let assignment = &change.assignment;
+        let head = &change.authority;
+        let signature = match pending {
+            None => {
+                let body = ConditionalTransfer::for_offer(&request, assignment, head, place)?;
+                Signature::Offer {
+                    signed: Signed::sign(&body, &self.identity())?,
+                }
+            }
+            Some((offer, transfer)) => {
+                let consent = Consent {
+                    offer: offer.clone(),
+                    reply: request.clone(),
+                };
+                let body =
+                    transfer.countersignature(&consent, assignment, head, &change.actor, place)?;
+                Signature::Acceptance {
+                    signed: Signed::sign(&body, &self.identity())?,
+                }
+            }
+        };
+        Some(hermod_proto::wire::Change::Conditional { request, signature })
+    }
+
     /// As one of a channel's staff, signs an action of `kind` on the
     /// account at `account`, in `room` whose group `group` is at `epoch`
     /// on this device, at `at`: for the server and the channel's members

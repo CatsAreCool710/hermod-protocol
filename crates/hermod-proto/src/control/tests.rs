@@ -177,6 +177,62 @@ fn consent(answer: Reply) -> Consent {
     );
     Consent { offer, reply }
 }
+#[test]
+fn the_exercisable_transfer_binds_both_records_and_the_exact_verified_place() {
+    use succession::{ConditionalTransfer, Joint};
+    let prior = owner();
+    let candidate = person("sam", 2);
+    let mut grant = consent(Reply::Accept);
+    let place = Digest([8; 32]);
+    let payload = ConditionalTransfer::for_offer(&grant.offer, &prior, &head(), place).unwrap();
+    let transfer = Signed::sign(&payload, &key(1)).unwrap();
+    let mut answer = grant.reply.open(&candidate.identity).unwrap();
+    answer.authority.revision += 1;
+    let accepted = answer.authority.clone();
+    grant.reply = Signed::sign(&answer, &key(2)).unwrap();
+    let proof = transfer
+        .countersignature(&grant, &prior, &accepted, &candidate, place)
+        .unwrap();
+    let joint = Joint {
+        transfer,
+        acceptance: Signed::sign(&proof, &key(2)).unwrap(),
+    };
+    assert!(joint.matches(&grant, &prior, &accepted, &candidate, place));
+    assert!(!joint.matches(&grant, &prior, &accepted, &candidate, Digest([9; 32])));
+    let mut later = prior.clone();
+    later.holding = Id::fresh();
+    assert!(!joint.matches(&grant, &later, &accepted, &candidate, place));
+    let mut new_account = candidate.clone();
+    new_account.incarnation = Id::fresh();
+    assert!(!joint.matches(&grant, &prior, &accepted, &new_account, place));
+    let mut forged = joint.clone();
+    forged.acceptance = Signed::sign(&proof, &key(7)).unwrap();
+    assert!(!forged.matches(&grant, &prior, &accepted, &candidate, place));
+    let mut wrong = payload.clone();
+    wrong.authority.channel.creation = Id::fresh();
+    forged.transfer = Signed::sign(&wrong, &key(1)).unwrap();
+    assert!(
+        !forged
+            .transfer
+            .matches_offer(&grant.offer, &prior, &head(), place)
+    );
+    let mut other = grant.clone();
+    answer.operation = Id::fresh();
+    other.reply = Signed::sign(&answer, &key(2)).unwrap();
+    assert!(!joint.matches(&other, &prior, &accepted, &candidate, place));
+    answer.change = Change::SuccessorReply {
+        offer: grant.offer.digest(),
+        answer: Reply::Withdraw,
+    };
+    other.reply = Signed::sign(&answer, &key(2)).unwrap();
+    assert!(
+        joint
+            .transfer
+            .countersignature(&other, &prior, &accepted, &candidate, place)
+            .is_none()
+    );
+}
+
 fn closed(standing: Standing, grant: Option<Digest>) -> Option<FinalClosure> {
     let k = server();
     let at = origin(&k);

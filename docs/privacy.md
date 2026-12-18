@@ -190,6 +190,12 @@ room id. It contains neither a room key nor invitation labels.
 The continuing-place proof refers to the original ticket and
 acceptance by digest. It does not publish either record.
 
+The host and the two parties to a private succession see the extra
+signatures. Members may check them only once the transfer takes
+effect. These statements identify the two accounts, authority and
+place by signed bindings. They omit private offers, invitation
+labels and unrelated designations.
+
 An authorized restart review discloses the old signed policy, the
 rosters from the device's pin and the signed approval to its follower
 in transit. The approval includes an opaque holding id. The host and
