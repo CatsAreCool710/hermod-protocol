@@ -1560,6 +1560,11 @@ a delisting. Neither cancels a signed departure. Check each overlapping
 cause separately. Refusing a nomination leaves all
 causes intact. Keep the exact signed source bytes for replay.
 
+For an idle removal, compute the start of the signed policy interval
+as `issuer.at - days * 86400`. Both the host's last renewal and the
+member's independent observation of the same unchanged keys must date
+from that second or earlier. Check the signed time even on later replay.
+
 Use `Authenticated` for the MLS authenticated data. Carry one complete
 source per required id in ascending id order. Map each distinct reference
 to an exact pre-change admission in ascending leaf order. Include other

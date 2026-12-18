@@ -566,7 +566,10 @@ the relevant facts.
 - Check a refused admission against its sealed note and previous
   entitlement. A private trust choice cannot remove another device.
 - Check signed idle policy and observation against an independently
-  observed interval of unchanged keys (30 to 365 days). Unknowns wait.
+  observed interval of unchanged keys (30 to 365 days). Both records
+  must cover all those days up to the signed observation time. A
+  member may have learned of the last change later than the host.
+  Waiting to replay the record cannot fill a gap. Unknowns wait.
 
 A structurally safe but disputed removal leaves a durable audit, even
 on the removed device. Report an unjustified removal and let an eligible

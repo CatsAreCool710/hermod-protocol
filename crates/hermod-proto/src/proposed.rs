@@ -307,17 +307,19 @@ impl Cause {
         let Some(idle) = observation.open(&hub.key.key) else {
             return false;
         };
+        // Both histories must cover the entire policy interval ending
+        // at issuance. A host may have seen the update earlier, before
+        // the change reached a member or while the room was offline.
+        let Some(start) = idle.issuer.at.checked_sub(i64::from(idle.days) * 86400) else {
+            return false;
+        };
         idle.place == *place
             && hub.issued(&idle.issuer, now)
             && idle.policy == policy
             && policy == Idle::policy(hub.domain, idle.days)
-            && idle.since >= 0
             && (LEAST_IDLE_DAYS..=MOST_IDLE_DAYS).contains(&idle.days)
-            && observed_since.is_some_and(|since| since <= idle.since)
-            && idle
-                .since
-                .checked_add(i64::from(idle.days) * 86400)
-                .is_some_and(|end| end <= idle.issuer.at)
+            && (0..=start).contains(&idle.since)
+            && observed_since.is_some_and(|since| (0..=start).contains(&since))
     }
 }
 

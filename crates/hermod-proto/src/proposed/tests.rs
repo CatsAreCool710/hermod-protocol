@@ -354,6 +354,21 @@ fn a_signed_interval_alone_never_proves_idleness() {
     assert!(cause.covers_idle(place, &hub, policy, Some(10), now));
     assert!(!cause.covers_idle(place, &hub, policy, None, now));
     assert!(!cause.covers_idle(place, &hub, policy, Some(11), now));
+    assert!(!cause.covers_idle(place, &hub, policy, Some(-1), now));
+    // The host saw the update three seconds before this reviewer.
+    // Only the common interval ending at issuance counts, even on replay.
+    let earlier = Cause::Idle {
+        observation: Signed::sign(
+            &Idle {
+                since: 7,
+                ..idle.clone()
+            },
+            &key(9),
+        )
+        .unwrap(),
+    };
+    assert!(earlier.covers_idle(place, &hub, policy, Some(10), now));
+    assert!(!earlier.covers_idle(place, &hub, policy, Some(11), now + 86400));
     assert!(!cause.covers_idle(place, &hub, Digest([2; 32]), Some(10), now));
     assert!(!cause.covers_idle(place, &hub, policy, Some(10), now - 1));
     for (since, days, claim) in [
