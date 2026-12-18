@@ -2157,3 +2157,14 @@ membership signer even when a device occurs twice. An unknown arrival
 epoch stays unknown. Missing or conflicting account evidence prevents
 adoption. Repeat verification inside the write that advances the
 group. A new join cannot create a second place for the same device.
+
+A device with the frozen epoch can ask for each account once with
+`cutover_member`. It supplies the existing signed room credential
+and MLS membership public key. Require an authenticated opening in
+that room. For a remote account ask its home over the signed server
+link. Only the account present at cutover can match. Require the
+exact canonical address, identity, room and membership signature.
+The device matches the `cutover_account` reply to the request digest
+and its own trusted evidence. The hub checks each occupied leaf
+again at submission, including the current signed list or the
+verified terminal event. No lookup authorizes a join or removal.

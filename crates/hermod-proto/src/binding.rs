@@ -142,6 +142,55 @@ impl Membership {
     }
 }
 
+/// A credential already present in a confirmed, frozen group. Only
+/// its own home can resolve it. This is neither a directory request by
+/// name nor proof of an active account or permission to send.
+#[derive(derive_more::Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[debug("CutoverMember(<redacted>)")]
+#[serde(deny_unknown_fields)]
+pub struct CutoverMember {
+    pub room: String,
+    pub membership: Membership,
+    #[serde(with = "serde_with::As::<crate::B64>")]
+    pub membership_key: [u8; 32],
+}
+
+impl CutoverMember {
+    pub fn home(&self) -> Option<&str> {
+        let address = &self.membership.cert.address;
+        let domain = crate::split_address(address).1?;
+        (valid_room(&self.room)
+            && normalized(domain)
+            && account_of_server(address, domain).as_ref() == Some(address)
+            && self.membership.valid_for(&self.room, &self.membership_key))
+        .then_some(domain)
+    }
+
+    /// The lifetime itself must come from the authenticated home and
+    /// agree with any earlier answer. No value is encoded in old leaves.
+    pub fn matches(&self, account: &Account) -> bool {
+        self.home().is_some_and(|home| account.at_home(home))
+            && self.membership.cert.address == account.address
+            && self.membership.identity_key == account.identity
+    }
+
+    pub fn reference(&self) -> crate::record::Digest {
+        crate::record::Digest::of(
+            "adoption member lookup",
+            &[
+                self.room.as_bytes(),
+                &self.membership_key,
+                self.membership.cert.address.as_bytes(),
+                &self.membership.identity_key,
+                self.membership.cert.device.as_bytes(),
+                &self.membership.cert.key,
+                &self.membership.cert.signature,
+                &self.membership.signature,
+            ],
+        )
+    }
+}
+
 /// One occupied leaf. A path refresh preserves this record. Replacing
 /// even the same key at the same index starts another admission.
 #[derive(derive_more::Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

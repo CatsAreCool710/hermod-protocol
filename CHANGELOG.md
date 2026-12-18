@@ -4,6 +4,8 @@ What changed in each release of the Hermod protocol, the wire protocol and end-t
 
 ## [0.1.0] Unreleased
 
+- Resolve existing members at adoption using their signed room credentials and the account lifetimes present at their respective homes at cutover.
+
 - Recover missed MLS handshakes after a restart from a saved group head. Keep the original replay limits and seal delivery to each entitled prior member's device.
 
 - Check a continuing member's original invitation after a change of room key while verifying the self-join in the current group.

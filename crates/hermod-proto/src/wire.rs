@@ -233,6 +233,10 @@ impl Mutation {
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Request {
+    /// Only in the authenticated frozen group, before submission.
+    CutoverMember {
+        member: Box<crate::binding::CutoverMember>,
+    },
     /// Resolve before creating an invitation. Carries no room or peer list.
     ContactIdentity {
         address: String,
@@ -423,6 +427,10 @@ pub struct OwnershipView {
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "event", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Event {
+    CutoverAccount {
+        request: Digest,
+        account: Account,
+    },
     CaseRoute {
         request: Digest,
         route: CaseRoute,

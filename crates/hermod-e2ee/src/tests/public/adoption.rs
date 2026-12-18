@@ -97,6 +97,24 @@ async fn adopt(kim: &mut Device, other: &Device, members: usize) -> Hub {
         first.signer.public()
     );
     assert!(pending.accept(proof, &list, now).is_some());
+    assert!(kim.adoption_members(&stale).is_err());
+    let lookups = kim.adoption_members(&frozen).unwrap();
+    assert_eq!(lookups.len(), members.min(2));
+    let own = lookups.iter().find(|q| q.matches(&maker)).unwrap();
+    assert_eq!(own.home(), Some("example.org"));
+    assert!(!own.matches(&guest));
+    let mut swapped = own.clone();
+    swapped.room = hermod_proto::to_b64(&[93; 32]);
+    assert_ne!(swapped.reference(), own.reference());
+    assert!(swapped.home().is_none());
+    let mut changed = own.clone();
+    changed.membership_key[0] ^= 1;
+    assert!(changed.home().is_none());
+    assert_ne!(changed.reference(), own.reference());
+    assert!(!format!("{own:?}").contains(&maker.address));
+    if members > 1 {
+        assert!(lookups.iter().any(|q| q.matches(&guest)));
+    }
     let resolve = |m: &crate::Member| {
         Some(if m.address == maker.address {
             maker.clone()
@@ -212,6 +230,15 @@ async fn a_large_group_is_joined_with_its_tree_apart() {
 #[ignore = "a measurement: run on its own, with --release"]
 async fn a_group_of_two_thousand() {
     large(2000).await
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_remote_admission_selects_its_own_home_before_adoption() {
+    let mut accounts = Accounts::default();
+    let mut kim = accounts.device("kim@example.org").await;
+    let other = accounts.device("sam@example.net").await;
+    let hub = adopt(&mut kim, &other, 2).await;
+    assert!(hub.roster.iter().any(|m| m.account.at_home("example.net")));
 }
 
 #[tokio::test(flavor = "multi_thread")]

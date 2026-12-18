@@ -4,7 +4,7 @@
 use super::*;
 use crate::{Member, Storage};
 use hermod_proto::{
-    binding::{Account, Challenge, Opening},
+    binding::{Account, Challenge, CutoverMember, Opening},
     keys::SignedDeviceList,
     wire::Adoption,
 };
@@ -72,6 +72,48 @@ impl Device {
         self.retain_admission(&actor)?;
         self.retained(&actor)?
             .prove(self, hub, challenge, current, Some(opening))
+    }
+
+    /// Resolve accounts before offering the tree. A stale claimant can
+    /// stop retirement but cannot present credentials from its old epoch.
+    pub fn adoption_members(&mut self, frozen: &Adoption) -> Result<Vec<CutoverMember>> {
+        let room = &frozen.room;
+        self.hold_output(room);
+        ensure!(!waiting(&mut self.conn, room), "unresolved former change");
+        let id = current_group_id(&mut self.conn, room).context("missing earlier group")?;
+        let mls = MlsGroup::load(&Storage::new(&mut self.conn), &id)?
+            .context("missing active membership")?;
+        ensure!(
+            mls.is_active()
+                && mls.pending_commit().is_none()
+                && hermod_proto::binding::belongs_to_room(room, id.as_slice())
+                && mls.epoch().as_u64() == frozen.epoch
+                && mls
+                    .public_group()
+                    .group_context()
+                    .extensions()
+                    .iter()
+                    .next()
+                    .is_none(),
+            "not the frozen group"
+        );
+        let mut seen = std::collections::HashSet::new();
+        let mut queries = Vec::new();
+        for m in mls.members() {
+            let membership = hermod_mls::credential(room, &m.credential, &m.signature_key)
+                .context("unverified member")?;
+            if seen.insert((
+                membership.cert.address.clone(),
+                membership.identity_key.clone(),
+            )) {
+                queries.push(CutoverMember {
+                    room: room.clone(),
+                    membership,
+                    membership_key: m.signature_key.as_slice().try_into()?,
+                });
+            }
+        }
+        Ok(queries)
     }
 
     /// Resolve each existing credential against trusted account history.
