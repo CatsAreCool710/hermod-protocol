@@ -370,6 +370,7 @@ fn a_start_cannot_switch_snapshot_or_revision_or_reuse_the_private_room() {
         let start = StartOver {
             frozen,
             previous: state.head.digest(),
+            handshakes: [9; 32],
             starter: recipient.clone(),
             place: proof.digest(),
             create: Commit { attempt, objects },

@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 
 pub mod approval;
+pub mod handshake;
 pub mod replay;
 
 #[derive(derive_more::Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -441,6 +442,8 @@ pub struct RestartPage {
 pub struct StartOver {
     pub frozen: Digest,
     pub previous: Digest,
+    /// HPKE recipient derived from the old room key for this exact head.
+    pub handshakes: [u8; 32],
     pub starter: Device,
     pub place: Digest,
     pub create: Commit,
@@ -469,6 +472,7 @@ impl Signed<StartOver> {
             && start.frozen == old.digest()
             && old.open(&hub.key.key).as_ref() == Some(snapshot)
             && start.previous == snapshot.head.digest()
+            && start.handshakes != [0; 32]
             && a.operation == Operation::StartOver
             && start.create.valid()
             && a.base == 0

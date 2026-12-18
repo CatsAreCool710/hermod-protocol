@@ -337,6 +337,9 @@ pub enum Request {
     Succession {
         request: Signed<crate::control::succession::delivery::Lookup>,
     },
+    RetiredHandshake {
+        request: Signed<crate::restart::handshake::Lookup>,
+    },
     RestartProof {
         attempt: Attempt,
         anchor: Box<crate::restart::replay::Anchor>,
@@ -532,6 +535,11 @@ pub enum Event {
     },
     Succession {
         delivery: Signed<crate::control::succession::delivery::Delivery>,
+        #[serde(with = "serde_with::As::<crate::B64>")]
+        ciphertext: Vec<u8>,
+    },
+    RetiredHandshake {
+        delivery: Signed<crate::restart::handshake::Delivery>,
         #[serde(with = "serde_with::As::<crate::B64>")]
         ciphertext: Vec<u8>,
     },

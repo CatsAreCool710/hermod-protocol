@@ -2,6 +2,7 @@
 //! neither creates member secrets nor holds a proposal signing key.
 
 pub mod coverage;
+pub mod handshake;
 pub mod intake;
 pub mod observer;
 pub mod policy;

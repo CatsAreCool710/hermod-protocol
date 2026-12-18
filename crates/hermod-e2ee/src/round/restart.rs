@@ -147,6 +147,7 @@ impl Proof {
 
 pub(super) struct Start<'a> {
     pub(super) frozen: &'a Frozen<'a>,
+    handshakes: [u8; 32],
     verified: Verified,
     room: &'a RoomKey,
     place: &'a Signed<Place>,
@@ -197,6 +198,7 @@ impl Start<'_> {
         let value = StartOver {
             frozen: self.verified.frozen(),
             previous: self.anchor().digest(),
+            handshakes: self.handshakes,
             starter: device.clone(),
             place: self.place.digest(),
             create,
@@ -292,6 +294,9 @@ impl Device {
         let e = self.enroll(&who.account, &next.group)?;
         let start = Start {
             frozen: recovery.frozen,
+            handshakes: recovery
+                .old_room
+                .handshake_recipient(self, verified.state().head.digest())?,
             verified,
             room: &room,
             place: right.signed,

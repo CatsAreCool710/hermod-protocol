@@ -173,6 +173,22 @@ sets an explicit audit gap.
 
 ## Reviewing a restart
 
+An entitled prior member may still need the last few changes to
+verify a successor or a restart. The host seals only those handshake
+records to a recipient derived from the previous room key and final
+head. It keeps receipt-specific fingerprints of eligible prior accounts
+and their earliest covered epoch while the records remain. The host can
+see who requests which change. A follower sees requests, timing and
+sizes. A fresh device key protects each answer even in a public room,
+where anyone knowing the name can derive the room key.
+
+Keep at most 64 changes across both generations and no record
+older than 30 days from its original acceptance. Earlier erasure
+can leave a gap. Delete the records on channel deletion or another
+change of group. No voice, text, receipts for messages, attachments,
+history keys, clear joining exports or extra invitation records
+enter this store.
+
 When an account closes while suspended, its private channel decisions
 identify the active suspension by event id. They omit the reason and
 the unused designation. A public decision carries no suspension id.

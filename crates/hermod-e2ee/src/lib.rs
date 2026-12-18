@@ -43,6 +43,7 @@ pub mod admission;
 pub mod audience;
 pub mod grant;
 pub mod handoff;
+pub mod handshake;
 pub mod membership;
 pub mod profile;
 mod queue;

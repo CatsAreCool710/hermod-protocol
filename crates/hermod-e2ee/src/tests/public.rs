@@ -1,4 +1,5 @@
 //! Device operations against a real public observer and Remove signer.
+mod handshakes;
 use super::{Accounts, Device, Storage, announcement, assert_closed, lobby, origin, room};
 use crate::{
     Applied, Provider,

@@ -1991,6 +1991,31 @@ head and frozen manifest in the new creator's immediate self-update.
 The signed request covers every sealed review page in order. Each
 page has a distinct digest and its own 4 MiB ceiling.
 
+## Recovering the last old handshakes
+
+The starter's signed request includes an OpenMLS HPKE public key
+derived for the final old head from the old room secret. Before
+retiring live state, seal each still-replayable join, renewal,
+rotation or removal with its original signed head, side evidence
+and any sealed join copy. Bind the seal to the signed restart
+receipt and preceding head. Carry the original acceptance time.
+Count commits across the restart and prune at the ordinary limits.
+
+Use a signed `RetiredHandshake` request before deciding succession
+or requesting restart proof. Bind the prior channel, group, receipt,
+locally verified preceding head, part number, fresh HPKE key and
+live device challenge. Require an occupied prior place covering
+that change, a continuing right and a currently authorized device.
+Repeat these checks on every part. Seal the answer to that request
+and verify its host signature, digests, length and order.
+
+Start with a saved, authenticated snapshot and the previous room
+key. Use a disposable OpenMLS public group. Verify the same proposal,
+sender, path, join copy, backing, key log, signed head and admission
+rules as live delivery. Reproduce the exact final head in the
+restart receipt before relying on the result. A mismatch or gap
+keeps the prior pins. This path never opens the retired room.
+
 ## Private restart delivery
 
 Use the minimal receipt only to locate the winner. For `RestartProof`
