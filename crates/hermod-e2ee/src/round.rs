@@ -457,6 +457,7 @@ impl Device {
         let id = GroupId::from_slice(&at.group.group);
         let key = base.installed.context("missing current proposer")?;
         let actor = enrollment.admission(0, Some(0))?;
+        let replaced = restart.map(|s| s.superseded(self)).transpose()?.flatten();
         ensure!(
             at.epoch == 0
                 && base.previous.is_none()
@@ -464,7 +465,10 @@ impl Device {
                 && actor.group == at.group
                 && key.domain == base.channel.host
                 && key.status == KeyStatus::Active
-                && !waiting(&mut self.conn, &at.group.room),
+                && (!waiting(&mut self.conn, &at.group.room)
+                    || replaced
+                        .as_ref()
+                        .is_some_and(|d| d.attempt().group.room == at.group.room)),
             "invalid start"
         );
         let config = crate::group_config()
@@ -484,6 +488,29 @@ impl Device {
             replacement: None,
         };
         let mut tx = block(self.conn.begin())?;
+        if let Some(old) = replaced {
+            let a = old.attempt();
+            let former = GroupId::from_slice(&a.group.group);
+            ensure!(
+                former != id
+                    && current_group_id(&mut tx, &a.group.room).as_ref() != Some(&former)
+                    && old.actor().account == actor.account
+                    && old.actor().device == actor.device
+                    && old.actor().device_key == actor.device_key,
+                "different or settled starter"
+            );
+            let provider = Provider::new(&mut tx, &self.crypto);
+            MlsGroup::load(provider.storage(), &former)?
+                .context("missing prior draft")?
+                .delete(provider.storage())?;
+            crate::membership::erase(&mut tx, old.actor())?;
+            restart::discard(&mut tx, a)?;
+            block(
+                sqlx::query("DELETE FROM hermod_device WHERE key=?")
+                    .bind(draft_key(&a.group.room))
+                    .execute(&mut *tx),
+            )?;
+        }
         let provider = Provider::new(&mut tx, &self.crypto);
         ensure!(
             MlsGroup::load(provider.storage(), &id)?.is_none(),

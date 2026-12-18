@@ -237,6 +237,34 @@ pub(super) struct Start<'a> {
     pub(super) private: bool,
 }
 impl Start<'_> {
+    /// Called only after fresh coverage and eligibility checks. A new
+    /// revision of the *same* predecessor cancels an unactivated review.
+    /// A concurrent winner, a second snapshot at the same revision and
+    /// an already settled destination all require reconciliation instead.
+    pub(super) fn superseded(&self, device: &mut Device) -> Result<Option<Draft>> {
+        let previous = self.frozen.anchor;
+        let group = &previous.attempt.group;
+        let Some(old) = device.saved_start(&previous.channel, group)? else {
+            return Ok(None);
+        };
+        let at = &self.verified.state().position;
+        let a = &old.attempt;
+        ensure!(
+            old.previous == *previous
+                && old.frozen != self.verified.frozen()
+                && &at.group == group
+                && at.revision >= a.revision
+                && at.control_revision >= a.control_revision
+                && (at.revision > a.revision || at.control_revision > a.control_revision),
+            "restart already awaiting settlement"
+        );
+        let draft = device
+            .draft(&a.group.room)?
+            .context("restart already activated")?;
+        ensure!(draft.attempt() == a, "unrelated starter");
+        Ok(Some(draft))
+    }
+
     pub(super) fn anchor(&self) -> &Signed<Head> {
         &self.verified.state().head
     }

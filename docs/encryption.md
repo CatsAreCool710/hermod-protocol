@@ -170,6 +170,13 @@ It rechecks the draft or settled first head. The local index and
 temporary room key are deleted together on rejection or once the
 accepted room has been saved. The index cannot authorize a start.
 
+Rotation or succession can cancel a pending review. Check the same
+predecessor, a strictly newer removal or control revision with neither
+revision going back, and fresh coverage and eligibility. Only then
+can the same device replace its tentative attempt. Save the new draft
+and erase the cancelled group's keys and signer in one transaction.
+Never replace a settled destination this way.
+
 There is one group per conversation, in the conversation's room (see
 [Rooms](privacy.md#rooms)): a channel, or two contacts who added each
 other. The room key protects current joining material, admission notes

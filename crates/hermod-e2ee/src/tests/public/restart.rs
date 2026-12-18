@@ -317,6 +317,17 @@ async fn private_restart(starter: &str, holder: &str, close: bool) {
     assert_ne!(room, old_key);
     assert_eq!(phone.restart_room(draft.attempt()).unwrap(), room);
     assert!(!phone.is_ready(&room.id()));
+    // No progress in either revision. Leave this exact attempt intact.
+    assert!(
+        phone
+            .start_over(&recovery, &right, &hub.key, true, &mut check)
+            .is_err()
+    );
+    assert_eq!(phone.restart_room(draft.attempt()).unwrap(), room);
+    assert_eq!(
+        phone.draft(&room.id()).unwrap().unwrap().attempt(),
+        draft.attempt()
+    );
     {
         use hermod_proto::{
             binding::{Id, Pending},

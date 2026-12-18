@@ -4,6 +4,8 @@ What changed in each release of the Hermod protocol, the wire protocol and end-t
 
 ## [0.1.0] Unreleased
 
+- Replace a cancelled restart draft atomically after verifying a newer removal or ownership revision for the same previous head.
+
 - Find an interrupted restart from the exact previous channel creation and MLS group in the encrypted device store, including after settlement.
 
 - Recover the original signed invitation for a private restart over a bounded sealed exchange with an already entitled reviewer.
