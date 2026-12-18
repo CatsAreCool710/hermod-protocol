@@ -239,6 +239,10 @@ impl ReportedItem {
 /// A report as a device sends it. Its `Debug` leaves out what it says.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NewReport {
+    /// Used only to forward a private case to its host. The report
+    /// remains reviewable if there is no usable membership proof.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub route: Option<crate::control::settlement::CaseRoute>,
     /// Made by the app, a UUID version 7, so that a report sent twice
     /// is kept once.
     pub id: String,
@@ -456,6 +460,13 @@ impl NewReport {
     pub fn check(&self) -> Result<(), &'static str> {
         if !valid_report_id(&self.id) {
             return Err("That report has no valid id.");
+        }
+        if self.route.is_some()
+            && !(self.forward
+                && self.hub.is_some()
+                && matches!(&self.about,ReportAbout::PrivateChannel{room} if Some(room)==self.room.as_ref()))
+        {
+            return Err("That case reference does not belong to this report.");
         }
         check_report(&self.note, &self.items)
     }
@@ -682,6 +693,15 @@ impl Report {
     /// named only if the receiving server hosts it; otherwise the items
     /// lose their numbers, which would mean nothing there.
     pub fn to_forward(&self, to: &str) -> Option<crate::federation::ForwardedReport> {
+        if matches!(self.about, ReportAbout::PrivateChannel { .. }) {
+            return None;
+        }
+        self.reviewed_copy(to)
+    }
+
+    // A private channel must pass through CaseSubmission before it
+    // leaves the home. Never expose this intermediate copy to a caller.
+    pub(crate) fn reviewed_copy(&self, to: &str) -> Option<crate::federation::ForwardedReport> {
         if !self.forward || self.state != ReportState::Open {
             return None;
         }
@@ -953,6 +973,52 @@ mod tests {
     }
 
     #[test]
+    fn a_private_route_is_optional_and_separate_from_report_evidence() {
+        use crate::{binding::Id, control::settlement::CaseRoute};
+        let room = crate::to_b64(&[4; 32]);
+        let route = CaseRoute {
+            case: Id::fresh(),
+            binding: Id::fresh(),
+        };
+        let mut new = NewReport {
+            route: Some(route),
+            id: ID.into(),
+            about: ReportAbout::PrivateChannel { room: room.clone() },
+            category: ReportCategory::Spam,
+            note: String::new(),
+            items: Vec::new(),
+            room: Some(room.clone()),
+            hub: Some("example.net".into()),
+            forward: true,
+            forward_with_name: false,
+            forward_note: false,
+        };
+        assert!(new.check().is_ok());
+        let shown = format!("{new:?} {route:?}");
+        for id in [
+            room,
+            crate::to_b64(&route.case.0),
+            crate::to_b64(&route.binding.0),
+        ] {
+            assert!(!shown.contains(&id));
+        }
+        let body = serde_json::to_value(&new).unwrap();
+        assert_eq!(body["route"].as_object().unwrap().len(), 2);
+        assert_eq!(serde_json::from_value::<NewReport>(body).unwrap(), new);
+        new.forward = false;
+        assert!(new.check().is_err());
+        new.forward = true;
+        new.room = Some(crate::to_b64(&[5; 32]));
+        assert!(new.check().is_err());
+        new.about = ReportAbout::Person {
+            address: "bo@example.net".into(),
+        };
+        assert!(new.check().is_err());
+        new.route = None;
+        assert!(new.check().is_ok());
+    }
+
+    #[test]
     fn forwarding_a_private_case_sends_only_the_reviewed_copy_and_an_opaque_binding() {
         use crate::{binding::Id, control::settlement::CaseSubmission};
         let mut r = report();
@@ -996,7 +1062,17 @@ mod tests {
         );
         assert!(!queue.contains(&r.from) && !queue.contains(&r.note));
         assert!(detail.contains(&r.note));
-        let forwarded = r.to_forward("example.org").unwrap();
+        assert!(r.to_forward("example.org").is_none());
+        r.hub = Some("example.net".into());
+        assert!(r.to_forward("example.net").is_none());
+        let forwarded = crate::control::settlement::CaseSubmission::reviewed(
+            &r,
+            crate::binding::Id::fresh(),
+            "example.org",
+            "example.net",
+            None,
+        )
+        .unwrap();
         for text in [
             queue,
             detail,
@@ -1104,6 +1180,7 @@ mod tests {
         // Every field a report has, as it is written: none holds a
         // signature, a key, a sealed message or a message id.
         let new = NewReport {
+            route: None,
             id: ID.into(),
             about: ReportAbout::Channel {
                 address: "#Lobby@example.org".into(),
@@ -1180,6 +1257,7 @@ mod tests {
     #[test]
     fn a_report_is_checked_for_its_id_its_sizes_and_its_recordings() {
         let new = |note: &str, items: Vec<ReportedItem>| NewReport {
+            route: None,
             id: ID.into(),
             about: ReportAbout::Person {
                 address: "sam@example.net".into(),

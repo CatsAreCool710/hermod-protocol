@@ -686,6 +686,16 @@ answer one with `resolve_report` and an `outcome` of `acted`,
 `no_action` or `false`, delete one with `delete_report`, and pass one
 on with `forward_report`.
 
+For a private channel on another server, a member can request
+an opaque case reference from its host under a bound room session.
+Use a `Control` attempt and `Change::CaseRoute` with the verified
+channel and a fresh random case number equal to the attempt id.
+The signed request carries no evidence or local report id. Check
+the reply against the exact request digest, host and case number.
+Include the returned `route` only in a report for that same private
+channel if forwarding is permitted. Missing proof still permits
+review of the complaint. It grants no authority to act on a channel.
+
 #### Reports to a channel's staff
 
 A channel's staff are the members on its signed roster: its Owners,

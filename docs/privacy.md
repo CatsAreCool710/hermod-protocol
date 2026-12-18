@@ -72,6 +72,11 @@ that proof pending until delivery. It contains no message content.
 
 ### Forwarding a private case
 
+Requesting a reference tells the host which bound device asked for
+one. The reporter's home sees the opaque reference for the selected
+destination. Neither service includes it in staff views or logs.
+The host expires unused references with the membership evidence.
+
 Only the verified host may receive an opaque case binding. Its service
 can correlate that reference with its own admission record. Staff see
 only the submitted evidence. The sender's name and note have separate

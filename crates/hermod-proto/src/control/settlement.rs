@@ -357,6 +357,17 @@ pub enum MemberReason {
     Restarted,
 }
 
+/// The device chooses a fresh case number, unrelated to its report id.
+/// The host returns an opaque reference for that one number. The pair
+/// is service routing only, never evidence of what someone said.
+#[derive(derive_more::Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[debug("CaseRoute(<redacted>)")]
+#[serde(deny_unknown_fields)]
+pub struct CaseRoute {
+    pub case: Id,
+    pub binding: Id,
+}
+
 /// The host maps this random capability to one continuing place and
 /// origin, and on first use to one case. It never goes in staff evidence.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -398,7 +409,7 @@ impl CaseSubmission {
         {
             return None;
         }
-        let reviewed = report.to_forward(host)?;
+        let reviewed = report.reviewed_copy(host)?;
         let subject = CaseSubject::from(&reviewed.about);
         if matches!(subject, CaseSubject::PrivateChannel {}) && report.hub.as_deref() != Some(host)
         {
@@ -407,6 +418,9 @@ impl CaseSubmission {
         let mut items = reviewed.items;
         for item in &mut items {
             item.seq = None;
+            if let crate::ReportedKind::Voice { kept_audio, .. } = &mut item.kind {
+                *kept_audio = 0;
+            }
         }
         let submission = Self {
             case,
@@ -434,8 +448,13 @@ impl CaseSubmission {
         {
             return false;
         }
-        e.items.iter().all(|i|i.seq.is_none() && (i.from==THE_REPORTER||i.from==ANOTHER_MEMBER||
-            e.from.as_ref().is_some_and(|f|crate::same_address(f,&i.from))||matches!(&e.subject,CaseSubject::Person{address} if crate::same_address(address,&i.from))))
+        e.items.iter().all(|i| {
+            i.seq.is_none()
+                && !matches!(i.kind, crate::ReportedKind::Voice { kept_audio, .. } if kept_audio != 0)
+                && (i.from == THE_REPORTER || i.from == ANOTHER_MEMBER
+                    || e.from.as_ref().is_some_and(|f|crate::same_address(f,&i.from))
+                    || matches!(&e.subject,CaseSubject::Person{address} if crate::same_address(address,&i.from)))
+        })
     }
 }
 

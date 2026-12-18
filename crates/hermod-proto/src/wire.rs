@@ -141,6 +141,12 @@ pub enum Change {
     Grant {
         grant: Signed<RestartKeyGrant>,
     },
+    /// Ask for routing under the member's current session. No report,
+    /// evidence or local report id is part of the signed request.
+    CaseRoute {
+        channel: crate::binding::Channel,
+        case: Id,
+    },
 }
 impl Mutation {
     /// Session and signature first. Check operation, manifest and signer
@@ -196,6 +202,13 @@ impl Mutation {
                         .open(key)
                         .is_some_and(|s| s.create.attempt == *a && s.create.valid())
                     && checks(head, guest)
+            }
+            Change::CaseRoute { channel, case } => {
+                let c = &session.binding().challenge;
+                a.operation == Operation::Control
+                    && a.attempt == *case
+                    && channel.host == c.hub
+                    && c.home != c.hub
             }
             Change::Owner { .. }
             | Change::TransferComplete { .. }
@@ -393,6 +406,10 @@ pub struct OwnershipView {
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "event", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Event {
+    CaseRoute {
+        request: Digest,
+        route: CaseRoute,
+    },
     ContactIdentity {
         account: Account,
     },

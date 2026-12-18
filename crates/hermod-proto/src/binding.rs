@@ -658,6 +658,59 @@ mod tests {
     }
 
     #[test]
+    fn a_private_case_route_needs_the_device_on_that_host_and_attempt() {
+        use crate::wire::{Change, Mutation};
+        let pending = issue();
+        let b = binding(pending.challenge());
+        let current = list(5, 8);
+        let proof = b
+            .prove(&key(8), key(9).sign(&b.possession()).to_bytes())
+            .unwrap();
+        let session = pending.accept(proof, &current, 110).unwrap();
+        let mut a = attempt(&b.challenge.room);
+        a.operation = Operation::Control;
+        let ask = |case, host: &str, a: &Attempt| {
+            let channel = Channel {
+                host: host.into(),
+                creation: Id::fresh(),
+                origin_hash: [4; 32],
+            };
+            let body = serde_json::to_vec(&Change::CaseRoute { channel, case }).unwrap();
+            let signature = b.authorize(&key(8), a, &body).unwrap();
+            Mutation {
+                attempt: a.clone(),
+                signature,
+                body,
+            }
+        };
+        let hub = &b.challenge.hub;
+        let mut valid = ask(a.attempt, hub, &a);
+        assert!(
+            matches!(valid.verified(&session,&current,110),Some(Change::CaseRoute{case,..}) if case==a.attempt)
+        );
+        assert!(valid.verified(&session, &current, 160).is_none());
+        assert!(valid.verified(&session, &list(6, 8), 110).is_none());
+        valid.attempt.group.generation += 1;
+        assert!(valid.verified(&session, &current, 110).is_none());
+        assert!(
+            ask(Id::fresh(), hub, &a)
+                .verified(&session, &current, 110)
+                .is_none()
+        );
+        assert!(
+            ask(a.attempt, "other.hermod.test", &a)
+                .verified(&session, &current, 110)
+                .is_none()
+        );
+        a.operation = Operation::Remove;
+        assert!(
+            ask(a.attempt, hub, &a)
+                .verified(&session, &current, 110)
+                .is_none()
+        );
+    }
+
+    #[test]
     fn an_answer_only_authorizes_the_exact_current_attempt_and_bytes() {
         let pending = issue();
         let b = binding(pending.challenge());

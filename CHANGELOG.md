@@ -4,6 +4,8 @@ What changed in each release of the Hermod protocol, the wire protocol and end-t
 
 ## [0.1.0] Unreleased
 
+- Require a device-authorized request for a private case reference. Keep private rooms out of ordinary report forwarding. A complaint can still be reviewed without a reference.
+
 - Limit forwarded notices to member changes from the channel host for the recipient's home. Sign the original channel closure deadline with the delivery.
 
 - Remove device-list dues and the link's due frame. Send signed lists through the durable delivery and receipt exchange for the exact account lifetime.

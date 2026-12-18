@@ -1856,6 +1856,13 @@ verify the final standing against the other account and its home
 key history. A federation receipt only acknowledges durable delivery.
 Keep the surviving peer's local history.
 
+## Private case references
+
+The member's device signs a request for a routing reference with
+the existing session authorization. It covers the host, channel,
+group position and a random attempt. The signature stays out of
+the report. No submitted text or audio is bound to a device key.
+
 ## Finishing local retirement
 
 At retirement remove matching group state through OpenMLS, including

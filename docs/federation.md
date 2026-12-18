@@ -340,13 +340,24 @@ request says whether those staff may pass it on: `forward`,
 `forward_note` if the reporter's note may. `hub` names the server that
 hosts the conversation it happened in, if that is another.
 
-A staff member who decides to pass it on sends `forward_report` with the
-report's `id`, or the operator runs `hermod-server report forward ID`.
+An authorized staff member who decides to pass it on sends
+`forward_report` with the report's `id`.
 The server refuses unless the report is open and its reporter set
 `forward`, and passes a report on once. It goes to the server the
 person or channel it is about is on. If that is the reporter's own
-server, it goes to the server that hosts the conversation. The server
-sends `/report`:
+server, it goes to the server that hosts the conversation.
+
+For a private channel use a signed delivery of `CaseSubmission`
+to its verified host at `/report`. The submission carries a random
+case number, an optional one-use binding, the consent choices and
+the reviewed evidence. Omit the private room, local report id and
+item numbers. A missing or invalid binding disables channel action
+without changing the receipt. A withdrawal names the same case and
+original delivery. Honor it in either arrival order.
+
+### Person and public channel reports
+
+An ordinary `/report` request looks like this.
 
 ```json
 { "id": "019b0f5e-7c3a-7abc-8def-0123456789ab",
