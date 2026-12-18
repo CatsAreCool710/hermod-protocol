@@ -481,6 +481,12 @@ reconciles a missing answer.
 
 ### Waiting for a new device
 
+The encrypted device store keeps the signed joining head and the
+room-sealed join and note for the exact occupied admission. On replay
+the MLS merge and proof write share a transaction. Reopening verifies
+both seals and the signed head again. A stored proof never opens the
+send gate by itself.
+
 A public epoch starts closed. Fetching a device list or a private
 admission proof keeps it closed. A confirmed refusal follows the
 exact admission across renewals and restarts until that place is

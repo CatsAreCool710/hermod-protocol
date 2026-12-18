@@ -4,6 +4,8 @@ What changed in each release of the Hermod protocol, the wire protocol and end-t
 
 ## [0.1.0] Unreleased
 
+- Keep the sealed admission of each occupied device for checking a missed removal after reopening the local store.
+
 - Replace a cancelled restart draft atomically after verifying a newer removal or ownership revision for the same previous head.
 
 - Find an interrupted restart from the exact previous channel creation and MLS group in the encrypted device store, including after settlement.

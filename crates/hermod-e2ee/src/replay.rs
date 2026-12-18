@@ -213,6 +213,7 @@ impl Device {
             "unverified public transition"
         );
         let mut joined = None;
+        let mut admission_proof = None;
         let mut audit = None;
         if op == Operation::Remove {
             let backing = match Authenticated::decode(&aad, base.at) {
@@ -275,6 +276,11 @@ impl Device {
                 .map(|m| Member::check(&name, &m).context("invalid prior credential"))
                 .collect::<Result<Vec<_>>>()?;
             let note = room.open_join_note(a, &sealed_note)?;
+            admission_proof = Some(hermod_proto::restart::AdmissionProof {
+                head: change.head.clone(),
+                sealed_join: change.sealed_join.context("missing sealed join")?.to_vec(),
+                sealed_note,
+            });
             joined = Some(Joined {
                 room: name.clone(),
                 member,
@@ -320,6 +326,9 @@ impl Device {
                 change.head,
                 &next,
             )?;
+            if let Some(proof) = admission_proof {
+                round::checkpoint::record(&mut tx, change.actor, &proof)?;
+            }
             note_places(&mut tx, &group, now);
         } else {
             ensure!(

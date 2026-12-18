@@ -402,6 +402,22 @@ async fn retained_admission_binds_the_note_the_room_copy_and_the_reporting_devic
     );
     let mut changed = proof.clone();
     changed.sealed_note = room.seal_join_note(join.attempt(), b"other").unwrap();
+    assert!(bo.keep_admission(&room, target, &changed).is_err());
+    assert!(bo.saved_admissions(&room).unwrap().is_empty());
+    bo.keep_admission(&room, target, proof).unwrap();
+    assert_eq!(
+        bo.saved_admissions(&room).unwrap(),
+        vec![(target.leaf, proof.clone())]
+    );
+    bo.forget(&room.id());
+    assert!(
+        crate::block(crate::get(
+            &mut bo.conn,
+            &format!("join-proof:{}:{}", room.id(), target.leaf)
+        ))
+        .unwrap()
+        .is_none()
+    );
     assert!(room.admission_note(&hub.base(), target, &changed).is_err());
     assert!(
         kim.refuse_join(&room, &hub.base(), by, target, &changed, FailedRule::Ticket)
@@ -463,6 +479,8 @@ async fn replacing_a_device_keeps_the_old_place_until_the_exact_attempt_wins() {
     hub.accept(&mut bo, &first, None);
     assert_closed(&mut bo);
     let old = first.actor();
+    let original = hub.last_join.clone().unwrap();
+    bo.keep_admission(&lobby(), old, &original).unwrap();
     let other = bo.enroll(&account, &hub.at.group).unwrap();
     assert!(hub.join(&mut bo, &other).is_err());
     assert_eq!(bo.epoch(&room()), Some(2));
@@ -485,6 +503,10 @@ async fn replacing_a_device_keeps_the_old_place_until_the_exact_attempt_wins() {
         .unwrap()
     );
     assert_eq!(bo.epoch(&room()), Some(2));
+    assert_eq!(
+        bo.saved_admissions(&lobby()).unwrap(),
+        vec![(old.leaf, original.clone())]
+    );
     let e = bo.retained(old).unwrap();
     let retry = hub.join(&mut bo, &e).unwrap();
     assert_ne!(retry.attempt(), losing.attempt());
@@ -497,6 +519,11 @@ async fn replacing_a_device_keeps_the_old_place_until_the_exact_attempt_wins() {
     assert_eq!(retry.actor().leaf, old.leaf);
     assert_eq!(retry.actor().membership_key, old.membership_key);
     assert_ne!(retry.actor().admitted, old.admitted);
+    assert!(bo.saved_admissions(&lobby()).unwrap().is_empty());
+    assert!(
+        bo.keep_admission(&lobby(), retry.actor(), &original)
+            .is_err()
+    );
     assert!(bo.retained(old).is_err());
     bo.retained(retry.actor()).unwrap();
     assert_closed(&mut bo);
@@ -694,6 +721,12 @@ async fn replay_needs_the_original_proposal_and_a_removed_device_keeps_its_own_a
     assert_eq!(bo.epoch(&room()), Some(3));
     bo.close().await.unwrap();
     let mut bo = accounts.open(Some(&path), "bo@example.org").await;
+    let cached = bo.saved_admissions(&lobby()).unwrap();
+    assert_eq!(
+        cached,
+        vec![(second.actor().leaf, hub.last_join.clone().unwrap())]
+    );
+    assert_closed(&mut bo);
     let delivered = delivery(&removal, &state.proposals);
     assert_eq!(
         bo.receive_change(&lobby(), &base, &delivered, |p, e| {
@@ -704,6 +737,14 @@ async fn replay_needs_the_original_proposal_and_a_removed_device_keeps_its_own_a
         Applied::Removed
     );
     assert!(bo.retained(place).is_err());
+    assert!(
+        crate::block(crate::get(
+            &mut bo.conn,
+            &format!("join-proof:{}:{}", room(), second.actor().leaf)
+        ))
+        .unwrap()
+        .is_none()
+    );
     bo.close().await.unwrap();
     let mut bo = accounts.open(Some(&path), "bo@example.org").await;
     let unresolved = bo.unresolved(&room()).unwrap();
@@ -732,6 +773,21 @@ async fn replay_needs_the_original_proposal_and_a_removed_device_keeps_its_own_a
     hub.accept(&mut kim, &removal, state.ready_batch().as_ref());
     for member in [&mut kim, &mut rae] {
         use openmls::prelude::tls_codec::Serialize as _;
+        assert!(
+            member
+                .saved_admissions(&lobby())
+                .unwrap()
+                .iter()
+                .all(|(leaf, _)| *leaf != place.leaf)
+        );
+        assert!(
+            crate::block(crate::get(
+                &mut member.conn,
+                &format!("join-proof:{}:{}", room(), place.leaf)
+            ))
+            .unwrap()
+            .is_none()
+        );
         assert_eq!(
             member
                 .group(&room())

@@ -3,7 +3,10 @@
 //! store remains the only local copy of the tree and epoch secrets.
 use super::*;
 use crate::handshake::Replay;
-use hermod_proto::{federation::ServerKey, restart::Restarted};
+use hermod_proto::{
+    federation::ServerKey,
+    restart::{AdmissionProof, Restarted},
+};
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -82,6 +85,7 @@ impl Members {
             previous: Some((signed, head)),
         };
         base.verify(group.public_group())?;
+        prune(conn, &at.group.room, &self.occupied)?;
         let data = Saved {
             at: at.clone(),
             roster: self,
@@ -117,15 +121,86 @@ pub(crate) fn received(
 }
 
 pub(crate) fn forget(conn: &mut SqliteConnection, room: &str) -> Result<()> {
+    // A damaged checkpoint must not prevent erasure of its copies.
+    let prefix = format!("join-proof:{room}:");
     block(
-        sqlx::query("DELETE FROM hermod_device WHERE key=?")
+        sqlx::query("DELETE FROM hermod_device WHERE key=? OR substr(key,1,length(?))=?")
             .bind(format!("checkpoint:{room}"))
+            .bind(&prefix)
+            .bind(&prefix)
             .execute(conn),
     )?;
     Ok(())
 }
 
+// Keep large, room-sealed copies out of the hot checkpoint read. One
+// entry per verified leaf. A replacement can reuse the same index.
+fn proof_key(place: &Admission) -> String {
+    format!("join-proof:{}:{}", place.group.room, place.leaf)
+}
+
+fn prune(conn: &mut SqliteConnection, room: &str, occupied: &[Admission]) -> Result<()> {
+    let Some(value) = block(get(conn, &format!("checkpoint:{room}")))? else {
+        return Ok(());
+    };
+    let old: Saved = serde_json::from_str(&value)?;
+    let next: std::collections::HashMap<_, _> = occupied.iter().map(|p| (p.leaf, p)).collect();
+    for prior in old.roster.occupied {
+        ensure!(prior.group.room == room, "wrong admission room");
+        if next.get(&prior.leaf).copied() != Some(&prior) {
+            block(
+                sqlx::query("DELETE FROM hermod_device WHERE key=?")
+                    .bind(proof_key(&prior))
+                    .execute(&mut *conn),
+            )?;
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn record(
+    conn: &mut SqliteConnection,
+    place: &Admission,
+    proof: &AdmissionProof,
+) -> Result<()> {
+    block(set(conn, &proof_key(place), &serde_json::to_string(proof)?))
+}
+
 impl Device {
+    /// Cache a fetched proof only after verifying the signed head and
+    /// both seals against this device's settled group. No trust result
+    /// is cached. Re-evaluate the ticket, directory and rules on use.
+    pub fn keep_admission(
+        &mut self,
+        room: &RoomKey,
+        place: &Admission,
+        proof: &AdmissionProof,
+    ) -> Result<()> {
+        let pin = self
+            .checkpoint(&room.id())?
+            .context("missing admission checkpoint")?;
+        room.admission_note(&pin.base(), place, proof)?;
+        record(&mut self.conn, place, proof)
+    }
+
+    /// Reconstruct the evidence available immediately before replay.
+    /// A missing proof still needs to be fetched or reported as missing.
+    pub fn saved_admissions(&mut self, room: &RoomKey) -> Result<Vec<(u32, AdmissionProof)>> {
+        let mut found = Vec::new();
+        let Some(pin) = self.checkpoint(&room.id())? else {
+            return Ok(found);
+        };
+        let base = pin.base();
+        for place in base.occupied {
+            if let Some(value) = block(get(&mut self.conn, &proof_key(place)))? {
+                let proof: AdmissionProof = serde_json::from_str(&value)?;
+                room.admission_note(&base, place, &proof)?;
+                found.push((place.leaf, proof));
+            }
+        }
+        Ok(found)
+    }
+
     /// Reload a settled membership. Never select a draft or a head
     /// offered by the server as the beginning of historical replay.
     pub fn checkpoint(&mut self, room: &str) -> Result<Option<Checkpoint>> {

@@ -1544,6 +1544,11 @@ or retirement. Keep at most 64 complete replay records for 30 days.
 
 ## Removal evidence and status
 
+Before replay, restore the proofs for still occupied leaves from the
+local checkpoint. Save a checked join with its merge so the next
+change can refer to it even after a crash. A missing proof remains
+unknown. Never substitute a later occupant of the same leaf.
+
 The host signs `proposed::State` for one group, epoch, control and
 removal revision, installed generation and batch. Keep missing evidence
 explicit. Only a held batch with every required proof can go forward
