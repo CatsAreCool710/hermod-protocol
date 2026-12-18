@@ -287,6 +287,7 @@ impl Device {
             "pending",
             "draft",
             "head",
+            "checkpoint",
             "removal",
             "failed",
             "unresolved",

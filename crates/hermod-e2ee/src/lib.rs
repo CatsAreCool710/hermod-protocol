@@ -2367,6 +2367,9 @@ impl Device {
             }
             delete_group(&mut self.conn, &mut g.mls);
         }
+        if round::checkpoint::forget(&mut self.conn, room).is_err() {
+            tracing::warn!("could not forget the local group checkpoint");
+        }
         // The room's last epochs end now: their kept keys go once their
         // windows are over, like any other's.
         let _ = block(

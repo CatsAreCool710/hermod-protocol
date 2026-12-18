@@ -312,6 +312,14 @@ impl Device {
             if joined.is_some() {
                 round::arrival(&mut tx, &group, change.actor, now)?;
             }
+            round::checkpoint::received(
+                &mut tx,
+                &group,
+                base,
+                change.replacement,
+                change.head,
+                &next,
+            )?;
             note_places(&mut tx, &group, now);
         } else {
             ensure!(
@@ -319,6 +327,7 @@ impl Device {
                 "unexpected local removal"
             );
             group.delete(provider.storage())?;
+            round::checkpoint::forget(&mut tx, &name)?;
             crate::membership::erase(&mut tx, own)?;
             block(
                 sqlx::query("DELETE FROM hermod_device WHERE key=?")

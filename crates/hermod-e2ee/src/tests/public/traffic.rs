@@ -65,6 +65,7 @@ impl Server {
             |_, _| false,
         )
         .unwrap();
+        self.hub().check_saved(d);
         assert_eq!(
             d.review(&base, true, |a| Review::Authorized(
                 &lists[&a.account.address]

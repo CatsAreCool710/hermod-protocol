@@ -44,10 +44,22 @@ fn session(kim: &mut Device, hub: &Hub) -> Binding {
 async fn a_saved_snapshot_bridges_two_missing_changes_but_never_a_substitution()
 -> anyhow::Result<()> {
     let mut people = Accounts::default();
-    let mut kim = people.device("kim@example.org").await;
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("prior.db");
+    let mut kim = people.open(Some(&path), "kim@example.org").await;
     let mut bo = people.device("bo@example.org").await;
     let room = RoomKey::random();
     let mut hub = Hub::create_in(&mut kim, &room).await;
+    kim.close().await?;
+    let mut kim = people.open(Some(&path), "kim@example.org").await;
+    assert!(!kim.is_ready(&room.id()));
+    let own = kim.checkpoint(&room.id())?.unwrap();
+    assert_eq!(own.own(), &hub.roster[0]);
+    assert_eq!(own.base().at, &hub.at);
+    assert_eq!(
+        own.base().previous.unwrap().0,
+        &hub.head.as_ref().unwrap().0
+    );
     let binding = session(&mut kim, &hub);
     let old = hub.head.clone().unwrap();
     let at = hub.at.clone();
@@ -92,6 +104,8 @@ async fn a_saved_snapshot_bridges_two_missing_changes_but_never_a_substitution()
         installed: Some(&hub.key),
         previous: Some((&old.0, &old.1)),
     };
+    let mut replay = kim.replay_retired(&room, &receipt, keys)?;
+    assert_eq!(replay.base().previous.unwrap().0, &old.0);
     let begin = || {
         Replay::begin(
             &room,
@@ -170,7 +184,6 @@ async fn a_saved_snapshot_bridges_two_missing_changes_but_never_a_substitution()
             .receive(connection(), pending, &changed, |_, _, _| true)
             .is_err()
     );
-    let mut replay = begin()?;
     for (sealed, draft) in [(&first, &join), (&second, &renew)] {
         assert!(!replay.complete());
         let mut checked = false;
@@ -193,5 +206,23 @@ async fn a_saved_snapshot_bridges_two_missing_changes_but_never_a_substitution()
     assert_eq!(replay.base().occupied, hub.roster);
     assert!(replay.request(&kim, &binding).is_err());
     assert_eq!(kim.group_epoch(&room.id()).unwrap().1, at.epoch);
+    assert_eq!(kim.checkpoint(&room.id())?.unwrap().base().at, &at);
+    assert!(!kim.is_ready(&room.id()));
+    // A correctly signed head from the right actor still needs to
+    // match the locally held tree. Never repair this from the host.
+    let mut wrong = old.1.clone();
+    wrong.tree = Digest([42; 32]);
+    let different = Signed::sign(&wrong, &kim.device_key).unwrap();
+    crate::set(
+        &mut kim.conn,
+        &format!("head:{}", room.id()),
+        &serde_json::to_string(&different)?,
+    )
+    .await?;
+    assert!(kim.replay_retired(&room, &receipt, keys).is_err());
+    assert!(kim.checkpoint(&room.id()).is_err());
+    assert!(!kim.is_ready(&room.id()));
+    kim.forget(&room.id());
+    assert!(kim.checkpoint(&room.id())?.is_none());
     Ok(())
 }

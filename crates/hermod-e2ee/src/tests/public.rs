@@ -190,6 +190,17 @@ impl Hub {
         );
     }
 
+    fn check_saved(&self, member: &mut Device) {
+        let pin = member.checkpoint(&self.at.group.room).unwrap().unwrap();
+        let base = pin.base();
+        assert_eq!(base.at, &self.at);
+        assert_eq!(base.previous, self.base().previous);
+        assert_eq!(base.installed, Some(&self.key));
+        assert_eq!(base.occupied.len(), self.roster.len());
+        assert!(self.roster.iter().all(|p| base.occupied.contains(p)));
+        assert_eq!(pin.own().account.address, member.address);
+    }
+
     fn join(&self, d: &mut Device, e: &Enrollment) -> anyhow::Result<Draft> {
         self.join_with(d, e, b"signed private invitation")
     }
@@ -652,6 +663,8 @@ async fn replay_needs_the_original_proposal_and_a_removed_device_keeps_its_own_a
         .unwrap();
     bo.synchronize(&base, &origin, &complete, |_, _| false)
         .unwrap();
+    hub.check_saved(&mut kim);
+    hub.check_saved(&mut bo);
     assert!(
         bo.carry_batch(&lobby(), &base, place, true, |_, _| true)
             .is_err()

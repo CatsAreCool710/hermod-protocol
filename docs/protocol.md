@@ -2009,8 +2009,17 @@ that change, a continuing right and a currently authorized device.
 Repeat these checks on every part. Seal the answer to that request
 and verify its host signature, digests, length and order.
 
-Start with a saved, authenticated snapshot and the previous room
-key. Use a disposable OpenMLS public group. Verify the same proposal,
+Store the verified admissions and installed proposer alongside the
+accepted head in the same transaction as each local or received
+MLS change. On return, recheck the head and admissions against the
+local OpenMLS group. Take later signed revisions only for that same
+group, epoch and roster. A tentative change needs settlement first.
+Use the retained member signer to export GroupInfo locally, seal it
+with the prior room key and reconstruct the tree from the local
+member state. Never send this export. Erase the saved admissions
+when forgetting the group or merging the device's removal.
+
+Use a disposable OpenMLS public group. Verify the same proposal,
 sender, path, join copy, backing, key log, signed head and admission
 rules as live delivery. Reproduce the exact final head in the
 restart receipt before relying on the result. A mismatch or gap

@@ -23,8 +23,10 @@ use hermod_proto::{
 };
 use openmls::prelude::tls_codec::Serialize as _;
 mod adoption;
+pub(crate) mod checkpoint;
 mod joining;
 pub use adoption::Candidate;
+pub use checkpoint::Checkpoint;
 pub(crate) use joining::forget_parked;
 pub mod restart;
 pub use joining::{Join, Snapshot};
@@ -46,6 +48,7 @@ pub struct Draft {
     commit: Commit,
     head: Signed<Head>,
     actor: Admission,
+    roster: checkpoint::Members,
     /// On rejection restore a displaced local group, and retain the
     /// confirmed signer of a returning device.
     parked: bool,
@@ -253,6 +256,7 @@ impl Build<'_> {
             commit,
             head: signed,
             actor: self.actor.clone(),
+            roster: checkpoint::Members::new(self.base, self.replacement)?,
             parked: false,
             replaced: None,
             body,
@@ -684,6 +688,7 @@ impl Device {
             commit,
             head,
             actor: actor.clone(),
+            roster: checkpoint::Members::new(base, None)?,
             parked: false,
             replaced: None,
             body,
@@ -792,6 +797,9 @@ impl Device {
                 &format!("head:{room}"),
                 &serde_json::to_string(&draft.head)?,
             ))?;
+            draft
+                .roster
+                .save(&mut tx, &group, &status.current, &draft.head, &accepted)?;
             note_places(&mut tx, &group, now);
         } else {
             match draft.attempt().operation {
@@ -809,8 +817,8 @@ impl Device {
                 _ => bail!("unexpected tentative operation"),
             }
         }
-        if !accepted && draft.attempt().operation == Operation::StartOver {
-            restart::discard(&mut tx, draft.attempt())?;
+        if !accepted && status.attempt.operation == Operation::StartOver {
+            restart::discard(&mut tx, &status.attempt)?;
         }
         block(
             sqlx::query("DELETE FROM hermod_device WHERE key=?")
@@ -822,7 +830,7 @@ impl Device {
         if let Some(mut local) = previous.filter(|g| {
             g.mls.group_id() == &id
                 && matches!(
-                    draft.attempt().operation,
+                    status.attempt.operation,
                     Operation::Adopt | Operation::Rotate | Operation::Renew | Operation::Remove
                 )
         }) {
