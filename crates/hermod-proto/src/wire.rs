@@ -330,6 +330,7 @@ pub enum Request {
     },
     RestartProof {
         attempt: Attempt,
+        anchor: Box<crate::restart::replay::Anchor>,
     },
     NextRestartKey {
         position: Position,
@@ -371,6 +372,7 @@ impl Request {
             Self::Bind { proof } => login.matches(hub, home, &proof.binding),
             Self::Leave { place, .. } => place.account == login.account,
             Self::RestartFollow { channel, .. } => channel.host == hub,
+            Self::RestartProof { attempt, anchor } => anchor.matches(hub, attempt),
             _ => true,
         }
     }
@@ -511,7 +513,6 @@ pub enum Event {
     },
     Restarted {
         receipt: Signed<Restarted>,
-        approval: Option<crate::restart::approval::Approval>,
     },
     RestartProof {
         headers: Box<crate::restart::RestartHeaders>,
@@ -647,7 +648,6 @@ pub enum Forwarded {
     },
     Restart {
         receipt: Signed<Restarted>,
-        approval: Option<crate::restart::approval::Approval>,
     },
     Notice {
         account: Account,

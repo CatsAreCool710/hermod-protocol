@@ -5,7 +5,7 @@
 use super::*;
 use crate::{
     control::rules_hash,
-    moderation::{ChannelState, Level, Policy, SignedPolicy, first_link},
+    moderation::{ChannelState, Level, Policy, RosterPin, SignedPolicy, first_link},
 };
 
 #[derive(derive_more::Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -38,14 +38,56 @@ pub struct Approval {
 /// control history. Verify frozen coverage, eligibility and the proposed
 /// MLS head separately. A succession needs its normal signed continuation
 /// before the successor can issue rules on the current roster.
-pub struct Review<'a> {
+pub struct Review<'a, A = &'a Assignment> {
     pub channel: &'a ChannelState,
-    pub assignment: &'a Assignment,
+    pub assignment: A,
     pub state: &'a RestartState,
     pub frozen: Digest,
     pub request: &'a Signed<StartOver>,
     pub next: &'a Signed<Head>,
     pub starter: &'a Device,
+}
+
+/// Only the host and the Owner have an independent holding id. A device
+/// reviewing another account's decision must bring an earlier roster pin.
+/// This distinction is for verification only. Signing and host activation
+/// still require a Review with the actual local assignment.
+#[derive(Clone, Copy)]
+pub enum Reviewer<'a> {
+    Owner(&'a Assignment),
+    Member(&'a RosterPin),
+}
+
+impl Review<'_, Reviewer<'_>> {
+    pub fn verify(&self, approval: &Approval) -> Option<ChannelState> {
+        let signed;
+        let assignment = match self.assignment {
+            Reviewer::Owner(known) => known,
+            Reviewer::Member(pin) => {
+                let host = &self.state.authority.channel.host;
+                let admins = self.channel.admins_at(Some(pin), host, true)?;
+                let owner = admins
+                    .roster
+                    .admins
+                    .iter()
+                    .find(|a| a.level == Level::Owner)?;
+                // Choose the verification key from the pinned chain first.
+                // The holding is signed but opaque outside the Owner's home.
+                signed = approval.decision.open(&owner.key)?;
+                &signed.assignment
+            }
+        };
+        Review {
+            assignment,
+            channel: self.channel,
+            state: self.state,
+            frozen: self.frozen,
+            request: self.request,
+            next: self.next,
+            starter: self.starter,
+        }
+        .approved(approval)
+    }
 }
 
 impl Review<'_> {
@@ -84,6 +126,7 @@ impl Review<'_> {
             || a.control_revision != old.control_revision
             || a.base != 0
             || !a.group.valid()
+            || a.group.group == old.group.group
             || a.group.room == old.group.room
             || old.group.generation.checked_add(1) != Some(a.group.generation)
             || head.attempt != *a

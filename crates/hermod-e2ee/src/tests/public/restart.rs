@@ -400,6 +400,27 @@ async fn private_restart(starter: &str, holder: &str) {
     }
     let approval = ana.approve_restart(&review).unwrap();
     let next = review.approved(&approval).unwrap();
+    use hermod_proto::restart::approval::{Review as Inspection, Reviewer};
+    let pin = channel.admins(None).unwrap().pin;
+    let inspect = Inspection {
+        assignment: Reviewer::Member(&pin),
+        channel: &channel,
+        state: &state,
+        frozen: signed.digest(),
+        request: &request,
+        next: draft.head(),
+        starter: &draft.actor().into(),
+    };
+    assert_eq!(inspect.verify(&approval), Some(next.clone()));
+    let reviewer = if holder == starter {
+        Reviewer::Owner(&assignment)
+    } else {
+        Reviewer::Member(&pin)
+    };
+    let device_review = Inspection {
+        assignment: reviewer,
+        ..inspect
+    };
     let expected = Policy {
         room: room.id(),
         ..rules.clone()
@@ -414,7 +435,7 @@ async fn private_restart(starter: &str, holder: &str) {
     changed.banned.clear();
     for wrong in [
         changed,
-        rules,
+        rules.clone(),
         Policy {
             talk_limit: 35,
             ..expected
@@ -427,6 +448,7 @@ async fn private_restart(starter: &str, holder: &str) {
         altered.rules = Some(policy);
         altered.decision = Signed::sign(&signed_change, &ana.identity()).unwrap();
         assert!(review.approved(&altered).is_none());
+        assert!(inspect.verify(&altered).is_none());
     }
     use hermod_proto::restart::approval::OwnerRestart;
     for change in [
@@ -445,6 +467,95 @@ async fn private_restart(starter: &str, holder: &str) {
         let mut altered = approval.clone();
         altered.decision = Signed::sign(&forged, &ana.identity()).unwrap();
         assert!(review.approved(&altered).is_none());
+        assert_eq!(
+            inspect.verify(&altered).is_some(),
+            forged.assignment != assignment
+        );
+    }
+    // A handover and a second term are distinct links even with the
+    // same identity key. The holding is checked locally by each Owner.
+    let mut history = channel.clone();
+    let mut roles = history.admins(None).unwrap().roster.admins;
+    for (outgoing, incoming, term) in [(&ana, &admin, 2), (&admin, &ana, 3)] {
+        roles[0].level = if term == 2 {
+            Level::Admin
+        } else {
+            Level::Owner
+        };
+        roles[1].level = if term == 2 {
+            Level::Owner
+        } else {
+            Level::Admin
+        };
+        let link = history
+            .admins(None)
+            .unwrap()
+            .next()
+            .unwrap()
+            .roster(roles.clone());
+        assert!(history.extend(outgoing.sign_roster(&link)));
+        history.policy = Some(incoming.sign_policy(&Policy {
+            roster: term,
+            ..rules.clone()
+        }));
+        let mut current = state.clone();
+        current.authority.roster = Digest(history.rosters.last().unwrap().hash());
+        current.authority.policy = history.policy.as_ref().map(rules_hash);
+        let fresh = Signed::sign(&current, &server).unwrap();
+        let mut start = request.open(&draft.actor().device_key).unwrap();
+        start.frozen = fresh.digest();
+        let submit = Signed::sign(&start, &phone.device_key).unwrap();
+        let mut second = Assignment {
+            holding: Id::fresh(),
+            ..assignment.clone()
+        };
+        if term == 2 {
+            second.owner.address = "bo@example.org".into();
+            second.owner.identity = admin.identity_key().try_into().unwrap();
+            second.owner.incarnation = Id::fresh();
+        }
+        let local = Inspection {
+            channel: &history,
+            assignment: &second,
+            state: &current,
+            frozen: fresh.digest(),
+            request: &submit,
+            ..review
+        };
+        let peer = Inspection {
+            channel: &history,
+            state: &current,
+            frozen: fresh.digest(),
+            request: &submit,
+            ..inspect
+        };
+        let genuine = incoming.approve_restart(&local).unwrap();
+        assert!(peer.verify(&genuine).is_some());
+        assert!(peer.verify(&approval).is_none());
+        let mut stale = genuine.clone();
+        let exact = genuine.decision.open(&incoming.identity_key()).unwrap();
+        stale.decision = Signed::sign(&exact, &outgoing.identity()).unwrap();
+        assert!(peer.verify(&stale).is_none());
+        if term == 3 {
+            assert!(
+                Inspection {
+                    assignment: &assignment,
+                    ..local
+                }
+                .approved(&genuine)
+                .is_none()
+            );
+            let mut gap = history.clone();
+            gap.rosters.remove(1);
+            assert!(
+                Inspection {
+                    channel: &gap,
+                    ..peer
+                }
+                .verify(&genuine)
+                .is_none()
+            );
+        }
     }
     assert!(
         old_key
@@ -488,9 +599,48 @@ async fn private_restart(starter: &str, holder: &str) {
         attempt: draft.attempt().clone(),
     };
     let receipt = Signed::sign(&receipt, &server).unwrap();
+    use hermod_proto::restart::{
+        RestartHeaders,
+        replay::{Anchor, Control},
+    };
+    let proof = RestartHeaders {
+        control: Some(Box::new(Control {
+            previous: channel.clone(),
+            approval: approval.clone(),
+        })),
+        state: signed.clone(),
+        request: request.clone(),
+        head: draft.head().clone(),
+        starter: draft.actor().into(),
+        place: owner.clone(),
+    };
+    let prior = Anchor {
+        previous: anchor.clone(),
+        pin: Some(pin.clone()),
+        receipt: receipt.clone(),
+    };
+    let accepts = |expected: &Anchor, h: &RestartHeaders, at| {
+        expected.verify(
+            origin.domain,
+            draft.attempt(),
+            h,
+            std::slice::from_ref(&key),
+            at,
+        )
+    };
+    assert!(accepts(&prior, &proof, phone.now()));
+    assert!(!accepts(&prior, &proof, state.issuer.at + 30 * 86400));
+    let mut fork = prior.clone();
+    fork.pin.as_mut().unwrap().hash[0] ^= 1;
+    assert!(!accepts(&fork, &proof, phone.now()));
+    let mut missing = proof.clone();
+    missing.control.as_mut().unwrap().previous.policy = None;
+    assert!(!accepts(&prior, &missing, phone.now()));
+    missing.control = None;
+    assert!(!accepts(&prior, &missing, phone.now()));
     let transition = Transition {
         channel: &channel,
-        assignment: &assignment,
+        reviewer,
         approval: &approval,
         verified: &verified,
         origin: &origin,
@@ -603,7 +753,7 @@ async fn private_restart(starter: &str, holder: &str) {
         key: offline.device_key.verifying_key().to_bytes(),
     };
     let headers = crate::grant::Checkpoint {
-        review: &review,
+        review: &device_review,
         anchor,
         state: &signed,
         issuer: &origin,

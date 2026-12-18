@@ -20,7 +20,7 @@ use hermod_proto::{
     record::{Digest, Signed},
     restart::{
         Device as Recipient, GRANT_SECONDS, Head, Purpose, RestartKeyGrant, RestartKeyRequest,
-        Restarted, StartOver,
+        Restarted, StartOver, approval::Reviewer,
     },
 };
 use openmls::prelude::{
@@ -33,7 +33,7 @@ use zeroize::Zeroizing;
 /// public state, and checks current access on each use of this record.
 pub struct Transition<'a> {
     pub channel: &'a hermod_proto::moderation::ChannelState,
-    pub assignment: &'a hermod_proto::control::Assignment,
+    pub reviewer: Reviewer<'a>,
     pub approval: &'a hermod_proto::restart::approval::Approval,
     pub verified: &'a Verified,
     pub receipt: &'a Signed<Restarted>,
@@ -52,7 +52,7 @@ impl Transition<'_> {
         let state = self.verified.state();
         let owner = hermod_proto::restart::approval::Review {
             channel: self.channel,
-            assignment: self.assignment,
+            assignment: self.reviewer,
             state,
             frozen: self.verified.frozen(),
             request: self.start,
@@ -61,7 +61,7 @@ impl Transition<'_> {
         };
         ensure!(
             receipt.approval == Some(self.approval.decision.digest())
-                && owner.approved(self.approval).is_some(),
+                && owner.verify(self.approval).is_some(),
             "missing or invalid channel Owner approval"
         );
         let first = self
@@ -133,7 +133,7 @@ impl Transition<'_> {
 /// has the encrypted tree. They authorize asking for evidence only.
 /// Supply the independently trusted old head, Owner and channel rules.
 pub struct Checkpoint<'a> {
-    pub review: &'a hermod_proto::restart::approval::Review<'a>,
+    pub review: &'a hermod_proto::restart::approval::Review<'a, Reviewer<'a>>,
     pub anchor: &'a Head,
     pub state: &'a Signed<hermod_proto::restart::RestartState>,
     pub issuer: &'a Origin<'a>,
@@ -158,7 +158,7 @@ impl Checkpoint<'_> {
             self.state.digest() == self.review.frozen
                 && self.state.open(&self.issuer.key.key).as_ref() == Some(state)
                 && state.binds(self.anchor, self.issuer, now)
-                && self.review.approved(self.approval).is_some()
+                && self.review.verify(self.approval).is_some()
                 && outcome.approval == Some(self.approval.decision.digest())
                 && self.origin.issued(&outcome.issuer, now)
                 && self.origin.domain == outcome.channel.host

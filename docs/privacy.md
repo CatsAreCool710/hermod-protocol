@@ -190,6 +190,13 @@ room id. It contains neither a room key nor invitation labels.
 The continuing-place proof refers to the original ticket and
 acceptance by digest. It does not publish either record.
 
+An authorized restart review discloses the old signed policy, the
+rosters from the device's pin and the signed approval to its follower
+in transit. The approval includes an opaque holding id. The host and
+Owner check it locally. Send no offers or successor choices. The
+follower discards the proof after review. The host drops it with
+the bounded replay headers, leaving the approval digest in the receipt.
+
 ## Restart recipients
 
 The host can see which device asks for a private restart grant, its

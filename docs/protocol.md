@@ -1684,9 +1684,11 @@ the newly signed rules. Compare the whole policy including version and
 roster, changing only the room id. Sign an absent policy as absent.
 Finish a pending succession with the usual signed continuation first.
 Reject stale authority. Account closure invalidates the pending start.
-The private receipt binds the approval digest and travels with the
-approval for independent verification. Public restarts retain their
-room id and carry no approval.
+The receipt binds the approval digest. Only the host and Owner
+compare the holding id against their local assignment. Other devices
+and followers select the Owner key from the effective signed roster
+connected to their pin, then verify the entire signed decision.
+Public restarts retain their room id and carry no approval.
 
 Return the requester's signed continuing place with the frozen state.
 An accepted private invitation can outlast the last device in the tree.
@@ -1929,6 +1931,17 @@ The signed request covers every sealed review page in order. Each
 page has a distinct digest and its own 4 MiB ceiling.
 
 ## Private restart delivery
+
+Use the minimal receipt only to locate the winner. For `RestartProof`
+bring that receipt, its exact attempt, the independently verified old
+head and the device's roster pin. The host checks current access and
+returns the original signed headers, old signed rules, roster suffix
+starting at the pin and Owner approval. The follower checks the answer
+against the request on that connection, using authenticated server
+keys. Discard it after forwarding. Verify again on the device. A
+missing link, absent required policy, stale reply, expired replay or
+conflict keeps the device waiting. Never substitute the destination
+policy for the old one.
 
 Check the receipt against the prior head, accepted starter request
 and first signed successor head. The recipient signs a fresh HPKE

@@ -331,6 +331,12 @@ An inclusion path proves the historical entry only.
 
 ### Restart grants
 
+The host and Owner verify the exact local ownership assignment.
+Other reviewers follow the pinned signed roster through any handover
+before selecting the single current Owner key. Verify its signature
+over the exact transition. A second term for the same key cannot
+reuse the approval for an earlier head, policy or attempt.
+
 Keep a private starter's draft tentative until the signed receipt and
 the channel Owner's independent approval agree with that exact draft.
 Check both signatures and the unchanged policy before requesting,

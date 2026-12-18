@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 
 pub mod approval;
+pub mod replay;
 
 #[derive(derive_more::Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[debug("Device(<redacted>)")]
@@ -500,6 +501,7 @@ pub const GRANT_SECONDS: i64 = 7 * 86400;
 #[serde(deny_unknown_fields)]
 #[debug("RestartHeaders(<redacted>)")]
 pub struct RestartHeaders {
+    pub control: Option<Box<replay::Control>>,
     pub state: Signed<RestartState>,
     pub request: Signed<StartOver>,
     pub head: Signed<Head>,
