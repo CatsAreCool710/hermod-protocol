@@ -1140,6 +1140,12 @@ async fn retirement_erases_only_the_matched_group_and_survives_local_cleanup_int
         )
     };
     assert!(count(&mut kim)? > 0);
+    let stale_head = crate::get(&mut kim.conn, &format!("head:{id}"))
+        .await?
+        .unwrap();
+    let stale_pin = crate::get(&mut kim.conn, &format!("checkpoint:{id}"))
+        .await?
+        .unwrap();
     let (late, old) = check(&mut kim, end.clone())?;
     let (p, a) = check(&mut kim, end)?;
     let (issuer, server, clear) = announcement(&hub.base());
@@ -1149,6 +1155,22 @@ async fn retirement_erases_only_the_matched_group_and_survives_local_cleanup_int
         &Signed::sign(&clear, &issuer).unwrap(),
         |_, _| false,
     )?;
+    let list = kim.secret.as_ref().unwrap().sign_device_list(
+        &kim.address,
+        1,
+        vec![hermod_proto::keys::DeviceEntry {
+            device: place.device.clone(),
+            key: place.device_key.to_vec(),
+        }],
+    );
+    assert_eq!(
+        kim.review(&hub.base(), true, |_| crate::admission::Review::Authorized(
+            &list
+        ))?,
+        crate::admission::Gate::Released
+    );
+    let (epoch, welcome) = kim.seal_welcome(&id, b"first creation")?;
+    assert!(kim.open_welcome(&id, epoch, &welcome).is_some());
     kim.renew_group(&lobby(), &hub.base(), place)?;
     let Some(Action::Cleanup(token)) = kim.settle_retirement(p, &a, &keys, 100)? else {
         panic!("expected cleanup")
@@ -1166,8 +1188,82 @@ async fn retirement_erases_only_the_matched_group_and_survives_local_cleanup_int
     let recreated = Hub::create(&mut kim).await;
     assert_eq!(kim.settle_retirement(late, &old, &keys, 100)?, None);
     assert!(kim.retained(&recreated.roster[0]).is_ok());
+    assert!(kim.open_welcome(&id, epoch, &welcome).is_none());
+    // Neither a different group id nor a replayed checkpoint escapes
+    // the floor. This fixture deliberately reuses even the generation.
+    assert!(crate::retirement::bind(&mut kim.conn, &hub.channel, &hub.at.group).is_err());
+    assert!(crate::retirement::bind(&mut kim.conn, &hub.channel, &recreated.at.group).is_err());
+    let enrollment = kim.enroll(&account(&kim), &hub.at.group)?;
+    assert!(
+        matches!(hub.join(&mut kim, &enrollment), Err(e) if e.to_string() == "retired channel creation")
+    );
+    recreated.check_saved(&mut kim);
+    crate::set(&mut kim.conn, &format!("head:{id}"), &stale_head).await?;
+    crate::set(&mut kim.conn, &format!("checkpoint:{id}"), &stale_pin).await?;
+    assert!(matches!(kim.checkpoint(&id), Err(e) if e.to_string() == "retired channel creation"));
     assert!(count(&mut kim)? > 0);
     assert!(!kim.finish_retirement(&id, token)?);
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_closed_room_record_becomes_a_creation_floor_on_load() -> anyhow::Result<()> {
+    use hermod_proto::retirement::{CopyState, End};
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("prior.db");
+    let mut accounts = Accounts::default();
+    let mut kim = accounts.open(Some(&path), "kim@example.org").await;
+    let key = crate::RoomKey::for_channel("Lobby", "example.org", hermod_proto::Reach::Local);
+    let group = kim.fresh_group(&key, 1)?;
+    let channel = Channel {
+        host: "example.org".into(),
+        creation: Id::fresh(),
+        origin_hash: hermod_proto::moderation::first_link(&key.id()),
+    };
+    let end = End::observed(channel.clone(), &group).unwrap();
+    let mut legacy = serde_json::json!({
+        "host":channel.host, "copy":CopyState::new(Some(end)), "cleanup":null
+    });
+    legacy["copy"]["closed"] = true.into();
+    let row = format!("copy:{}", key.id());
+    crate::set(&mut kim.conn, &row, &legacy.to_string()).await?;
+    kim.close().await?;
+
+    let mut kim = accounts.open(Some(&path), "kim@example.org").await;
+    assert!(kim.check_creation(&channel, 1).is_err());
+    // A fresh answer replaces the per-room row, even if an older
+    // version had already marked the name closed.
+    let (pending, query) = kim.check_empty_name("example.org", &key)?.unwrap();
+    let signer = ed25519_dalek::SigningKey::from_bytes(&[42; 32]);
+    let public = signer.verifying_key().to_bytes().to_vec();
+    let keys = [hermod_proto::federation::ServerKey {
+        id: hermod_proto::federation::key_id(&public),
+        key: public,
+        generation: 1,
+        since: 0,
+        expires: 200,
+    }];
+    let answer = Signed::sign(
+        &hermod_proto::retirement::Answer {
+            check: query.check,
+            ended: End::observed(channel.clone(), &group),
+        },
+        &signer,
+    )
+    .unwrap();
+    let Some(crate::retirement::Action::Vacant(token)) =
+        kim.settle_empty_name(&key, pending, &answer, &keys, 100)?
+    else {
+        panic!("expected an empty name")
+    };
+    kim.close().await?;
+    let mut kim = accounts.open(Some(&path), "kim@example.org").await;
+    assert!(crate::retirement::bind(&mut kim.conn, &channel, &group).is_err());
+    kim.check_creation(&channel, 2)?;
+    let recreated = Hub::create_in(&mut kim, &key).await;
+    recreated.check_saved(&mut kim);
+    assert!(kim.dismiss_empty_name(&key.id(), token)?.is_none());
+    assert!(kim.check_creation(&channel, 1).is_err());
     Ok(())
 }
 

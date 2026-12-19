@@ -454,6 +454,7 @@ impl Device {
         restart: Option<&restart::Start<'_>>,
     ) -> Result<Draft> {
         let at = base.at;
+        self.check_creation(base.channel, at.group.generation)?;
         let id = GroupId::from_slice(&at.group.group);
         let key = base.installed.context("missing current proposer")?;
         let actor = enrollment.admission(0, Some(0))?;
@@ -642,6 +643,7 @@ impl Device {
 
     fn change_group(&mut self, room: &RoomKey, build: Build<'_>) -> Result<Draft> {
         let id = room.id();
+        self.check_creation(build.base.channel, build.base.at.group.generation)?;
         ensure!(
             self.retirement_state(&id)? == crate::retirement::Action::Keep,
             "closed copy"

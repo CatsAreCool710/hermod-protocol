@@ -68,6 +68,7 @@ impl Device {
         join: Join<'_>,
     ) -> Result<Draft> {
         let name = room.id();
+        self.check_creation(base.channel, base.at.group.generation)?;
         self.hold_output(&name);
         let now = self.now();
         let state = join

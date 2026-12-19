@@ -78,6 +78,7 @@ fn listed(conn: &mut SqliteConnection, a: &Admission, signed: &SignedDeviceList)
 }
 
 pub(crate) fn confirmed(conn: &mut SqliteConnection, base: &Base<'_>) -> Result<Signed<Head>> {
+    crate::retirement::live(conn, base.channel, base.at.group.generation)?;
     let (signed, _) = base.previous.context("no verified head")?;
     let v = block(get(conn, &format!("head:{}", base.at.group.room)))?
         .context("missing accepted head")?;

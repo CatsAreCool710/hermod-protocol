@@ -1984,6 +1984,7 @@ impl Device {
                 ))
             })
             .unwrap_or((Duration::ZERO, Duration::ZERO));
+        retirement::convert(&mut conn).await?;
         prune_archive(&mut conn, windows);
         scrub(&mut conn);
         // The store opened after any update: a copy from before it is no
@@ -2657,6 +2658,9 @@ impl Device {
     /// kept for history. The caller checks it against the hash in the
     /// channel's signed rules.
     pub fn open_welcome(&mut self, room: &str, epoch: u64, data: &[u8]) -> Option<Vec<u8>> {
+        if self.retirement_state(room).ok()? != retirement::Action::Keep {
+            return None;
+        }
         self.open_kept_note(room, epoch, WELCOME_BINDING, data)
     }
 

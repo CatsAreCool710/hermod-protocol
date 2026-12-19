@@ -1950,6 +1950,18 @@ A digest of the OpenMLS group id distinguishes an adopted instance.
 Never infer that digest from a sealed group or reuse a closure notice
 as permission to erase another copy.
 
+The device keeps a separate encrypted retirement record for each
+host, creation id, origin hash and generation. It outlives removal of
+the list entry and rules out even a different MLS group presented for
+that ended lifetime. Import known closed lifetimes on opening an older
+store. Preserve outstanding cleanup and confirmation requests.
+
+A public or local channel can reuse a name and room id. When only
+the list entry exists, a name-only reply identifies the last ending
+at that name. Record it before checking a new head. Give the new
+creation a fresh copy id. An unmatched old copy with material or
+history stays closed until its user agrees to erase it.
+
 For a forwarded contact ending, check the host's signed ending
 against the saved invitation digest and notice id. Independently
 verify the final standing against the other account and its home

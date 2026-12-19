@@ -232,6 +232,7 @@ impl Device {
             block(get(&mut self.conn, &format!("head:{room}")))?.context("missing local head")?;
         let signed: Signed<Head> = serde_json::from_str(&bytes)?;
         let head = signed.open(&saved.signer).context("invalid local head")?;
+        self.check_creation(&head.channel, saved.at.group.generation)?;
         ensure!(
             saved.at.group.room == room && head.actor.device_key == saved.signer,
             "wrong group or actor"

@@ -138,6 +138,12 @@ impl CopyState {
         self.known.as_ref()
     }
 
+    /// Identifies a local copy, including a list entry with no group yet.
+    /// Never send it to a host or another device.
+    pub fn instance(&self) -> Id {
+        self.instance
+    }
+
     pub fn closed(&self) -> bool {
         self.closed
     }
@@ -181,6 +187,21 @@ impl Pending {
         keys: &[ServerKey],
         now: i64,
     ) -> Option<Decision> {
+        self.settle_with_end(current, answer, host, keys, now)
+            .map(|(decision, _)| decision)
+    }
+
+    /// Return the authenticated lifetime as well as the decision about
+    /// this copy. An answer to a name-only check can identify a previous
+    /// creation without identifying the copy currently on this device.
+    pub fn settle_with_end(
+        self,
+        current: &mut CopyState,
+        answer: &Signed<Answer>,
+        host: &str,
+        keys: &[ServerKey],
+        now: i64,
+    ) -> Option<(Decision, Option<End>)> {
         if current != &self.copy || self.check.host != host {
             return None;
         }
@@ -192,7 +213,7 @@ impl Pending {
             return None;
         }
         let Some(end) = answer.ended else {
-            return Some(Decision::Keep);
+            return Some((Decision::Keep, None));
         };
         if end.channel.host != host || end.generation == 0 {
             return None;
@@ -202,14 +223,14 @@ impl Pending {
                 return None;
             }
             if let (Some(a), Some(b)) = (end.group, known.group) {
-                return (a == b).then_some(Decision::Erase);
+                return (a == b).then_some((Decision::Erase, Some(end)));
             }
         }
         if current.closed {
-            return Some(Decision::Keep);
+            return Some((Decision::Keep, Some(end)));
         }
         current.closed = true;
-        Some(Decision::Ask)
+        Some((Decision::Ask, Some(end)))
     }
 }
 

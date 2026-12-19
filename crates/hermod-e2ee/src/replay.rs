@@ -114,6 +114,7 @@ impl Device {
         mut judge: impl FnMut(&Admission, &Evidence) -> Judgment,
     ) -> Result<Applied> {
         let name = room.id();
+        self.check_creation(base.channel, base.at.group.generation)?;
         self.hold_output(&name);
         let a = change.attempt;
         let op = a.operation;

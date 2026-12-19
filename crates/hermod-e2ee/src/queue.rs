@@ -171,6 +171,7 @@ impl Device {
         verified: impl FnMut(&Target, &Cancellation) -> bool,
     ) -> Result<()> {
         let room = &base.at.group.room;
+        self.check_creation(base.channel, base.at.group.generation)?;
         self.hold_output(room);
         let now = self.now();
         let state = signed
