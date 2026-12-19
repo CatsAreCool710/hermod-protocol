@@ -1222,7 +1222,13 @@ fn status_is_scoped_ordered_and_terminal() {
         Progress::Next(disabled.clone())
     );
     assert_eq!(
-        signed.advance(&at, &account, None, None, 100 - ISSUED_SKEW_SECONDS - 1),
+        signed.advance(
+            &at,
+            &account,
+            None,
+            None,
+            100 - crate::CLOCK_SKEW_SECONDS - 1
+        ),
         Progress::Reject
     );
     let foreign = Origin {
@@ -2126,7 +2132,9 @@ fn two_devices_do_not_make_a_second_account_or_a_successor() {
     };
     assert!(limited.allows(Some(&observed)));
     assert!(!limited.allows(None));
-    assert!(!observed.matches(&at, &viewer, &tree, 99));
+    // Checked by a server clock a little ahead of the viewer's: fresh.
+    assert!(observed.matches(&at, &viewer, &tree, 99));
+    assert!(!observed.matches(&at, &viewer, &tree, 100 - crate::CLOCK_SKEW_SECONDS - 1));
     assert!(!observed.matches(&at, &viewer, &tree, 100 + FRESH_SECONDS));
     assert!(!observed.matches(&at, &tablet, &tree, 100));
     let mut info = LeaveInfo {
@@ -2234,7 +2242,7 @@ fn an_issuance_a_little_ahead_of_the_device_clock_is_accepted() {
     let i = issuer();
     assert!(o.issued(&i, i.at));
     assert!(o.issued(&i, i.at - 1));
-    assert!(o.issued(&i, i.at - ISSUED_SKEW_SECONDS));
+    assert!(o.issued(&i, i.at - crate::CLOCK_SKEW_SECONDS));
     // Far ahead of the device's clock is still refused.
-    assert!(!o.issued(&i, i.at - ISSUED_SKEW_SECONDS - 1));
+    assert!(!o.issued(&i, i.at - crate::CLOCK_SKEW_SECONDS - 1));
 }

@@ -506,14 +506,6 @@ pub struct Origin<'a> {
     pub since: i64,
     pub key: &'a ServerKey,
 }
-/// How far a server's issuance time may be ahead of the checking
-/// device's clock. Servers stamp whole seconds and clocks differ by a
-/// fraction of a second even when both are synchronized, so an answer
-/// stamped in the next second must not look like it came from the future.
-/// Freshness never rests on this: each lookup carries its own challenge,
-/// which expires by the device's own clock.
-pub const ISSUED_SKEW_SECONDS: i64 = 300;
-
 impl Origin<'_> {
     pub fn issued(&self, i: &Issuance, now: i64) -> bool {
         domain(self.domain)
@@ -524,7 +516,7 @@ impl Origin<'_> {
             && self.generation == self.key.generation
             && self.since <= i.at
             && self.key.valid_at(i.at)
-            && i.at <= now.saturating_add(ISSUED_SKEW_SECONDS)
+            && i.at <= now.saturating_add(crate::CLOCK_SKEW_SECONDS)
     }
 }
 

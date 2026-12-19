@@ -664,7 +664,10 @@ impl Nominated {
         self.session == c.session
             && self.expires <= c.expires
             && self.expires > now
-            && self.expires <= now.saturating_add(NOMINATION_SECONDS)
+            && self.expires
+                <= now
+                    .saturating_add(NOMINATION_SECONDS)
+                    .saturating_add(crate::CLOCK_SKEW_SECONDS)
             && self.position.contains(place)
             && place.group.room == c.room
             && place.account == c.account

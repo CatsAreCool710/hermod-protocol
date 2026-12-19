@@ -111,6 +111,18 @@ use serde::{Deserialize, Serialize};
 /// Bumped whenever the wire format changes incompatibly.
 pub const PROTOCOL_VERSION: u32 = 1;
 
+/// How far apart two machines' clocks may be when one checks a time the
+/// other stamped: a server's issuance time checked by a device, a
+/// device's request time checked by a server, a lease or observation
+/// checked by the device it was sent to. Machines stamp whole seconds,
+/// and synchronized clocks still differ by a fraction of a second, so
+/// with no allowance a time stamped in the next second looks like it
+/// came from the future. Five minutes, as Kerberos allows. An allowance
+/// widens a check only on the side another machine's clock can push it:
+/// freshness rests on one-time challenges and on each checker's own
+/// expiry, never on this.
+pub const CLOCK_SKEW_SECONDS: i64 = 300;
+
 /// Default port for the server: TCP for the WebSocket and web pages, UDP
 /// for QUIC.
 pub const DEFAULT_PORT: u16 = 7373;

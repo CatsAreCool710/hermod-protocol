@@ -31,7 +31,7 @@ pub struct Observation {
 
 impl Observation {
     pub fn fresh(&self, now: i64) -> bool {
-        (0..FRESH_SECONDS).contains(&now.saturating_sub(self.checked_at))
+        (-crate::CLOCK_SKEW_SECONDS..FRESH_SECONDS).contains(&now.saturating_sub(self.checked_at))
     }
 
     /// The device must already have verified these admissions against

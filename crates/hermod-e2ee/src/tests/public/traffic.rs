@@ -1965,6 +1965,17 @@ async fn the_exact_admission_and_signer_survive_loss_of_group_state() {
     assert_eq!(declined.by, place);
     assert_eq!(declined.reason, Reason::NoLongerMember);
     assert!(!ask.for_device(session.binding(), &place, ask.expires));
+    // A device whose clock is a little behind the server's still sees its
+    // lease; one far behind does not.
+    assert!(ask.for_device(session.binding(), &place, now - 1));
+    assert!(!ask.for_device(
+        session.binding(),
+        &place,
+        ask.expires
+            - hermod_proto::proposed::NOMINATION_SECONDS
+            - hermod_proto::CLOCK_SKEW_SECONDS
+            - 1
+    ));
     let mut wrong = ask.clone();
     wrong.session = Id::fresh();
     assert!(

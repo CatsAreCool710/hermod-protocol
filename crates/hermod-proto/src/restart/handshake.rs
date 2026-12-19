@@ -111,8 +111,11 @@ impl Signed<Lookup> {
             && usize::from(q.index) < MAX_PARTS
             && q.session == b.session
             && q.nonce == b.nonce
-            && q.issued <= now
-            && q.issued.saturating_add(CHALLENGE_SECONDS) > now
+            && q.issued <= now.saturating_add(crate::CLOCK_SKEW_SECONDS)
+            && q.issued
+                .saturating_add(CHALLENGE_SECONDS)
+                .saturating_add(crate::CLOCK_SKEW_SECONDS)
+                > now
             && q.hpke != [0; 32]
             && q.hpke.as_slice() != binding.membership.cert.key
             && q.hpke != binding.membership_key

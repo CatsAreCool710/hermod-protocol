@@ -391,9 +391,20 @@ async fn private_restart(starter: &str, holder: &str, close: bool) {
             let Request::RestartInvitation { request } = pending.request() else {
                 unreachable!()
             };
+            // A device clock a little ahead of the server's is accepted;
+            // one far ahead is not.
             assert!(
                 hermod_mls::handshake::deliver_invitation(&request, &from.binding, t - 1, &facts)
-                    .is_err()
+                    .is_ok()
+            );
+            assert!(
+                hermod_mls::handshake::deliver_invitation(
+                    &request,
+                    &from.binding,
+                    t - hermod_proto::CLOCK_SKEW_SECONDS - 1,
+                    &facts
+                )
+                .is_err()
             );
             let ciphertext =
                 hermod_mls::handshake::deliver_invitation(&request, &from.binding, t, &facts)

@@ -861,12 +861,41 @@ pub struct HistoryItem {
     pub ended: Option<i64>,
 }
 
-/// Seconds since 1970, by this device's clock.
-pub(crate) fn now_secs() -> i64 {
+/// How far the home server's clock is ahead of this device's, in
+/// seconds, as last noted by [`note_server_clock`].
+static SERVER_AHEAD: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
+
+/// Notes the home server's clock, as it reported it at login, and
+/// returns how far it is ahead of this device's. From then on every
+/// check here goes by the server's clock: times the server issued, such
+/// as when a challenge expires, compare with it, and a device clock a
+/// minute or an hour off no longer breaks encryption. Kept as measured,
+/// not rounded: each check that compares another machine's time already
+/// allows [`hermod_proto::CLOCK_SKEW_SECONDS`].
+pub fn note_server_clock(server_now: i64) -> i64 {
+    let ahead = server_now.saturating_sub(device_secs());
+    SERVER_AHEAD.store(ahead, std::sync::atomic::Ordering::Relaxed);
+    ahead
+}
+
+/// How far the home server's clock is ahead of this device's, as last
+/// noted; zero before login.
+pub fn server_ahead() -> i64 {
+    SERVER_AHEAD.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Seconds since 1970, by this device's own clock.
+fn device_secs() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0)
+}
+
+/// Seconds since 1970, by the home server's clock as last measured.
+pub(crate) fn now_secs() -> i64 {
+    device_secs()
+        .saturating_add(server_ahead())
         .saturating_add(test_clock_ahead())
 }
 
@@ -2463,7 +2492,7 @@ impl Device {
             .collect()
     }
 
-    /// Seconds since 1970, by this device's clock.
+    /// Seconds since 1970, by the home server's clock as last measured.
     fn now(&self) -> i64 {
         #[cfg(test)]
         if let Some(at) = self.test_now {

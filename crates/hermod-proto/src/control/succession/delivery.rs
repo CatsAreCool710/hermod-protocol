@@ -29,7 +29,12 @@ impl Statement for Lookup {
 
 impl Lookup {
     pub fn current(&self, now: i64) -> bool {
-        self.issued <= now && self.issued.saturating_add(CHALLENGE_SECONDS) > now
+        self.issued <= now.saturating_add(crate::CLOCK_SKEW_SECONDS)
+            && self
+                .issued
+                .saturating_add(CHALLENGE_SECONDS)
+                .saturating_add(crate::CLOCK_SKEW_SECONDS)
+                > now
     }
 
     pub fn bound(&self, binding: &Binding, now: i64) -> bool {

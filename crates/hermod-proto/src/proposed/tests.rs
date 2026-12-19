@@ -298,7 +298,7 @@ fn a_closure_requires_the_home_signature_for_that_exact_lifetime() {
     }
     assert!(good.covers_closure(place, &home, now));
     assert!(good.covers_closure(place, &home, now - 1));
-    assert!(!good.covers_closure(place, &home, now - crate::control::ISSUED_SKEW_SECONDS - 1));
+    assert!(!good.covers_closure(place, &home, now - crate::CLOCK_SKEW_SECONDS - 1));
     assert!(!close(&event, 7).covers_closure(place, &home, now));
     assert!(!good.covers_closure(
         place,
@@ -377,7 +377,7 @@ fn a_signed_interval_alone_never_proves_idleness() {
         &hub,
         policy,
         Some(10),
-        now - crate::control::ISSUED_SKEW_SECONDS - 1
+        now - crate::CLOCK_SKEW_SECONDS - 1
     ));
     for (since, days, claim) in [
         (10, 29, Idle::policy(hub.domain, 29)),

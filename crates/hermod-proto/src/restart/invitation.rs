@@ -57,8 +57,11 @@ impl Signed<Lookup> {
         let s = &l.scope;
         let a = &s.attempt;
         let dest = matches!(s.review, Review::Recipient { .. });
-        (l.issued <= now
-            && now < l.issued.saturating_add(CHALLENGE_SECONDS)
+        (l.issued <= now.saturating_add(crate::CLOCK_SKEW_SECONDS)
+            && now
+                < l.issued
+                    .saturating_add(CHALLENGE_SECONDS)
+                    .saturating_add(crate::CLOCK_SKEW_SECONDS)
             && now < c.expires
             && l.nonce == c.nonce
             && l.session == c.session

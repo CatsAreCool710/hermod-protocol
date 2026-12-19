@@ -246,7 +246,7 @@ mod tests {
         // A hub clock a little ahead of the device's is accepted; one far
         // ahead is not.
         assert!(confirmed.verified(&pair, &hub, 19));
-        assert!(!confirmed.verified(&pair, &hub, 20 - crate::control::ISSUED_SKEW_SECONDS - 1));
+        assert!(!confirmed.verified(&pair, &hub, 20 - crate::CLOCK_SKEW_SECONDS - 1));
         let notice = Id::fresh();
         let expected = ExpectedEnd {
             pair: &pair,

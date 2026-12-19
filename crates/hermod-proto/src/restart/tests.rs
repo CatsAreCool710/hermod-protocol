@@ -222,6 +222,23 @@ fn grants_expire_with_their_request_and_bind_the_new_group_and_recipient() {
             .recipient(&device, &channel(), &at().group, digest(4), 10)
             .is_none()
     );
+    // The requester's clock a little ahead of the checker's: accepted.
+    assert!(
+        signed
+            .recipient(&device, &channel(), &at().group, digest(3), 9)
+            .is_some()
+    );
+    assert!(
+        signed
+            .recipient(
+                &device,
+                &channel(),
+                &at().group,
+                digest(3),
+                10 - crate::CLOCK_SKEW_SECONDS - 1
+            )
+            .is_none()
+    );
     assert!(
         signed
             .recipient(&device, &channel(), &at().group, digest(3), request.expires)

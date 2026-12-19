@@ -567,7 +567,7 @@ impl Signed<RestartKeyRequest> {
             && r.group == *group
             && group.valid()
             && r.receipt == receipt
-            && r.issued <= now
+            && r.issued <= now.saturating_add(crate::CLOCK_SKEW_SECONDS)
             && now < r.expires
             && r.expires
                 .checked_sub(r.issued)
