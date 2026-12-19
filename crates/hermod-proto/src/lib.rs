@@ -2430,6 +2430,10 @@ pub enum ServerMessage {
         /// The most history the server keeps. Devices keep past epochs'
         /// keys this long at most.
         history: Retention,
+        /// The longest anyone may talk in one go on this server, in
+        /// seconds ([`ServerSettings::talk_seconds`]). A channel can only
+        /// set a shorter one, so apps offer no longer choice.
+        talk_seconds: u32,
         /// What this account asked its server to keep for it
         /// ([`ClientMessage::SetKeep`]).
         keep: Retention,
@@ -3058,6 +3062,7 @@ impl std::fmt::Debug for ServerMessage {
                 device_list,
                 motd,
                 history,
+                talk_seconds,
                 keep,
                 now,
                 server_name,
@@ -3077,6 +3082,7 @@ impl std::fmt::Debug for ServerMessage {
                 .field("device_list", &device_list.is_some())
                 .field("motd", motd)
                 .field("history", history)
+                .field("talk_seconds", talk_seconds)
                 .field("keep", keep)
                 .field("now", now)
                 .field("server_name", server_name)
@@ -8762,6 +8768,7 @@ mod tests {
             device_list: None,
             motd: None,
             history: Retention::ANY,
+            talk_seconds: 60,
             keep: Retention::ANY,
             now: 1_800_000_000,
             server_name: Some("Hilltop".into()),
@@ -8774,11 +8781,15 @@ mod tests {
         );
         let kept = r#""history":{"text_days":0,"text_count":0,"voice_hours":0,"voice_count":0},"keep":{"text_days":0,"text_count":0,"voice_hours":0,"voice_count":0}"#;
         let welcome =
-            ServerMessage::from_json(&format!(r#"{{"type":"welcome","name":"Kim","address":"Kim@a.example","domain":"a.example","server":"x","devices":[],{kept},"now":5}}"#))
+            ServerMessage::from_json(&format!(r#"{{"type":"welcome","name":"Kim","address":"Kim@a.example","domain":"a.example","server":"x","devices":[],{kept},"talk_seconds":60,"now":5}}"#))
                 .unwrap();
         // Nothing of it is left out.
         assert!(
-            ServerMessage::from_json(&format!(r#"{{"type":"welcome","name":"Kim","address":"Kim@a.example","domain":"a.example","server":"x","devices":[],{kept}}}"#))
+            ServerMessage::from_json(&format!(r#"{{"type":"welcome","name":"Kim","address":"Kim@a.example","domain":"a.example","server":"x","devices":[],{kept},"now":5}}"#))
+                .is_err()
+        );
+        assert!(
+            ServerMessage::from_json(&format!(r#"{{"type":"welcome","name":"Kim","address":"Kim@a.example","domain":"a.example","server":"x","devices":[],{kept},"talk_seconds":60}}"#))
                 .is_err()
         );
         assert!(matches!(

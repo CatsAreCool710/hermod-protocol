@@ -4,6 +4,8 @@ What changed in each release of the Hermod protocol, the wire protocol and end-t
 
 ## [0.1.0] Unreleased
 
+- Tell each app the server's talk time limit at login (`talk_seconds` in `welcome`), so it offers no channel limit the server would cut short.
+
 - Say what a server is in its discovery document, so the apps can show it before signing up (`about::About`): `description`, `languages`, `location`, `contact`, `pages`, and, only when the Owners publish them, `blocked` and `numbers`.
 
 - Add `description`, `accent` and `accent_dark` to `ServerSettings` and `SettingsChange`, for the server's web pages.

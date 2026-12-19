@@ -333,8 +333,9 @@ leave the device. The steps are in [Logging in](login.md).
 The server answers a successful login with `welcome`. It holds the
 account's name and address, its role on the server's staff if it has
 one (`role`), the device token if one was asked for, the account's
-published keys and devices, the message of the day, and the history
-limits. The device token logs in as the account, so the app keeps it
+published keys and devices, the message of the day, the history
+limits, and the server's talk time limit (`talk_seconds`), so an app
+offers no longer choice for a channel. The device token logs in as the account, so the app keeps it
 secret. The [message reference](messages.md#server-to-client) lists
 every field. Right after `welcome`, the server sends the room event
 `ready`, with the
