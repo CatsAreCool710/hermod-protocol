@@ -334,6 +334,9 @@ async fn private_restart(starter: &str, holder: &str, close: bool) {
             wire::Request,
         };
         let t = phone.now();
+        // The simulated host verifies at t. Issue on the same clock,
+        // including when signing the bindings crosses a wall-clock second.
+        phone.test_now = Some(t);
         let prior = phone.enroll(account, &hub.at.group).unwrap();
         let next = phone.retained(draft.actor()).unwrap();
         let bind = |key: &RoomKey, slot: &crate::membership::Enrollment| {
@@ -388,6 +391,10 @@ async fn private_restart(starter: &str, holder: &str, close: bool) {
             let Request::RestartInvitation { request } = pending.request() else {
                 unreachable!()
             };
+            assert!(
+                hermod_mls::handshake::deliver_invitation(&request, &from.binding, t - 1, &facts)
+                    .is_err()
+            );
             let ciphertext =
                 hermod_mls::handshake::deliver_invitation(&request, &from.binding, t, &facts)
                     .unwrap();
@@ -612,6 +619,7 @@ async fn private_restart(starter: &str, holder: &str, close: bool) {
                 .staging(&old_session, &destination, &current, &mutation, t)
                 .is_none()
         );
+        phone.test_now = None;
     }
     assert_ne!(draft.attempt().group.group, hub.at.group.group);
     assert_eq!(
