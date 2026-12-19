@@ -6,7 +6,7 @@ What changed in each release of the Hermod protocol, the wire protocol and end-t
 
 - Allow five minutes (`CLOCK_SKEW_SECONDS`) wherever one machine checks a time another stamped: a server's issuance time checked by a device, a device's lookup or restart key request checked by a server or another device, a removal lease and a member list observation checked by the device they were sent to. Machines stamp whole seconds, so a synchronized clock a fraction of a second ahead no longer makes fresh answers look like they came from the future. Each check widens only on the side the other machine's clock can push it.
 
-- The encryption library goes by the home server's clock, as measured at login, instead of the device's (`note_server_clock`), so a device clock a minute or an hour off no longer breaks encryption setup.
+- Each device in the encryption library goes by its home server's clock, as measured at login (`Device::note_server_clock`), when it checks times other machines stamped, so a device clock a minute or an hour off no longer breaks encryption setup. What a device keeps for itself stays on its own clock.
 
 - Remember ended channel creations on each device so a public name can be used again without accepting the old group. Check local cleanup against the creation pinned by the account's other devices.
 

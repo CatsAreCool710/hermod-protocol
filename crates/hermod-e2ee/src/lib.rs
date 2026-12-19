@@ -861,29 +861,6 @@ pub struct HistoryItem {
     pub ended: Option<i64>,
 }
 
-/// How far the home server's clock is ahead of this device's, in
-/// seconds, as last noted by [`note_server_clock`].
-static SERVER_AHEAD: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
-
-/// Notes the home server's clock, as it reported it at login, and
-/// returns how far it is ahead of this device's. From then on every
-/// check here goes by the server's clock: times the server issued, such
-/// as when a challenge expires, compare with it, and a device clock a
-/// minute or an hour off no longer breaks encryption. Kept as measured,
-/// not rounded: each check that compares another machine's time already
-/// allows [`hermod_proto::CLOCK_SKEW_SECONDS`].
-pub fn note_server_clock(server_now: i64) -> i64 {
-    let ahead = server_now.saturating_sub(device_secs());
-    SERVER_AHEAD.store(ahead, std::sync::atomic::Ordering::Relaxed);
-    ahead
-}
-
-/// How far the home server's clock is ahead of this device's, as last
-/// noted; zero before login.
-pub fn server_ahead() -> i64 {
-    SERVER_AHEAD.load(std::sync::atomic::Ordering::Relaxed)
-}
-
 /// Seconds since 1970, by this device's own clock.
 fn device_secs() -> i64 {
     std::time::SystemTime::now()
@@ -892,11 +869,11 @@ fn device_secs() -> i64 {
         .unwrap_or(0)
 }
 
-/// Seconds since 1970, by the home server's clock as last measured.
+/// Seconds since 1970, by this device's clock: for what the device
+/// keeps for itself. Checks of times other machines stamped go by
+/// [`Device::now`], the server's clock.
 pub(crate) fn now_secs() -> i64 {
-    device_secs()
-        .saturating_add(server_ahead())
-        .saturating_add(test_clock_ahead())
+    device_secs().saturating_add(test_clock_ahead())
 }
 
 /// Seconds a debug build adds to the clock of every device in this
@@ -1506,6 +1483,11 @@ pub struct Device {
     /// How long keys of past epochs are kept for stored history: text,
     /// then voice ([`Device::keep_history_keys`]).
     windows: (Duration, Duration),
+    /// How far the home server's clock is ahead of this device's, as
+    /// measured at login ([`Device::note_server_clock`]). Kept per device,
+    /// not per program, so devices of different accounts or servers in
+    /// one program each go by their own server.
+    server_ahead: i64,
     /// Pin one device's clock without affecting other devices or tests.
     #[cfg(test)]
     test_now: Option<i64>,
@@ -2034,6 +2016,7 @@ impl Device {
             groups: HashMap::new(),
             joins: Vec::new(),
             windows,
+            server_ahead: 0,
             #[cfg(test)]
             test_now: None,
         })
@@ -2498,7 +2481,25 @@ impl Device {
         if let Some(at) = self.test_now {
             return at;
         }
-        now_secs()
+        now_secs().saturating_add(self.server_ahead)
+    }
+
+    /// Notes the home server's clock, as it reported it at login, and
+    /// returns how far it is ahead of this device's. From then on this
+    /// device's checks go by the server's clock: times the server issued,
+    /// such as when a challenge expires, compare with it, and a device
+    /// clock a minute or an hour off no longer breaks encryption. Kept as
+    /// measured, not rounded: each check that compares another machine's
+    /// time already allows [`hermod_proto::CLOCK_SKEW_SECONDS`].
+    pub fn note_server_clock(&mut self, server_now: i64) -> i64 {
+        self.server_ahead = server_now.saturating_sub(device_secs());
+        self.server_ahead
+    }
+
+    /// How far the home server's clock is ahead of this device's, as last
+    /// noted; zero before login.
+    pub fn server_ahead(&self) -> i64 {
+        self.server_ahead
     }
 
     /// Observed joins awaiting independent app review. A refusal keeps the
