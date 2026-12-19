@@ -1215,8 +1215,14 @@ fn status_is_scoped_ordered_and_terminal() {
         signed.advance(&at, &account, Some(&disabled), None, 102),
         Progress::Duplicate
     );
+    // A server clock a little ahead of the device's is accepted; one far
+    // ahead is not.
     assert_eq!(
         signed.advance(&at, &account, None, None, 99),
+        Progress::Next(disabled.clone())
+    );
+    assert_eq!(
+        signed.advance(&at, &account, None, None, 100 - ISSUED_SKEW_SECONDS - 1),
         Progress::Reject
     );
     let foreign = Origin {
