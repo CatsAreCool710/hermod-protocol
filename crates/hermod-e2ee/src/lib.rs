@@ -2494,7 +2494,10 @@ impl Device {
     /// check of another machine's time allows
     /// [`hermod_proto::CLOCK_SKEW_SECONDS`] for that.
     pub fn note_server_clock(&mut self, server_now: i64) -> i64 {
-        let ahead = server_now.saturating_sub(device_secs());
+        // Against the clock this device goes by when not told otherwise,
+        // test offset included, so that [`Device::now`] adds only the
+        // difference from the server.
+        let ahead = server_now.saturating_sub(now_secs());
         self.server_ahead = if ahead.abs() <= 2 { 0 } else { ahead };
         self.server_ahead
     }
