@@ -2488,11 +2488,14 @@ impl Device {
     /// returns how far it is ahead of this device's. From then on this
     /// device's checks go by the server's clock: times the server issued,
     /// such as when a challenge expires, compare with it, and a device
-    /// clock a minute or an hour off no longer breaks encryption. Kept as
-    /// measured, not rounded: each check that compares another machine's
-    /// time already allows [`hermod_proto::CLOCK_SKEW_SECONDS`].
+    /// clock a minute or an hour off no longer breaks encryption. Both
+    /// clocks are read in whole seconds, so a difference of two seconds or
+    /// less is the measurement, not the clocks, and counts as none; each
+    /// check of another machine's time allows
+    /// [`hermod_proto::CLOCK_SKEW_SECONDS`] for that.
     pub fn note_server_clock(&mut self, server_now: i64) -> i64 {
-        self.server_ahead = server_now.saturating_sub(device_secs());
+        let ahead = server_now.saturating_sub(device_secs());
+        self.server_ahead = if ahead.abs() <= 2 { 0 } else { ahead };
         self.server_ahead
     }
 
