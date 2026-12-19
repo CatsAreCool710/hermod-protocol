@@ -806,3 +806,17 @@ list, content, tree or room secret.
 A question about an old copy, its answer and the random id used to
 finish cleanup stay in the device's encrypted store. Other devices
 settle their own copies independently.
+
+## Email verification
+
+When enabled, the home server handles a typed address long enough to
+send plain text mail through its configured SMTP service. That service
+and the recipient's mail provider see the destination and the code.
+No address goes to staff views, federation, the directory, key logs,
+reports or the database. The server retains a keyed HMAC-SHA256 of
+the address and when it was verified. This permits matching a typed
+address and limiting accounts per address. Someone with both a database
+copy and the separate key file can check a guessed address. Removing the
+address or deleting the account removes its hash. Codes expire after
+15 minutes or five failures. The server records the version and time
+of a rules agreement.

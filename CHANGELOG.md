@@ -4,6 +4,8 @@ What changed in each release of the Hermod protocol, the wire protocol and end-t
 
 ## [0.1.0] Unreleased
 
+- Add verified sign-ups, versioned server rules, email recovery and notices that let a signed-in device stop a reset or delayed web closure.
+
 - Require a final packet number, empty release or immediate cut on `talk_ended`. Update servers and apps together.
 
 - Remember ended channel creations on each device so a public name can be used again without accepting the old group. Check local cleanup against the creation pinned by the account's other devices.

@@ -28,8 +28,8 @@ How to read the tables:
 | `login_finish` | `finalization` (bytes) | The last OPAQUE message. Answer: `welcome`, `second_factor_needed` or `suspended`. |
 | `login_code` | `code` | A code from the authenticator app, or a backup code. Answer: `welcome`, or `second_factor_needed` with a `problem`. |
 | `token_login` | `token`, `protocol`, optional `device`, optional `key_device` | Logs in with a device token, a one-time login token or an OAuth token. Answer: `welcome` or `suspended`. |
-| `signup_start` | `username`, `request` (bytes), `protocol`, optional `invite`, `note`, optional `device`, optional `key_device` | Starts a sign-up. `invite` is a server invitation code. `note` is for the staff who approve sign-ups. Answer: `signup_challenge`. |
-| `signup_finish` | `record` (bytes) | The OPAQUE registration record. Answer: `welcome`, or `signup_pending` when the staff must approve the account. |
+| `signup_start` | `username`, `request` (bytes), `protocol`, optional `invite`, optional `email`, optional agreed `rules` version, `note`, optional `device`, optional `key_device` | Starts a sign-up. `invite` is a server invitation code. `note` is for the staff who approve sign-ups. Answer: `signup_challenge`. |
+| `signup_finish` | `record` (bytes) | The OPAQUE registration record. Answer: `email` with `signup_code` when verification is required, `welcome`, or `signup_pending` when the staff must approve the account. |
 | `forget_device` | optional `device` | Logs a device out for good: this one, or the one with that `id` in `device_list`. Its token and certificate go. Answer for another device: `device_list`. |
 | `end_login` | none | Ends this connection's device token. The device's certificate stays. The server closes the connection. |
 | `list_devices` | none | Answer: `device_list`. |
@@ -551,3 +551,41 @@ devices.
 | Server invitation | `hermod://invite?domain=DOMAIN&server=URL&code=CODE`. `server` is the WebSocket URL. It is there only when the discovery document of `DOMAIN` does not lead to the server. |
 | One-time login | `hermod://login?address=ADDRESS&server=URL&token=TOKEN` |
 | Pairing ticket | `hermod-pair:DOMAIN#TICKET` |
+
+## Email
+
+The client sends `email` with `protocol: 1` and a `request` tagged by
+`action`. The server sends `email` with an `event` tagged by `event`.
+Only these first actions may precede login on a protected connection.
+
+| Action | Fields | Response |
+|---|---|---|
+| `policy` | None | `policy` with `policy` |
+| `verify_signup` | `username`, `code` | `signup_verified` with `pending` |
+| `resend_signup` | `username`, `email` | `signup_code` with `username` |
+| `reset` | `username`, `email` | `reset_requested` for both matches and misses |
+| `check_reset` | `username`, `code` | `reset_verified` with a short-lived `ticket` and `second` |
+| `start_password` | `ticket`, optional `second`, OPAQUE `request` (bytes) | `password_challenge` with `step`, `response` (bytes) |
+| `finish_password` | `step`, OPAQUE `record` (bytes) | `password_scheduled` with `applies_at` |
+
+Only a signed-in first-party client can use the following actions.
+
+| Action | Fields | Response |
+|---|---|---|
+| `status` | None | `status` with a verification date and outstanding operations |
+| `change` | `email` | `change_code` |
+| `verify_change` | `code` | `changed` with `verified_at` |
+| `remove` | None | `changed` with no verification date |
+| `stop` | `kind`, `id` | Updated status |
+| `approve_reset` | `id` | Completes only that pending password change |
+| `set` | `change` with the settings to change | Owner only. Updated policy |
+| `test` | `email` | Owner only. `sent` or a problem |
+
+A policy carries `ready`, `require`, `password_reset`, `wait_seconds`
+(0 through 604800), `accounts_per_address`, `rules` and `version`.
+Readiness and version are server-owned. The server sends changed rules
+as `rules` with the text and version. A `notice` carries a `pending`
+operation with `kind` (`reset` or `closure`), `id` and optional
+`applies_at` in Unix seconds. A `status` contains `verified_at` and the
+list of pending operations. Each pending sign-up includes `verified_at`
+when known. A `problem` carries only a safe `message`.

@@ -1991,3 +1991,12 @@ any parked join, pending draft and retained membership keys. Delete
 history, handoff and restart keys in the same device transaction.
 Retain the group retirement floor. The encrypted store also records
 whether local app cleanup still has to finish after a crash.
+
+## Email recovery
+
+A verified email code permits a new OPAQUE registration after any
+required second step. It supplies no account secret, history key,
+device key or recovery words. Existing passkeys and two-step settings
+survive. After a reset, link a device or recover with the words.
+Starting over without either follows the ordinary key-change rules.
+Mail carries only a code and has no access to conversation data.
