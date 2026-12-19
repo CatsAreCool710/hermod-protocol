@@ -83,6 +83,7 @@ pub mod restart;
 pub mod retirement;
 pub mod security;
 pub mod text;
+pub mod voice;
 pub mod wire;
 
 pub use security::{PasskeyInfo, SecurityEvent, SecurityRequest, SecurityStatus};
@@ -4441,11 +4442,14 @@ pub enum RoomEvent {
         #[serde(with = "serde_with::As::<crate::B64>")]
         note: Vec<u8>,
     },
-    /// A talk turn ended. With `reason` set, the server ended it.
+    /// A talk turn ended. Only a cut may include a reason.
+    #[serde(deserialize_with = "voice::decode_end")]
     TalkEnded {
         #[debug("<redacted>")]
         room: String,
         stream: u32,
+        #[debug("<redacted>")]
+        tail: voice::TalkTail,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reason: Option<String>,
     },
@@ -8347,6 +8351,7 @@ mod tests {
             RoomEvent::TalkEnded {
                 room: "r".into(),
                 stream: 7,
+                tail: voice::TalkTail::FinalSeq(0),
                 reason: None,
             },
             RoomEvent::Limits {
@@ -8491,6 +8496,7 @@ mod tests {
             !wrap(RoomEvent::TalkEnded {
                 room: "r".into(),
                 stream: 1,
+                tail: voice::TalkTail::Empty,
                 reason: None
             })
             .to_json()

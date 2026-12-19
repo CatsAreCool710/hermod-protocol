@@ -620,6 +620,10 @@ encryption is still being set up.
 
 ## Voice messages
 
+The final packet number is an unauthenticated timing hint. Count only
+packets opened for the verified speaker and turn. The sealed counter
+still determines playback order and gaps.
+
 When someone starts talking, their app picks a turn id of 16 random
 bytes (`TURN_LEN`) and puts it in the signed talk note that asks for the
 floor. Every audio packet of that voice message is sealed with

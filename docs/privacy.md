@@ -600,6 +600,10 @@ server can do its job with:
   which epoch. It does not show who said what, nor whether two items
   came from the same person.
 
+The live end event repeats the highest packet number the server relayed.
+An existing listener can learn it even if the last packets were lost.
+It adds no field to stored history.
+
 That is about what is **stored**. While a text or voice message is being
 sent, the server knows which connection it comes from, as it must to pass
 it on (see [What the server sees](#what-the-server-sees)). A server that

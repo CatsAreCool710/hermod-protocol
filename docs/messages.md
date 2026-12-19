@@ -234,7 +234,7 @@ How to read the tables:
 | `talk_granted` | `room`, `stream` | This connection holds the floor. |
 | `busy` | `room`, `note` (bytes) | The floor is taken. `note` is the talker's sealed talk note. |
 | `talk_started` | `room`, `stream`, `from`, `note` (bytes) | Connection `from` started talking. |
-| `talk_ended` | `room`, `stream`, optional `reason` | The talk ended. With `reason`, the server ended it. |
+| `talk_ended` | `room`, `stream`, `tail`, optional `reason` | `tail` is `{"final_seq":42}` for the highest relayed frame number, `"empty"` for no frames or `"cut"` for an immediate stop. Only a cut may have a reason. |
 | `seen` | `room`, `at`, `item` (`epoch`, `data` bytes) | A read receipt as sent, or as kept, with when the server took it. |
 | `nudged` | `room`, `from`, `data` (bytes) | Connection `from` nudged the room. |
 | `message` | `room`, `seq`, `at`, `data` (bytes), optional `kept` (bytes) | A text message, live: `data` is the MLS message. `seq` is 0 when it is not stored. `kept` is the hash of the history item stored for it (`keys::item_hash`), by which a channel's staff name it to delete it on another server. |

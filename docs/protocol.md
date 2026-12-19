@@ -233,9 +233,9 @@ document gives, with ALPN `hermod/1` (`QUIC_ALPN`) and TLS 1.3.
 - Audio goes as QUIC datagrams (RFC 9221) both ways, so a lost frame is
   skipped, not waited for. Audio too large for a datagram goes on the
   stream. Datagrams may arrive before the stream message that starts
-  their voice message, so a receiver keeps them a moment. A sender holds a stream
-  message until 60 ms after its last datagram, so the message that ends
-  talking does not overtake its audio.
+  their voice message, so a receiver keeps them a moment. The talker's
+  app briefly delays stream traffic after sending a datagram. The
+  server sends room events without waiting for datagrams.
 - The server sends a QUIC Retry to a new connection whose address it has
   not checked yet. A connection must log in within 15 seconds.
 - The server sends a QUIC keep-alive every 25 seconds and drops a
@@ -464,6 +464,15 @@ messages, tagged with `"type"` in turn.
   Audio follows, then `talk_end`, and the others get `talk_ended`. The
   server ends talking past the talk time limit and tells the talker. A
   channel's staff may take the floor.
+  The required `tail` on `talk_ended` is `"cut"` for an interruption,
+  expiry, disconnect or other forced stop, even without a reason.
+  A normal release uses `"empty"` for no packets or `{"final_seq":42}`
+  for the highest number relayed (inclusive, starting at zero).
+  A reason requires a cut. Release the floor immediately. On a normal
+  end with audio, keep receiving only until the last eight numbers
+  (or all numbers if fewer) arrived or 60 ms elapsed from the first
+  end. A cut, invalidation or new turn in that conversation cancels
+  the wait. Never extend it on duplicate events. End before wrapping.
 - **Voice quality.** There are seven qualities, each a constant
   bitrate: `minimal` (Codec2, 1,200 bit/s), `ultra_low` (Codec2,
   1,600 bit/s), `very_low` (Opus, 8 kbit/s, narrow band), `low`
