@@ -62,6 +62,7 @@
 //! Binary keys, MLS messages and sealed notes travel as base64url without
 //! padding.
 
+pub mod about;
 pub mod address;
 pub mod binding;
 pub mod contact;
@@ -177,6 +178,17 @@ pub fn server_name(typed: &str) -> Result<Option<String>, String> {
         return Err("a server's name cannot hold control characters".into());
     }
     Ok(Some(name))
+}
+
+/// Whether `color` is written `#rrggbb` in lowercase, as settings keep
+/// accent colors. Servers read colors typed in other CSS forms with a CSS
+/// color parser and keep them in this one.
+pub fn is_hex_color(color: &str) -> bool {
+    color.len() == 7
+        && color.starts_with('#')
+        && color[1..]
+            .chars()
+            .all(|c| c.is_ascii_digit() || ('a'..='f').contains(&c))
 }
 
 /// Longest allowed user or channel name, in characters.
@@ -5315,6 +5327,19 @@ pub struct ServerSettings {
     /// What everyone sees it called, if anything ([`server_name`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    /// A sentence or two about the server, shown under its name on its
+    /// web pages and in the apps before signing up
+    /// ([`about::description`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    /// The color of links and buttons on the server's web pages in their
+    /// light theme, as `#rrggbb`. The server refuses one without enough
+    /// contrast with the light background.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accent: Option<String>,
+    /// The same for the dark theme, against the dark background.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accent_dark: Option<String>,
     /// Who may create an account.
     pub signups: SignupMode,
     /// The talk time limit for the whole server, in seconds, from 1 to
@@ -5423,6 +5448,18 @@ impl ServerSettings {
         {
             return Err("a server's name is one line, trimmed".into());
         }
+        if let Some(d) = &self.description
+            && about::description(d)?.as_ref() != Some(d)
+        {
+            return Err("a server's description is one paragraph, trimmed".into());
+        }
+        for color in [&self.accent, &self.accent_dark].into_iter().flatten() {
+            if !is_hex_color(color) {
+                return Err(format!(
+                    "{color} is not a color written as #rrggbb, such as #1d4ed8"
+                ));
+            }
+        }
         let c = &self.channels;
         if [c.private_per_account, c.private_members, c.public_members]
             .iter()
@@ -5448,6 +5485,15 @@ impl ServerSettings {
         let mut next = self.clone();
         if let Some(name) = &change.name {
             next.name = server_name(name)?;
+        }
+        if let Some(d) = &change.description {
+            next.description = about::description(d)?;
+        }
+        if let Some(c) = &change.accent {
+            next.accent = (!c.trim().is_empty()).then(|| c.trim().to_ascii_lowercase());
+        }
+        if let Some(c) = &change.accent_dark {
+            next.accent_dark = (!c.trim().is_empty()).then(|| c.trim().to_ascii_lowercase());
         }
         if let Some(v) = change.signups {
             next.signups = v;
@@ -5515,11 +5561,19 @@ impl ServerSettings {
 }
 
 /// Some of [`ServerSettings`]: what is left out stays as it is. An empty
-/// `name` takes the server's name away.
+/// `name`, `description`, `accent` or `accent_dark` takes it away.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SettingsChange {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    /// `#rrggbb`. The server turns a color in any other CSS form, such as
+    /// a name, into this one, and checks its contrast.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accent: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accent_dark: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub signups: Option<SignupMode>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -6149,9 +6203,50 @@ mod settings_tests {
         assert!(settings().changed(&bad_name).is_err());
     }
 
+    #[test]
+    fn a_description_and_accents_are_set_and_taken_away() {
+        let change = SettingsChange {
+            description: Some("  A server for\nfriends ".into()),
+            accent: Some("#1D4ED8".into()),
+            accent_dark: Some("#8db4ff".into()),
+            ..SettingsChange::default()
+        };
+        let next = settings().changed(&change).unwrap();
+        assert_eq!(next.description.as_deref(), Some("A server for friends"));
+        assert_eq!(next.accent.as_deref(), Some("#1d4ed8"));
+        let json = serde_json::to_value(&next).unwrap();
+        assert_eq!(json["accent_dark"], "#8db4ff");
+        assert_eq!(
+            serde_json::from_value::<ServerSettings>(json).unwrap(),
+            next
+        );
+        let away = SettingsChange {
+            description: Some(String::new()),
+            accent: Some(" ".into()),
+            ..SettingsChange::default()
+        };
+        let gone = next.changed(&away).unwrap();
+        assert_eq!((gone.description, gone.accent), (None, None));
+        for bad in ["blue", "#12345", "#12345g"] {
+            let change = SettingsChange {
+                accent: Some(bad.into()),
+                ..SettingsChange::default()
+            };
+            assert!(settings().changed(&change).is_err(), "{bad}");
+        }
+        let long = SettingsChange {
+            description: Some("a".repeat(about::MAX_DESCRIPTION + 1)),
+            ..SettingsChange::default()
+        };
+        assert!(settings().changed(&long).is_err());
+    }
+
     fn settings() -> ServerSettings {
         ServerSettings {
             name: None,
+            description: None,
+            accent: None,
+            accent_dark: None,
             signups: SignupMode::Closed,
             talk_seconds: 60,
             voice_quality: moderation::VoiceQuality::High,

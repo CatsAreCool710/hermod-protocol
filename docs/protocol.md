@@ -205,6 +205,23 @@ domain is. The server makes it; the app reads it.
 | `oauth` | The address of the OAuth authorization server metadata (RFC 8414), or null when there are no web pages. |
 | `federation` | What other servers need to talk to this one, or null when federation is off. See [Federation](federation.md#the-discovery-documents-federation-object). |
 
+The document also says what the server is, so the apps can show it as
+text before anyone signs up (`about::About`, laid in beside the fields
+above). Each is left out when the server has none:
+
+| Field | Meaning |
+|-------|---------|
+| `description` | A sentence or two about the server: one paragraph of plain text, at most 300 characters (`MAX_DESCRIPTION`). |
+| `languages` | The languages its community uses, as ISO 639-1 codes such as `en`, in the Owners' order. |
+| `location` | Where it is run from, which says whose laws apply: one line, at most 120 characters. |
+| `contact` | How to reach its staff, if the Owners give a way: `email`, `account` (the full address of a staff account to message in the app), or both. Without one, reporting to staff from the apps is the way. |
+| `pages` | Addresses of its own pages: `about`, `can_see` (what the server can and cannot see, made from its settings), and the Owners' `terms` and `privacy_policy` when they wrote them. |
+| `blocked` | The servers it will not talk to, each a `domain` and an optional `reason`, at most 200 characters. Only when the Owners publish the list; it is off by default. |
+| `numbers` | `accounts` and `active_month` (accounts that connected in the last 30 days). Only when the Owners publish them; off by default. Never anything about one person. |
+
+The server's version is in `server`. An app shows a server's name and
+these as text, with a label for each, and never shows its logo.
+
 Apps take the WebSocket address and the QUIC certificate only from a
 document fetched over HTTPS, or from a test server on the local network.
 They connect without TLS (`ws://`) only to such a test server:
@@ -411,6 +428,8 @@ stays as it was. The server checks every value:
 | Setting | Range |
 |---------|-------|
 | `name` | At most 64 characters, one line, no control characters. Empty takes the name away. |
+| `description` | At most 300 characters, one paragraph, no control characters. Empty takes it away. |
+| `accent`, `accent_dark` | The color of links and buttons on the server's web pages, in their light and dark themes, kept as `#rrggbb`. The server reads any CSS color and refuses one with less than 4.5 to 1 contrast against that theme's background (WCAG 2.2 AA). Empty takes it away, and the pages' own color is used. |
 | `signups` | `closed`, `approval` or `open`. |
 | `talk_seconds` | The talk time limit, 1 to 600 seconds (`MOST_TALK_SECONDS`). The default is 60 (`DEFAULT_TALK_SECONDS`). Channels may set shorter ones. |
 | `voice_quality` | The highest voice quality in the rooms the server hosts (`VoiceQuality`). It is `high` as a server starts. See [Rooms](#rooms). |

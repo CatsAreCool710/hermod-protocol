@@ -4,6 +4,10 @@ What changed in each release of the Hermod protocol, the wire protocol and end-t
 
 ## [0.1.0] Unreleased
 
+- Say what a server is in its discovery document, so the apps can show it before signing up (`about::About`): `description`, `languages`, `location`, `contact`, `pages`, and, only when the Owners publish them, `blocked` and `numbers`.
+
+- Add `description`, `accent` and `accent_dark` to `ServerSettings` and `SettingsChange`, for the server's web pages.
+
 - Add verified sign-ups, versioned server rules, email recovery and notices that let a signed-in device stop a reset or delayed web closure.
 
 - Require a final packet number, empty release or immediate cut on `talk_ended`. Update servers and apps together.
