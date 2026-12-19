@@ -4,6 +4,10 @@ What changed in each release of the Hermod protocol, the wire protocol and end-t
 
 ## [0.1.0] Unreleased
 
+- Add verified sign-ups, versioned server rules, email recovery and notices that let a signed-in device stop a reset or delayed web closure.
+
+- Require a final packet number, empty release or immediate cut on `talk_ended`. Update servers and apps together.
+
 - Allow five minutes (`CLOCK_SKEW_SECONDS`) wherever one machine checks a time another stamped: a server's issuance time checked by a device, a device's lookup or restart key request checked by a server or another device, a removal lease and a member list observation checked by the device they were sent to. Machines stamp whole seconds, so a synchronized clock a fraction of a second ahead no longer makes fresh answers look like they came from the future. Each check widens only on the side the other machine's clock can push it.
 
 - Each device in the encryption library goes by its home server's clock, as measured at login (`Device::note_server_clock`), when it checks times other machines stamped, so a device clock a minute or an hour off no longer breaks encryption setup. What a device keeps for itself stays on its own clock.

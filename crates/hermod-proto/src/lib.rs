@@ -67,6 +67,7 @@ pub mod binding;
 pub mod contact;
 pub mod control;
 pub mod due;
+pub mod email;
 pub mod federation;
 pub mod guest;
 pub mod handoff;
@@ -83,6 +84,7 @@ pub mod restart;
 pub mod retirement;
 pub mod security;
 pub mod text;
+pub mod voice;
 pub mod wire;
 
 pub use security::{PasskeyInfo, SecurityEvent, SecurityRequest, SecurityStatus};
@@ -2043,6 +2045,10 @@ pub struct InboxItem {
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ClientMessage {
+    Email {
+        protocol: u32,
+        request: email::Request,
+    },
     /// One read-only request on a new connection after a lost deletion
     /// answer. The digest of the exact signed confirmation is a secret.
     /// There is no name lookup or authority to start a deletion here.
@@ -2109,6 +2115,12 @@ pub enum ClientMessage {
     /// name that is taken). Nothing is made until `SignupFinish`.
     SignupStart {
         username: String,
+        /// Supplied only to this server, never copied into account data.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        email: Option<String>,
+        /// The exact version shown and explicitly accepted at sign-up.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        rules: Option<u64>,
         #[serde(with = "serde_with::As::<crate::B64>")]
         request: Vec<u8>,
         protocol: u32,
@@ -2363,6 +2375,9 @@ pub enum ClientMessage {
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ServerMessage {
+    Email {
+        event: email::Event,
+    },
     AccountControl {
         answer: Box<wire::AccountResult>,
     },
@@ -2889,7 +2904,10 @@ impl std::fmt::Debug for ClientMessage {
                 .field("device", device)
                 .field("key_device", key_device)
                 .finish(),
+            ClientMessage::Email { .. } => f.write_str("Email(<redacted>)"),
             ClientMessage::SignupStart {
+                email: _,
+                rules: _,
                 username,
                 request,
                 protocol,
@@ -3259,6 +3277,7 @@ impl std::fmt::Debug for ServerMessage {
                 .field("more_reports", more_reports)
                 .field("blocked_names", blocked_names)
                 .finish(),
+            ServerMessage::Email { .. } => f.write_str("Email(<redacted>)"),
             ServerMessage::SignupPending { address } => f
                 .debug_struct("SignupPending")
                 .field("address", address)
@@ -4453,11 +4472,14 @@ pub enum RoomEvent {
         #[serde(with = "serde_with::As::<crate::B64>")]
         note: Vec<u8>,
     },
-    /// A talk turn ended. With `reason` set, the server ended it.
+    /// A talk turn ended. Only a cut may include a reason.
+    #[serde(deserialize_with = "voice::decode_end")]
     TalkEnded {
         #[debug("<redacted>")]
         room: String,
         stream: u32,
+        #[debug("<redacted>")]
+        tail: voice::TalkTail,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reason: Option<String>,
     },
@@ -5574,6 +5596,7 @@ impl SettingsChange {
 /// A sign-up waiting for approval.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PendingSignup {
+    pub verified_at: Option<i64>,
     pub name: String,
     /// What the person wrote to the admins, if anything.
     pub note: String,
@@ -8359,6 +8382,7 @@ mod tests {
             RoomEvent::TalkEnded {
                 room: "r".into(),
                 stream: 7,
+                tail: voice::TalkTail::FinalSeq(0),
                 reason: None,
             },
             RoomEvent::Limits {
@@ -8503,6 +8527,7 @@ mod tests {
             !wrap(RoomEvent::TalkEnded {
                 room: "r".into(),
                 stream: 1,
+                tail: voice::TalkTail::Empty,
                 reason: None
             })
             .to_json()
@@ -8798,6 +8823,8 @@ mod tests {
         assert_eq!(ClientMessage::from_json(&invite.to_json()).unwrap(), invite);
         let shown = [
             ClientMessage::SignupStart {
+                email: Some(secret.into()),
+                rules: Some(1),
                 username: "kim".into(),
                 request: vec![1],
                 protocol: 1,

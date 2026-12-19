@@ -785,6 +785,13 @@ deliveries.
   `talk_ended` and the audio frames it passes to its devices.
 - No server buffers audio: each frame is passed on as it arrives.
 
+The hub sends `talk_ended` immediately on ending the turn. Receiving
+followers remap the stream and pass the end on immediately. They give
+outstanding packets the same bounded 60 ms window as devices, only
+for original listeners still entitled to them. The talker's own server
+uses the final number it relayed locally on normal release, including
+when the hub received fewer frames. Every server honors a cut.
+
 **Letting go.** A talker's audio and its letting go reach the hub on
 two connections, the voice link and the live link, and nothing orders
 one after the other: the end could come before the last frames, which

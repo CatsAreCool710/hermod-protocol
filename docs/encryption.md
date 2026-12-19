@@ -620,6 +620,10 @@ encryption is still being set up.
 
 ## Voice messages
 
+The final packet number is an unauthenticated timing hint. Count only
+packets opened for the verified speaker and turn. The sealed counter
+still determines playback order and gaps.
+
 When someone starts talking, their app picks a turn id of 16 random
 bytes (`TURN_LEN`) and puts it in the signed talk note that asks for the
 floor. Every audio packet of that voice message is sealed with
@@ -1987,3 +1991,12 @@ any parked join, pending draft and retained membership keys. Delete
 history, handoff and restart keys in the same device transaction.
 Retain the group retirement floor. The encrypted store also records
 whether local app cleanup still has to finish after a crash.
+
+## Email recovery
+
+A verified email code permits a new OPAQUE registration after any
+required second step. It supplies no account secret, history key,
+device key or recovery words. Existing passkeys and two-step settings
+survive. After a reset, link a device or recover with the words.
+Starting over without either follows the ordinary key-change rules.
+Mail carries only a code and has no access to conversation data.

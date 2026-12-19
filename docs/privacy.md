@@ -600,6 +600,10 @@ server can do its job with:
   which epoch. It does not show who said what, nor whether two items
   came from the same person.
 
+The live end event repeats the highest packet number the server relayed.
+An existing listener can learn it even if the last packets were lost.
+It adds no field to stored history.
+
 That is about what is **stored**. While a text or voice message is being
 sent, the server knows which connection it comes from, as it must to pass
 it on (see [What the server sees](#what-the-server-sees)). A server that
@@ -802,3 +806,17 @@ list, content, tree or room secret.
 A question about an old copy, its answer and the random id used to
 finish cleanup stay in the device's encrypted store. Other devices
 settle their own copies independently.
+
+## Email verification
+
+When enabled, the home server handles a typed address long enough to
+send plain text mail through its configured SMTP service. That service
+and the recipient's mail provider see the destination and the code.
+No address goes to staff views, federation, the directory, key logs,
+reports or the database. The server retains a keyed HMAC-SHA256 of
+the address and when it was verified. This permits matching a typed
+address and limiting accounts per address. Someone with both a database
+copy and the separate key file can check a guessed address. Removing the
+address or deleting the account removes its hash. Codes expire after
+15 minutes or five failures. The server records the version and time
+of a rules agreement.
