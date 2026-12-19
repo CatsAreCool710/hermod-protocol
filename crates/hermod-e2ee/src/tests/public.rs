@@ -1183,6 +1183,11 @@ async fn retirement_erases_only_the_matched_group_and_survives_local_cleanup_int
     kim.close().await?;
     let mut kim = accounts.open(Some(&path), "kim@example.org").await;
     assert_eq!(kim.retirement_state(&id)?, Action::Cleanup(token));
+    assert!(kim.cleanup_covers(&id, token, &hub.channel, &hub.at.group)?);
+    let mut later = hub.channel.clone();
+    later.creation = Id::fresh();
+    assert!(!kim.cleanup_covers(&id, token, &later, &hub.at.group)?);
+    assert!(!kim.cleanup_covers(&id, Id::fresh(), &hub.channel, &hub.at.group)?);
     assert!(!kim.finish_retirement(&id, Id::fresh())?);
     assert!(kim.finish_retirement(&id, token)?);
     let recreated = Hub::create(&mut kim).await;

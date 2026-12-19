@@ -1962,6 +1962,11 @@ at that name. Record it before checking a new head. Give the new
 creation a fresh copy id. An unmatched old copy with material or
 history stays closed until its user agrees to erase it.
 
+An account may already have a new pin from a different device. A
+device clearing its old state compares the pin with the exact
+lifetime in the cleanup record. Preserve a different pin and check
+it on opening the replacement. A name-only answer cannot clear it.
+
 For a forwarded contact ending, check the host's signed ending
 against the saved invitation digest and notice id. Independently
 verify the final standing against the other account and its home

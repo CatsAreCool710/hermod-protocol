@@ -217,13 +217,35 @@ impl Device {
             .map_or(Action::Keep, state))
     }
 
+    /// The account vault may already name a replacement installed on a
+    /// different device. Check the cleanup token and its exact lifetime
+    /// before removing a pinned entry from that shared list.
+    pub fn cleanup_covers(
+        &mut self,
+        room: &str,
+        token: Id,
+        channel: &Channel,
+        group: &Group,
+    ) -> Result<bool> {
+        let Some(local) = load(&mut self.conn, room)? else {
+            return Ok(false);
+        };
+        Ok(local.cleanup == Some(token)
+            && group.room == room
+            && local
+                .copy
+                .binding()
+                .is_some_and(|end| end.channel == *channel && end.generation == group.generation))
+    }
+
     /// Keep pending only on this connection. A never-adopted copy
     /// lacks a creation pin, even if it has a trusted roster.
     pub fn check_retirement(&mut self, host: &str, key: &RoomKey) -> Result<(Pending, Query)> {
         self.check_copy(host, key, false)
     }
 
-    /// Only for a public list entry with no app history or saved head.
+    /// Only for a public list entry with no app history or local group.
+    /// A different device's account pin must still be checked on join.
     /// Includes an empty name closed by a previous version on receiving
     /// a retirement answer for an earlier creation.
     pub fn check_empty_name(
@@ -268,7 +290,8 @@ impl Device {
 
     /// The answer to a name-only check identifies the last retirement,
     /// not a live creation. Save that floor before permitting a new bind.
-    /// The caller must still have no app history or account pin here.
+    /// The caller must still have no app history here. This does not
+    /// authorize discarding any account pin.
     pub fn settle_empty_name(
         &mut self,
         key: &RoomKey,
