@@ -4,6 +4,8 @@ What changed in each release of the Hermod protocol, the wire protocol and end-t
 
 ## [0.1.0] Unreleased
 
+- Accept a server's issuance time up to five minutes ahead of the device's clock. A synchronized server clock a fraction of a second ahead no longer makes fresh answers, such as a key log lookup, look like they came from the future.
+
 - Remember ended channel creations on each device so a public name can be used again without accepting the old group. Check local cleanup against the creation pinned by the account's other devices.
 
 - Distinguish the leaves already present at self-join from admissions and renewals observed by the joining device.

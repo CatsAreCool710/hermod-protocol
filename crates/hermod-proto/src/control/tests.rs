@@ -2218,3 +2218,17 @@ fn owners_are_local_even_when_moderators_are_remote() {
     assert!(!valid_owners(&admins, "example.org", true));
     assert!(!valid_owners(&[], "example.org", true));
 }
+
+#[test]
+fn an_issuance_a_little_ahead_of_the_device_clock_is_accepted() {
+    // Servers stamp whole seconds, and a synchronized server clock can be
+    // a fraction of a second ahead of the device's.
+    let k = server();
+    let o = origin(&k);
+    let i = issuer();
+    assert!(o.issued(&i, i.at));
+    assert!(o.issued(&i, i.at - 1));
+    assert!(o.issued(&i, i.at - ISSUED_SKEW_SECONDS));
+    // Far ahead of the device's clock is still refused.
+    assert!(!o.issued(&i, i.at - ISSUED_SKEW_SECONDS - 1));
+}
