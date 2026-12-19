@@ -633,6 +633,17 @@ them to the server's staff. [What the server sees](#what-the-server-sees)
 says what else the server keeps, and what another server learns when a
 report is passed on.
 
+## What a server publishes about itself
+
+Its discovery document and about page give what its Owners chose to
+say: its name, description, languages, location, a contact, and its
+own terms and privacy policy. Two items say something about the people
+on it, so both are off until the Owners turn them on: the numbers, which
+are only counts (accounts, and accounts that connected in the last 30
+days), and the list of servers it blocks, with the reasons the Owners
+gave. A contact account is published only when the Owners name it;
+other staff stay hidden.
+
 ## What the server sees
 
 - Who has an account, when they log in and from where (IP addresses are
