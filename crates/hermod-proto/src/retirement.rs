@@ -9,8 +9,7 @@ use crate::{
 use ed25519_dalek::SigningKey;
 use serde::{Deserialize, Serialize};
 
-/// Host facts saved before destroying the public state. A sealed group
-/// that was never adopted has no independently verifiable group id here.
+/// Host facts saved before destroying the public state. A channel may close before its first group.
 #[derive(derive_more::Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[debug("End(<redacted>)")]
 #[serde(deny_unknown_fields)]

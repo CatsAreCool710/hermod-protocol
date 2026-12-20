@@ -123,11 +123,7 @@ impl Device {
                 && base.at.matches(a)
                 && matches!(
                     op,
-                    Operation::Adopt
-                        | Operation::Rotate
-                        | Operation::Renew
-                        | Operation::Join
-                        | Operation::Remove
+                    Operation::Rotate | Operation::Renew | Operation::Join | Operation::Remove
                 )
                 && change
                     .replacement
@@ -162,9 +158,7 @@ impl Device {
         let now = self.now();
         let mut tx = block(self.conn.begin())?;
         let id = current_group_id(&mut tx, &name).context("missing confirmed group")?;
-        if op != Operation::Adopt {
-            admission::confirmed(&mut tx, base)?;
-        }
+        admission::confirmed(&mut tx, base)?;
         let observed = queue::read(&mut tx, &name)?
             .filter(|s| s.position.group == a.group && s.position.epoch == a.base);
         if let Some(s) = &observed {

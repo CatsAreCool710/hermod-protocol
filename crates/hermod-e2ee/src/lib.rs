@@ -23,7 +23,7 @@
 //!
 //! # How groups are kept
 //!
-//! A device starts or adopts a group with a mandatory advance. Members
+//! A device starts a group with a mandatory advance. Members
 //! verify the logged external sender before accepting a Remove. A device
 //! may renew its own path or join by external commit. Only a verified
 //! batch from the hub permits a member to commit removals.
@@ -2180,7 +2180,6 @@ impl Device {
             if round::waiting(conn, room) {
                 return None;
             }
-            // Do not turn pre-cutover silence into acceptance or rejection.
             let id = current_group_id(conn, room)?;
             let provider = Provider::new(conn, crypto);
             let mls = MlsGroup::load(provider.storage(), &id).ok().flatten()?;

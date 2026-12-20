@@ -165,7 +165,7 @@ Keep session challenges transient and signed control bodies out of logs.
 ## Starting material at the host
 
 The hosting server and forwarding server can see the starting epoch’s
-public joining key during creation and adoption, including an interrupted
+public joining key during creation, including an interrupted
 start. No joins or content use that epoch. Drop the clear import material
 on completion or staging expiry and keep only the sealed successor
 GroupInfo for subsequent joins.
@@ -306,9 +306,7 @@ routing metadata.
 | For each channel: the accounts that opened it, each with the last time, and the account that made it | To hold a channel to its number of members and an account to its number of channels, and to know who needs a join ticket for an invite-only channel. An account counts for 30 days after it last opened a channel, and stays a member of an invite-only channel for 365 days. It is deleted when the account leaves the channel for good. An account on another server is kept by its address. |
 | Accounts the server's staff keep out of each channel, and blocked channel names | Server moderation. |
 | Room removals and holds, including signed causes, witnesses, targets and applicable account or ticket facts | The host rechecks a pending cause after seven days and periodically afterwards. Refusal, disconnection and restart do not cancel it. Remove completed and superseded work in the accepting transaction. A paused room may need an unresolved record for its lifetime. |
-| A device claiming an existing group at cutover | The host and forwarding home can see the old group, membership key, leaf and last confirmed epoch. The proof lasts for the session. Keep only the first verified opening time for the retirement decision. |
-| Resolving an existing account at adoption | The member's home sees the hub, room it followed, and one existing device credential with its membership public key. Only that credential's home receives the lookup from the hub. The hub learns the corresponding account lifetime and any signed closure or identity retirement. Never publish the lookup in the directory. |
-| Final closure signed by the account's home, including identity and account lifetime | Members verify the source for each occupied device. Keep the proof through replay and while needed for pending removal, delivery or adoption. A later registration gets a new lifetime. |
+| Final closure signed by the account's home, including identity and account lifetime | Members verify the source for each occupied device. Keep the proof through replay and while needed for pending removal, or delivery. A later registration gets a new lifetime. |
 | Signed account restrictions and releases | A disable and a suspension can overlap. Each release names one active restriction. Neither restriction authorizes removal or succession. |
 | For each channel: the accounts that left it in the last week, and when | So a device that was not connected when its account left can still send its signed leave, and be taken out. |
 | For each room: when something was last said in it, and when its keys were last refreshed | To ask for fresh keys only where something was said, no more often than the server's owners set. |
@@ -534,7 +532,7 @@ A room is one conversation: a channel, or two contacts.
 - XChaCha20-Poly1305 protects the joining snapshot, the admission
   note and a matching copy of each external join. Public MLS
   handshakes reveal the group, actor, device credentials and
-  changes in membership. At creation and adoption the host and
+  changes in membership. At creation the host and
   relay see the initial joining key, even on a failed attempt.
   Delete that starting export after the attempt or ten minutes.
   Permit no joins or content at that starting epoch. A public

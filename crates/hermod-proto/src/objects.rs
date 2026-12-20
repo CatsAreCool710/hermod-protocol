@@ -93,7 +93,7 @@ impl Manifest {
         }
         let start = matches!(
             self.scope.operation,
-            Operation::Create | Operation::Adopt | Operation::StartOver
+            Operation::Create | Operation::StartOver
         );
         match (&self.transfer, self.object) {
             (Transfer::Fetch { .. }, Object::InitialInfo) => false,
@@ -228,7 +228,7 @@ impl Commit {
     pub fn valid(&self) -> bool {
         use Object::*;
         let required: &[_] = match self.attempt.operation {
-            Operation::Create | Operation::StartOver | Operation::Adopt => {
+            Operation::Create | Operation::StartOver => {
                 &[PublicTree, InitialInfo, Commit, SealedInfo]
             }
             Operation::Join => &[Commit, SealedInfo, SealedJoin],
@@ -316,7 +316,6 @@ mod tests {
     fn objects_fit_one_exact_attempt_and_size() {
         for op in [
             Operation::Create,
-            Operation::Adopt,
             Operation::StartOver,
             Operation::Remove,
             Operation::Renew,
@@ -327,7 +326,7 @@ mod tests {
             let mut objects = vec![Object::Commit, Object::SealedInfo];
             match op {
                 Operation::Join => objects.push(Object::SealedJoin),
-                Operation::Create | Operation::Adopt | Operation::StartOver => {
+                Operation::Create | Operation::StartOver => {
                     objects.extend([Object::PublicTree, Object::InitialInfo]);
                     if op == Operation::StartOver {
                         objects.push(Object::RestartEvidence);
@@ -423,7 +422,7 @@ mod tests {
         let full = |transfer| {
             let bytes = vec![0xff; TREE_PART];
             let manifest = Manifest::describe(
-                attempt(Operation::Adopt),
+                attempt(Operation::Create),
                 transfer,
                 Object::PublicTree,
                 &bytes,
@@ -462,7 +461,7 @@ mod tests {
 
     #[test]
     fn a_maximum_tree_has_sixteen_bounded_parts_and_one_digest() {
-        let a = attempt(Operation::Adopt);
+        let a = attempt(Operation::Create);
         let bytes = vec![91; MAX_TREE];
         let manifest =
             Manifest::describe(a.clone(), Transfer::Submit, Object::PublicTree, &bytes).unwrap();

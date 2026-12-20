@@ -207,20 +207,13 @@ has no MLS member secrets. It cannot check private seals, path decryption,
 membership tags or secret confirmation. Its acceptance alone never
 authorizes sending.
 
-At creation and adoption the starting GroupInfo exposes a joining key.
+At creation the starting GroupInfo exposes a joining key.
 Freeze that epoch even on a failed upload. Permit only the mandatory
 member advance before joins or content. Keep the successor GroupInfo
 sealed. The latest public tree can be fetched separately. Compare
 all admission pages for that snapshot with the occupied OpenMLS leaves.
 A page alone gives no right to join or receive history. Regular
 changes do not upload another tree.
-
-An existing device signs its opening claim with its certified key
-and its previous MLS membership signer. The host can check possession
-and independent admission records. It cannot read the old sealed
-tree to prove when the signer entered it. Where no roster exists,
-an authorized claimant can delay retirement. Members still check
-continuity against their own saved state before accepting adoption.
 
 ## What a device does
 
@@ -529,19 +522,6 @@ from history hand-off. Bind the exact signed request to the sealed
 room key. Verify the signer, transition and current place before
 opening. Check the resulting room id. A grant carries no history or
 MLS epoch secrets and does not release the admission wait.
-
-### Adoption challenges
-
-Use the retained OpenMLS membership signer for the domain-separated
-possession proof. A stale device may prove its existing key without
-being able to supply the frozen group at the required epoch.
-
-### Adopting an existing group
-
-Use its original member signer and pre-change tree. Install only the
-logged sender with an immediate member path update. A stale device
-must wait for a current one to perform this change. The first usable
-state is the sealed successor.
 
 ### Who may take whom out
 
@@ -1477,7 +1457,7 @@ ends the private membership and proposes Removes for the account's
 occupied admissions covered by the signed kick. Members check the
 signature, staff rank and admission at the action's epoch. A kick
 cannot remove a device admitted later. A current signed ban covers
-every occupied admission it excludes, including at adoption.
+every occupied admission it excludes.
 Every member's device keeps the kicks it hears of, in the saved lists,
 for as long as a ticket made before one can last, and refuses a join by
 that account with a ticket made before the kick, counted in whole
@@ -1824,13 +1804,9 @@ the app opens them.
   and a server keeps a tree of at most 4 MiB (`MAX_TREE`): about 7,300
   member devices. A larger group takes no one new, and says so. A
   GroupInfo or commit is at most 256 KiB (`MAX_GROUP_MESSAGE`).
-  At adoption or creation a member supplies a separate starting
+  At creation a member supplies a separate starting
   tree. Later the hub derives each successor tree from the public
-  change. The test `a_group_of_two_thousand` measures a real adoption,
-  self-join and replay in release mode. With 2,000 starting places
-  one release run produced a 1,139,661-byte public tree after the
-  join. The join took 706 ms and a member applied it in 768 ms.
-  These figures describe one run on one computer.
+  change.
 - Someone who copies a device's keys from its key store can open
   everything in the current epoch, and everything after until that
   device next makes a commit: at most about a week and a day, or 100
@@ -1955,7 +1931,7 @@ or content keys.
 Each local channel copy has an independent random id in encrypted
 device storage. The room authentication key signs a purpose-separated
 retirement check. A current host signing key authenticates the reply.
-A digest of the OpenMLS group id distinguishes an adopted instance.
+A digest of the OpenMLS group id distinguishes a group instance.
 Never infer that digest from a sealed group or reuse a closure notice
 as permission to erase another copy.
 

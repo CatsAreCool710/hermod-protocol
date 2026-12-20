@@ -32,7 +32,7 @@ fn leaf(n: u8) -> Admission {
     Admission {
         group: at().group,
         leaf: n.into(),
-        admitted: Some(3),
+        admitted: 3,
         account: Account {
             address: "sam@hermod.test".into(),
             incarnation: Id([2; 16]),
@@ -85,7 +85,7 @@ fn coverage_includes_later_batches_and_never_relies_on_a_count() {
     assert!(Coverage::compare(&at(), &leaves[..2], [target(a), target(a)]).is_none());
     assert!(Coverage::compare(&at(), &leaves[..2], [target(a), target(b), target(a)]).is_some());
     let mut stale = b.clone();
-    stale.admitted = Some(1);
+    stale.admitted = 1;
     assert!(Coverage::compare(&at(), &leaves[..2], [target(a), target(&stale)]).is_none());
     let second = Covered {
         reference: digest(9),
@@ -153,14 +153,17 @@ fn a_restart_extends_the_independent_anchor_and_changes_group() {
         previous: None,
         attempt: Attempt {
             group: a.group,
-            base: a.epoch - 1,
+            base: 0,
             revision: a.revision,
             control_revision: a.control_revision,
             attempt: Id::fresh(),
-            operation: Operation::Adopt,
+            operation: Operation::Create,
         },
-        actor: leaf(1),
-        epoch: 5,
+        actor: Admission {
+            admitted: 0,
+            ..leaf(1)
+        },
+        epoch: 1,
         context: digest(1),
         tree: digest(2),
         commit: digest(3),
@@ -175,7 +178,7 @@ fn a_restart_extends_the_independent_anchor_and_changes_group() {
     fresh.attempt.group.group[50] ^= 1;
     fresh.actor = leaf(2);
     fresh.actor.group = fresh.attempt.group.clone();
-    fresh.actor.admitted = Some(0);
+    fresh.actor.admitted = 0;
     fresh.attempt.base = 0;
     fresh.epoch = 1;
     let next = Signed::sign(&fresh, &key(2)).unwrap();
@@ -320,7 +323,7 @@ fn a_start_cannot_switch_snapshot_or_revision_or_reuse_the_private_room() {
         channel: channel(),
         previous: None,
         attempt: Attempt {
-            operation: Operation::Adopt,
+            operation: Operation::Renew,
             base: a.epoch - 1,
             attempt: Id::fresh(),
             ..scope.clone()

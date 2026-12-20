@@ -64,7 +64,7 @@ fn identity(group: &Group, n: u8) -> TestMember {
     let place = Admission {
         group: group.clone(),
         leaf: n.into(),
-        admitted: Some(if n == 0 { 0 } else { u64::from(n) + 1 }),
+        admitted: if n == 0 { 0 } else { u64::from(n) + 1 },
         account,
         device,
         device_key: key,
@@ -555,7 +555,7 @@ fn a_removal_is_checked_even_on_the_device_being_removed() {
             data
         );
         let mut bad = batch.clone();
-        bad.targets[0].place.admitted = Some(1);
+        bad.targets[0].place.admitted = 1;
         assert!(change.authenticated(&aad, &attempt, Some(&bad)).is_err());
         let false_data = Authenticated {
             attempt: attempt.clone(),
@@ -601,7 +601,7 @@ fn a_replacement_needs_the_original_device_credential_and_membership_signer() {
         let msg = intake::handshake(&r.public, &wire(&commit), ContentType::Commit).unwrap();
         let (sender, _, stage) = stage(r.public.process_message(r.hub.crypto(), msg).unwrap());
         let mut actor = who.place.clone();
-        actor.admitted = Some(r.at.epoch + 1);
+        actor.admitted = r.at.epoch + 1;
         actor.leaf = r.public.ext_commit_sender_index(&stage).unwrap().u32();
         let view = View::check(&r.public, &r.at, Some(&r.key), &r.roster).unwrap();
         assert_eq!(
@@ -619,7 +619,7 @@ fn neither_an_invented_admission_nor_a_substituted_hub_can_select_a_target() {
     let view = View::check(&r.public, &r.at, Some(&r.key), &r.roster).unwrap();
     assert_eq!(view.target(&r.second.place).unwrap().leaf(), 1);
     let mut old = r.second.place.clone();
-    old.admitted = Some(0);
+    old.admitted = 0;
     assert!(view.target(&old).is_err());
     let mut forged = r.roster.clone();
     forged[1].device_key[0] ^= 1;
@@ -675,7 +675,7 @@ async fn only_the_persisted_installed_key_can_make_a_remove_for_this_leaf() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn public_start_adoption_and_pending_references_share_one_transaction() {
+async fn public_start_and_pending_references_share_one_transaction() {
     use hermod_mls::{
         observer::{Current, Observer, Submission, head},
         storage::{Provider, Storage},
@@ -690,13 +690,13 @@ async fn public_start_adoption_and_pending_references_share_one_transaction() {
         .await
         .unwrap();
     let crypto = RustCrypto::default();
-    for adopt in [false, true] {
+    {
         let p = P::default();
         let external = pair();
         let key = logged(&external);
         let room = hermod_proto::to_b64(&[8; 32]);
         let group = Group {
-            group: [room.as_bytes(), b"\0", &[u8::from(adopt); 16]].concat(),
+            group: [room.as_bytes(), b"\0", &[0; 16]].concat(),
             generation: 1,
             room,
         };
@@ -704,10 +704,8 @@ async fn public_start_adoption_and_pending_references_share_one_transaction() {
         let mut cfg = MlsGroupCreateConfig::builder()
             .ciphersuite(SUITE)
             .wire_format_policy(MIXED_PLAINTEXT_WIRE_FORMAT_POLICY);
-        if !adopt {
-            cfg = cfg
-                .with_group_context_extensions(Extensions::single(sender_extension(&key)).unwrap());
-        }
+        cfg =
+            cfg.with_group_context_extensions(Extensions::single(sender_extension(&key)).unwrap());
         let mut g = MlsGroup::new_with_group_id(
             &p,
             &member.signer,
@@ -716,10 +714,6 @@ async fn public_start_adoption_and_pending_references_share_one_transaction() {
             member.credential.clone(),
         )
         .unwrap();
-        if adopt {
-            advance(&mut g, &p, &member.signer, None);
-            g.merge_pending_commit(&p).unwrap();
-        }
         let channel = Channel {
             host: key.domain.clone(),
             creation: Id::fresh(),
@@ -737,19 +731,11 @@ async fn public_start_adoption_and_pending_references_share_one_transaction() {
             revision: at.revision,
             control_revision: at.control_revision,
             attempt: Id::fresh(),
-            operation: if adopt {
-                Operation::Adopt
-            } else {
-                Operation::Create
-            },
+            operation: Operation::Create,
         };
         let data = Authenticated {
             attempt: attempt.clone(),
-            content: if adopt {
-                Content::Adopt
-            } else {
-                Content::Create
-            },
+            content: Content::Create,
         };
         let info = wire(
             &g.export_group_info(p.crypto(), &member.signer, false)
@@ -757,14 +743,7 @@ async fn public_start_adoption_and_pending_references_share_one_transaction() {
         );
         let tree = g.export_ratchet_tree().tls_serialize_detached().unwrap();
         g.set_aad(data.encode(&at).unwrap());
-        let mut builder = g.commit_builder().force_self_update(true);
-        if adopt {
-            builder = builder
-                .propose_group_context_extensions(
-                    Extensions::single(sender_extension(&key)).unwrap(),
-                )
-                .unwrap();
-        }
+        let builder = g.commit_builder().force_self_update(true);
         let commit = wire(
             &builder
                 .load_psks(p.storage())
@@ -790,7 +769,7 @@ async fn public_start_adoption_and_pending_references_share_one_transaction() {
         let starting = Current {
             at: &at,
             occupied: &occupied,
-            installed: (!adopt).then_some(&key),
+            installed: Some(&key),
         };
         let submission = Submission {
             channel: &channel,
@@ -798,7 +777,7 @@ async fn public_start_adoption_and_pending_references_share_one_transaction() {
             actor: &member.place,
             head: &signed,
             prior: None,
-            next_key: adopt.then_some(&key),
+            next_key: None,
             batch: None,
             wire: &commit,
         };
@@ -846,7 +825,7 @@ async fn public_start_adoption_and_pending_references_share_one_transaction() {
                 data
             );
             sqlx::query("INSERT INTO accepted VALUES (?)")
-                .bind(i64::from(adopt))
+                .bind(0_i64)
                 .execute(&mut *tx)
                 .await
                 .unwrap();
@@ -855,7 +834,7 @@ async fn public_start_adoption_and_pending_references_share_one_transaction() {
                 assert!(Observer::load(&Storage::new(&mut conn), &accepted).is_err());
                 let row: i64 =
                     sqlx::query_scalar("SELECT count(*) FROM accepted WHERE generation=?")
-                        .bind(i64::from(adopt))
+                        .bind(0_i64)
                         .fetch_one(&mut conn)
                         .await
                         .unwrap();

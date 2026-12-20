@@ -69,7 +69,7 @@ impl Enrollment {
         Ok(())
     }
 
-    pub fn admission(&self, leaf: u32, admitted: Option<u64>) -> Result<Admission> {
+    pub fn admission(&self, leaf: u32, admitted: u64) -> Result<Admission> {
         let m: Membership =
             serde_json::from_slice(self.credential.credential.serialized_content())?;
         let a = Admission {
@@ -107,20 +107,8 @@ impl Enrollment {
         challenge: &Challenge,
         current: &SignedDeviceList,
     ) -> Result<Proof> {
-        self.prove(device, hub, challenge, current, None)
-    }
-
-    pub(crate) fn prove(
-        &self,
-        device: &Device,
-        hub: &str,
-        challenge: &Challenge,
-        current: &SignedDeviceList,
-        opening: Option<hermod_proto::binding::Opening>,
-    ) -> Result<Proof> {
         let b = Binding {
             challenge: challenge.clone(),
-            opening,
             membership: serde_json::from_slice(self.credential.credential.serialized_content())?,
             membership_key: self.signer.public().try_into()?,
             list_version: current
@@ -168,8 +156,7 @@ impl Device {
         })
     }
 
-    /// Pin the exact credential held in an existing group before adoption
-    /// or disposing of stale group state.
+    /// Pin the exact credential before disposing of stale group state.
     pub fn retain_admission(&mut self, a: &Admission) -> Result<()> {
         let room = &a.group.room;
         let g = self.group(room).context("missing local group")?;

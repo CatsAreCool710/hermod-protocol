@@ -486,7 +486,7 @@ messages, tagged with `"type"` in turn.
   Sealed GroupInfo, a sealed self-join copy and each public commit
   have separate 256 KiB limits. The tree is at most 4 MiB, in parts
   of at most 256 KiB. Initial GroupInfo is visible only for the
-  frozen starting epoch of a creation or adoption.
+  frozen starting epoch of creation.
 - **Dues.** A signed state announces any removals. The nominee or
   an eligible talker checks each cause before committing the
   complete current batch by reference. See [Dues](#dues).
@@ -979,10 +979,8 @@ again only with a fresh join ticket.
 
 For an occupied group the host proposes Removes for admissions
 covered by the signed action at its epoch. A later admission is
-separate. If an adopted leaf's entry epoch is unknown, each verifier
-needs an independent observation of the same uninterrupted admission
-at or before the kick. For a ban the host checks the current signed policy against the
-tree, including at adoption. Every member checks the backing and
+separate. For a ban the host checks the current signed policy against
+the tree. Every member checks the backing and
 the exact targets on delivery and replay. A change of rules alone
 never authorizes a device to choose removals.
 
@@ -1411,8 +1409,7 @@ the stable channel, its room generation and the MLS group. A new owner
 or a channel move does not create a new channel. Reusing a name does.
 A group id starts with the 43-byte room id and a zero byte and ends
 with 16 random bytes. An admission identifies the signer, certificate
-keys, leaf and admission epoch. An unknown time at adoption supplies
-no evidence that a device was there at an earlier action.
+keys, leaf and the required admission epoch. Epoch zero identifies the creator.
 
 The host issues a single-use 60-second challenge bound to its session,
 the two domains, the authenticated account, its identity and the room.
@@ -1577,7 +1574,7 @@ matching report has yet to arrive.
 
 A submission manifest names the group and attempt, object type, byte
 length, part count and digest. Fetches also name the snapshot. An
-initial clear GroupInfo can only be submitted with creation, adoption
+initial clear GroupInfo can only be submitted with creation
 or an authorized start-over. A join needs its sealed copy. An ordinary
 removal or renewal uploads only the commit and sealed successor info.
 
@@ -1861,7 +1858,7 @@ Compare the signed head to that session’s device and MLS membership key.
 A departure has its own signature and remains deliverable while suspended.
 Its outer admission is a routing hint. Check the signed target against
 the exact occupied leaf before acting. A preparation reply identifies
-the channel creation, generation, revisions and any frozen group for
+the channel creation, generation and revisions for
 the member's first change. It cannot confer access.
 Snapshots and replay use bounded object fetches. A gap stays explicit.
 
@@ -1907,11 +1904,6 @@ delivery can be acknowledged without reviving an expired notice.
 The home checks the recipient's identity, lifetime and route before
 placing the notice in its authenticated queue.
 
-Freeze an existing sealed group at cutover. A verified existing member’s
-open, even stale, is durable. Under the same lock retire only a still
-unopened generation at or after 30 days, before admitting a late open.
-An opened group waits for verified adoption.
-
 ## Public handshake intake
 
 Decode one complete OpenMLS message at the current group and epoch.
@@ -1926,7 +1918,7 @@ covered leaf and reject removal of the committing member.
 Both validators check the exact group, epoch, suite and installed sender,
 every occupied credential and the acting device before accepting a
 staged commit. Require a new encryption key on the path. A renewal or
-first update has no proposals. An adoption or rotation has one inline
+first update has no proposals. A rotation has one inline
 member settings proposal. An external join has one ExternalInit and
 may replace only that device’s exact existing credential and signer.
 A removal must pass the distinct-reference and backing checks. Reject
@@ -1983,9 +1975,9 @@ unknown outcome. Only a matching accepted or committed winner advances
 the local group. Resolve an obsolete attempt before replacing it.
 
 A fresh creator immediately stages an empty-proposal path update.
-Adoption and rotation stage one member settings proposal. Retain the
-pre-change tree and clear GroupInfo for the creation and adoption
-submissions only. Renewal and rotation send neither object.
+Rotation stages one member settings proposal. Retain the pre-change
+tree and clear GroupInfo only for creation or an authorized restart.
+Renewal and rotation send neither object.
 
 ## Who may volunteer
 
@@ -2181,25 +2173,6 @@ list and session binding, with different signing purposes. A copied
 public credential cannot establish an authenticated open. Membership
 proof alone grants no authority to act in the room.
 
-## Existing room candidates
-
-A current or stale existing member can prove possession of its
-signer. Only a confirmed state matching the frozen group, generation
-and epoch may submit adoption. Preserve unknown arrival times and
-verify every credential against trusted account records. A verified
-open keeps the room past the 30-day deadline.
-
-Use an ordinary binding to read the frozen position. That binding
-cannot stop retirement. For an existing open, sign a fresh challenge
-with both keys over the old MLS group, generation, leaf and local
-epoch, plus the cutover time and frozen epoch. Use the confirmed
-signer loaded from the device's OpenMLS store. No other device's
-directory lookup is needed for this step. Never claim an unanswered
-change. Check access and the account lifetime at cutover. Count
-the open only when both proof and room access have succeeded, in
-either order. A stale claim can keep the room open but cannot supply
-the starting tree. Adoption requires an exact current claim.
-
 ### Public commit rejection
 
 A pathless Add is still an Add. Both validators reject it before
@@ -2213,14 +2186,6 @@ GroupInfo for exactly the failed snapshot id. Its device authorization
 binds the epoch, revisions, public context and tree hash. Replace only
 that snapshot, issue a fresh id and verify both parts again on fetch.
 Neither a lost response nor an accepted repair merges an MLS commit.
-
-### Interrupted adoption
-
-An earlier unanswered operation stays quarantined. After the device
-verifies the adopted roster and any known marks, a matching occupied
-leaf can retain its signer for a checked self-join. Never promote the
-old draft or treat a timeout as rejection. A mismatched group stays
-closed.
 
 ## Versioning
 
@@ -2269,27 +2234,6 @@ and a device-local cleanup id together. Resume unfinished history and
 list cleanup on startup. Acknowledge the exact id only after cleanup
 and before installing a replacement. Reopening the app never asks a
 second time for a closed copy.
-
-### Checking the old tree before adoption
-
-Import the signed starting GroupInfo and separate tree in disposable
-OpenMLS storage before lookup. Check every credential and obtain its
-account lifetime independently. Keep each occupied leaf and its
-membership signer even when a device occurs twice. An unknown arrival
-epoch stays unknown. Missing or conflicting account evidence prevents
-adoption. Repeat verification inside the write that advances the
-group. A new join cannot create a second place for the same device.
-
-A device with the frozen epoch can ask for each account once with
-`cutover_member`. It supplies the existing signed room credential
-and MLS membership public key. Require an authenticated opening in
-that room. For a remote account ask its home over the signed server
-link. Only the account present at cutover can match. Require the
-exact canonical address, identity, room and membership signature.
-The device matches the `cutover_account` reply to the request digest
-and its own trusted evidence. The hub checks each occupied leaf
-again at submission, including the current signed list or the
-verified terminal event. No lookup authorizes a join or removal.
 
 ## Email and server rules
 

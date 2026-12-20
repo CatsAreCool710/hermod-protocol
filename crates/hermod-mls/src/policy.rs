@@ -26,7 +26,7 @@ pub fn sender_extension(logged: &Proposer) -> Extension {
 
 fn settings(ctx: &GroupContext, key: Option<&Proposer>) -> bool {
     match key {
-        None => ctx.extensions().iter().next().is_none(),
+        None => false,
         Some(p) => p.entry().is_some() && ctx.extensions().iter().eq([&sender_extension(p)]),
     }
 }
@@ -45,7 +45,6 @@ fn matches_leaf(a: &Admission, leaf: &LeafNode) -> bool {
 }
 
 /// A pre-change tree checked against the exact occupied admissions.
-/// None for the installed key is permitted only for adoption.
 pub struct View<'a> {
     pub(crate) group: &'a PublicGroup,
     pub(crate) at: &'a Position,
@@ -74,15 +73,16 @@ impl<'a> View<'a> {
             "incomplete admissions"
         );
         let mut places = HashMap::new();
-        // An existing group can have two authenticated pre-adoption
-        // leaves for one certified device. Preserve each admission.
-        // A new external commit still cannot create a duplicate.
         let mut keys = HashSet::new();
+        let mut device_keys = HashSet::new();
+        let mut devices = HashSet::new();
         for a in occupied {
             ensure!(
                 at.contains(a)
                     && places.insert(a.leaf, a).is_none()
                     && keys.insert(a.membership_key)
+                    && device_keys.insert(a.device_key)
+                    && devices.insert((&a.account.address, &a.device))
                     && group
                         .leaf(LeafNodeIndex::new(a.leaf))
                         .is_some_and(|l| matches_leaf(a, l)),
@@ -141,10 +141,9 @@ impl<'a> View<'a> {
             .update_path_leaf_node()
             .ok_or_else(|| anyhow!("missing update path"))?;
         ensure!(matches_leaf(actor, path), "invalid path credential");
-        let settings_change = matches!(operation, Operation::Adopt | Operation::Rotate);
+        let settings_change = matches!(operation, Operation::Rotate);
         ensure!(
             settings_change == replacement.is_some()
-                && (operation == Operation::Adopt) == self.installed.is_none()
                 && settings(ctx, replacement.or(self.installed)),
             "unexpected sender settings"
         );
@@ -181,14 +180,12 @@ impl<'a> View<'a> {
                         ensure!(stage.queued_proposals().next().is_none(), "extra proposal");
                         if operation != Operation::Renew {
                             ensure!(
-                                self.at.epoch == 0
-                                    && self.places.len() == 1
-                                    && actor.admitted == Some(0),
+                                self.at.epoch == 0 && self.places.len() == 1 && actor.admitted == 0,
                                 "invalid starting membership"
                             );
                         }
                     }
-                    Operation::Adopt | Operation::Rotate => {
+                    Operation::Rotate => {
                         let next = replacement.ok_or_else(|| anyhow!("missing successor"))?;
                         ensure!(
                             next.status == KeyStatus::Active
@@ -237,7 +234,7 @@ impl<'a> View<'a> {
             }
         }
         ensure!(
-            init && actor.admitted == Some(stage.epoch().as_u64())
+            init && actor.admitted == stage.epoch().as_u64()
                 && actor.leaf == self.group.ext_commit_sender_index(stage)?.u32()
                 && hermod_proto::valid_key_device(&actor.device)
                 && hermod_proto::split_address(&actor.account.address)

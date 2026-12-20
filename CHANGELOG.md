@@ -4,6 +4,8 @@ What changed in each release of the Hermod protocol, the wire protocol and end-t
 
 ## [0.1.0] Unreleased
 
+- Remove the pre-v4 adoption messages and rounds. Group creation requires an installed proposer, and every admission has an epoch.
+
 - Room watches use the saved login's home subscription. Only the home server receives the push address and keys.
 
 - Breaking change for voice. Match upstream audio and release to the grant and cancellations to the press. Update servers and apps together between turns.

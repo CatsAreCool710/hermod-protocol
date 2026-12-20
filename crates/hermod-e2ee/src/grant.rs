@@ -114,7 +114,7 @@ impl Transition<'_> {
                 && first.actor == *self.starter
                 && self.starter.group == a.group
                 && self.starter.leaf == 0
-                && self.starter.admitted == Some(0),
+                && self.starter.admitted == 0,
             "unrelated private restart"
         );
         Ok(receipt)

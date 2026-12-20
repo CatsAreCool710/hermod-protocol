@@ -22,7 +22,7 @@ fn example() -> (Position, Backing) {
     let place = Admission {
         group,
         leaf: 1,
-        admitted: Some(3),
+        admitted: 3,
         account: Account {
             address: "kim@example.org".into(),
             identity: key(1).verifying_key().to_bytes(),
@@ -80,7 +80,7 @@ fn a_departure_requires_the_exact_group_and_signing_device_even_after_reuse() {
             1 => other.group.group.push(1),
             2 => other.leaf += 1,
             3 => other.device_key = key(4).verifying_key().to_bytes(),
-            4 => other.admitted = Some(4),
+            4 => other.admitted = 4,
             _ => other.membership_key = key(5).verifying_key().to_bytes(),
         }
         assert!(!source.covers_departure(&other));
@@ -97,12 +97,11 @@ fn a_departure_requires_the_exact_group_and_signing_device_even_after_reuse() {
 }
 
 #[test]
-fn a_kick_of_an_adopted_leaf_requires_independent_prior_observation() {
+fn a_kick_requires_admission_by_the_kick_epoch() {
     use crate::{binding::Channel, due::ChannelAction};
     use ed25519_dalek::Signer;
     let (at, backing) = example();
     let mut place = backing.targets[0].place.clone();
-    place.admitted = None;
     let action = ChannelAction {
         room: at.group.room.clone(),
         group: at.group.group.clone(),
@@ -131,17 +130,10 @@ fn a_kick_of_an_adopted_leaf_requires_independent_prior_observation() {
             transition: None,
         },
     };
-    assert!(!kick.covers_kick(&place, &at, None));
-    assert!(!kick.covers_kick(&place, &at, Some((&place, 11))));
-    assert!(kick.covers_kick(&place, &at, Some((&place, 10))));
-    assert!(kick.covers_kick(&place, &at, Some((&place, 8))));
-    let mut other = place.clone();
-    other.membership_key = key(7).verifying_key().to_bytes();
-    assert!(!kick.covers_kick(&place, &at, Some((&other, 8))));
-    place.admitted = Some(11);
-    assert!(!kick.covers_kick(&place, &at, Some((&place, 8))));
-    place.admitted = Some(10);
-    assert!(kick.covers_kick(&place, &at, None));
+    for (epoch, expected) in [(0, true), (8, true), (10, true), (11, false)] {
+        place.admitted = epoch;
+        assert_eq!(kick.covers_kick(&place, &at), expected);
+    }
 }
 
 #[test]
@@ -156,7 +148,7 @@ fn only_the_same_reference_for_the_same_admission_can_repeat() {
     for change in 0..6 {
         let mut later = place.clone();
         match change {
-            0 => later.admitted = Some(5),
+            0 => later.admitted = 5,
             1 => later.account.incarnation = Id::fresh(),
             2 => later.device_key[0] ^= 1,
             3 => later.membership_key[0] ^= 1,

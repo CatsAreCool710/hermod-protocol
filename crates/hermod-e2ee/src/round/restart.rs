@@ -532,7 +532,7 @@ impl Device {
         let base = Base {
             channel: recovery.base.channel,
             at: &next,
-            occupied: &[e.admission(0, Some(0))?],
+            occupied: &[e.admission(0, 0)?],
             installed: Some(current),
             previous: None,
         };

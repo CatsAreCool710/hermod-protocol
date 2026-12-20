@@ -120,8 +120,8 @@ impl Signed<Head> {
             && a.group == place.group
             && a.group.valid()
             && a.base.checked_add(1) == Some(head.epoch)
-            && place.admitted == Some(head.epoch))
-        .then_some(head)
+            && place.admitted == head.epoch)
+            .then_some(head)
     }
 
     /// The caller obtains the expected actor from authenticated MLS and
@@ -134,15 +134,13 @@ impl Signed<Head> {
             || !a.group.valid()
             || expected.actor.group != a.group
             || !Device::from(&expected.actor).valid()
-            || expected.actor.admitted.is_some_and(|n| n > expected.epoch)
+            || expected.actor.admitted > expected.epoch
         {
             return false;
         }
         match (a.operation, previous) {
             (Operation::Create, None) => expected.previous.is_none() && a.base == 0,
-            (Operation::Adopt, None) => expected.previous.is_none(),
-            (Operation::Create | Operation::Adopt | Operation::Repair | Operation::Control, _)
-            | (_, None) => false,
+            (Operation::Create | Operation::Repair | Operation::Control, _) | (_, None) => false,
             (op, Some((signed, old))) => {
                 let prior = &old.attempt;
                 expected.previous == Some(signed.digest())

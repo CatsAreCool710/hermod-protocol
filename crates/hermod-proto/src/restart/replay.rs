@@ -131,7 +131,7 @@ impl Anchor {
             || head.channel != receipt.channel
             || head.actor.group != attempt.group
             || head.actor.leaf != 0
-            || head.actor.admitted != Some(0)
+            || head.actor.admitted != 0
             || Device::from(&head.actor) != h.starter
         {
             return None;

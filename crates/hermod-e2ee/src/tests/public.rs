@@ -68,7 +68,7 @@ impl Hub {
             control_revision: 1,
         };
         let e = kim.enroll(&account(kim), &at.group).unwrap();
-        let mut hub = Self::empty(at, vec![e.admission(0, Some(0)).unwrap()]).await;
+        let mut hub = Self::empty(at, vec![e.admission(0, 0).unwrap()]).await;
         hub.channel.origin_hash = hermod_proto::moderation::first_link(&room.id());
         let draft = kim.start_group(room, &hub.base(), &e).unwrap();
         hub.accept(kim, &draft, None);
@@ -108,10 +108,9 @@ impl Hub {
 
     fn accept(&mut self, member: &mut Device, draft: &Draft, batch: Option<&Backing>) {
         let p = Provider::new(&mut self.db, &self.crypto);
-        let adopting = draft.attempt().operation == Operation::Adopt;
         let now = Current {
             at: &self.at,
-            installed: (!adopting).then_some(&self.key),
+            installed: Some(&self.key),
             occupied: &self.roster,
         };
         let change = Submission {
@@ -120,12 +119,12 @@ impl Hub {
             actor: draft.actor(),
             head: draft.head(),
             prior: self.head.as_ref().map(|(s, h)| (s, h)),
-            next_key: adopting.then_some(&self.key),
+            next_key: None,
             batch,
             wire: draft.object(Object::Commit).unwrap(),
         };
         match draft.attempt().operation {
-            Operation::Create | Operation::Adopt => {
+            Operation::Create => {
                 Observer::start(
                     &p,
                     &now,
@@ -446,7 +445,7 @@ async fn retained_admission_binds_the_note_the_room_copy_and_the_reporting_devic
             .is_none()
     );
     let mut later = target.clone();
-    later.admitted = Some(hub.at.epoch + 1);
+    later.admitted = hub.at.epoch + 1;
     assert!(cause.refusal_for(&hub.channel, &later, by, proof).is_none());
     let mut other = hub.channel.clone();
     other.creation = Id::fresh();
@@ -1083,8 +1082,6 @@ async fn a_nominee_and_talker_commit_the_same_set_and_late_answers_cannot_settle
     hub.accept(&mut bo, &later, None);
     assert_eq!(kim.epoch(&room()), bo.epoch(&room()));
 }
-
-mod adoption;
 
 #[tokio::test(flavor = "multi_thread")]
 async fn retirement_erases_only_the_matched_group_and_survives_local_cleanup_interruption()

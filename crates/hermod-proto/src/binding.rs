@@ -142,55 +142,6 @@ impl Membership {
     }
 }
 
-/// A credential already present in a confirmed, frozen group. Only
-/// its own home can resolve it. This is neither a directory request by
-/// name nor proof of an active account or permission to send.
-#[derive(derive_more::Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[debug("CutoverMember(<redacted>)")]
-#[serde(deny_unknown_fields)]
-pub struct CutoverMember {
-    pub room: String,
-    pub membership: Membership,
-    #[serde(with = "serde_with::As::<crate::B64>")]
-    pub membership_key: [u8; 32],
-}
-
-impl CutoverMember {
-    pub fn home(&self) -> Option<&str> {
-        let address = &self.membership.cert.address;
-        let domain = crate::split_address(address).1?;
-        (valid_room(&self.room)
-            && normalized(domain)
-            && account_of_server(address, domain).as_ref() == Some(address)
-            && self.membership.valid_for(&self.room, &self.membership_key))
-        .then_some(domain)
-    }
-
-    /// The lifetime itself must come from the authenticated home and
-    /// agree with any earlier answer. No value is encoded in old leaves.
-    pub fn matches(&self, account: &Account) -> bool {
-        self.home().is_some_and(|home| account.at_home(home))
-            && self.membership.cert.address == account.address
-            && self.membership.identity_key == account.identity
-    }
-
-    pub fn reference(&self) -> crate::record::Digest {
-        crate::record::Digest::of(
-            "adoption member lookup",
-            &[
-                self.room.as_bytes(),
-                &self.membership_key,
-                self.membership.cert.address.as_bytes(),
-                &self.membership.identity_key,
-                self.membership.cert.device.as_bytes(),
-                &self.membership.cert.key,
-                &self.membership.cert.signature,
-                &self.membership.signature,
-            ],
-        )
-    }
-}
-
 /// One occupied leaf. A path refresh preserves this record. Replacing
 /// even the same key at the same index starts another admission.
 #[derive(derive_more::Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -199,8 +150,7 @@ impl CutoverMember {
 pub struct Admission {
     pub group: Group,
     pub leaf: u32,
-    /// Unknown before adoption is different from epoch zero.
-    pub admitted: Option<u64>,
+    pub admitted: u64,
     pub account: Account,
     pub device: String,
     #[serde(with = "serde_with::As::<crate::B64>")]
@@ -226,7 +176,6 @@ pub struct Attempt {
 #[serde(rename_all = "snake_case")]
 pub enum Operation {
     Create,
-    Adopt,
     Join,
     Remove,
     Renew,
@@ -285,31 +234,6 @@ impl Pending {
     }
 }
 
-/// A claim from a device with an earlier confirmed MLS state. A fresh
-/// enrollment can prove possession too, so that proof alone must never
-/// stop the unopened-room timer. Check independent records at the host.
-#[derive(derive_more::Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[debug("Opening(<redacted>)")]
-#[serde(deny_unknown_fields)]
-pub struct Opening {
-    pub group: Group,
-    pub epoch: u64,
-    pub leaf: u32,
-    pub cutover: i64,
-    pub frozen_epoch: u64,
-}
-
-impl Opening {
-    pub fn matches(&self, frozen: &crate::wire::Adoption) -> bool {
-        self.group.valid()
-            && self.group.room == frozen.room
-            && self.group.generation == frozen.generation
-            && self.cutover == frozen.cutover
-            && self.frozen_epoch == frozen.epoch
-            && self.epoch <= frozen.epoch
-    }
-}
-
 /// The exact fields vouched for by this device. The host obtains the
 /// current list through the authenticated directory, never from the proof.
 #[derive(derive_more::Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -317,7 +241,6 @@ impl Opening {
 #[serde(deny_unknown_fields)]
 pub struct Binding {
     pub challenge: Challenge,
-    pub opening: Option<Opening>,
     pub membership: Membership,
     #[serde(with = "serde_with::As::<crate::B64>")]
     pub membership_key: [u8; 32],
@@ -330,7 +253,7 @@ impl Binding {
     fn message(&self) -> Vec<u8> {
         let c = &self.challenge;
         let cert = &self.membership.cert;
-        let proof = keys::signed(
+        keys::signed(
             "room device binding",
             &[
                 c.hub.as_bytes(),
@@ -348,26 +271,10 @@ impl Binding {
                 &self.list_version.to_be_bytes(),
                 &self.list_hash,
             ],
-        );
-        let Some(open) = &self.opening else {
-            return proof;
-        };
-        keys::signed(
-            "existing room opening",
-            &[
-                &proof,
-                &open.group.group,
-                &open.group.generation.to_be_bytes(),
-                &open.epoch.to_be_bytes(),
-                &open.leaf.to_be_bytes(),
-                &open.cutover.to_be_bytes(),
-                &open.frozen_epoch.to_be_bytes(),
-            ],
         )
     }
 
-    /// Stale members can prove possession even before the host has a
-    /// public tree. The credential itself is public and can be copied.
+    /// A public credential alone does not prove possession.
     pub fn possession(&self) -> Vec<u8> {
         keys::signed("room membership possession", &[&self.message()])
     }
@@ -386,9 +293,6 @@ impl Binding {
         let account = &self.challenge.account;
         let cert = &self.membership.cert;
         cert.address == account.address
-            && self.opening.as_ref().is_none_or(|o| {
-                o.group.room == self.challenge.room && o.group.valid() && o.epoch <= o.frozen_epoch
-            })
             && valid_key_device(&cert.device)
             && self.membership.identity_key == account.identity
             && self
@@ -539,7 +443,6 @@ mod tests {
             .to_vec();
         Binding {
             challenge: c.clone(),
-            opening: None,
             membership: Membership {
                 identity_key: c.account.identity.to_vec(),
                 cert,
@@ -579,7 +482,7 @@ mod tests {
             base: 23,
             revision: 5,
             control_revision: 6,
-            operation: Operation::Adopt,
+            operation: Operation::Renew,
             attempt: Id::fresh(),
         }
     }
@@ -652,55 +555,6 @@ mod tests {
                 .unwrap();
             assert!(
                 pending.accept(proof, &current, 110).is_none(),
-                "change {change}"
-            );
-        }
-    }
-
-    #[test]
-    fn both_signers_bind_an_existing_open_to_the_exact_frozen_state() {
-        let current = list(5, 8);
-        for change in 0..10 {
-            let pending = issue();
-            let mut b = binding(pending.challenge());
-            let frozen = crate::wire::Adoption {
-                room: b.challenge.room.clone(),
-                generation: 5,
-                epoch: 9,
-                cutover: 70,
-                opened: None,
-            };
-            let open = Opening {
-                group: attempt(&frozen.room).group,
-                epoch: 8,
-                leaf: 2,
-                cutover: 70,
-                frozen_epoch: 9,
-            };
-            assert!(open.matches(&frozen));
-            let ordinary = b
-                .prove(&key(8), key(9).sign(&b.possession()).to_bytes())
-                .unwrap();
-            b.opening = Some(open);
-            let mut proof = b
-                .prove(&key(8), key(9).sign(&b.possession()).to_bytes())
-                .unwrap();
-            let claim = proof.binding.opening.as_mut().unwrap();
-            match change {
-                0 => (),
-                1 => proof.possession = ordinary.possession,
-                2 => proof.signature = ordinary.signature,
-                3 => claim.group.group[51] ^= 1,
-                4 => claim.group.generation += 1,
-                5 => claim.epoch += 1,
-                6 => claim.leaf += 1,
-                7 => claim.cutover += 1,
-                8 => claim.frozen_epoch += 1,
-                _ => proof.binding.opening = None,
-            }
-            assert_eq!(
-                pending.accept(proof, &current, 110).is_some(),
-                change == 0,
                 "change {change}"
             );
         }

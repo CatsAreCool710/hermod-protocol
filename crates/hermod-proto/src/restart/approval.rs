@@ -135,7 +135,7 @@ impl Review<'_> {
             || head.epoch != 1
             || head.actor.group != a.group
             || head.actor.leaf != 0
-            || head.actor.admitted != Some(0)
+            || head.actor.admitted != 0
             || Device::from(&head.actor) != *self.starter
         {
             return None;

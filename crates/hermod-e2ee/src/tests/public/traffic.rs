@@ -1914,7 +1914,7 @@ async fn the_exact_admission_and_signer_survive_loss_of_group_state() {
         account: account.clone(),
         group,
         leaf: 0,
-        admitted: Some(0),
+        admitted: 0,
         device: kim.id.clone(),
         device_key: kim.device_key().try_into().unwrap(),
         membership_key,
@@ -1983,7 +1983,7 @@ async fn the_exact_admission_and_signer_survive_loss_of_group_state() {
             .is_none()
     );
     let mut other = place.clone();
-    other.admitted = Some(4);
+    other.admitted = 4;
     assert!(kim.retained(&other).is_err());
     assert!(kim.retire_admission(&other).is_err());
     assert!(kim.retained(&place).is_ok());

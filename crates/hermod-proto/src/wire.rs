@@ -233,10 +233,6 @@ impl Mutation {
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Request {
-    /// Only in the authenticated frozen group, before submission.
-    CutoverMember {
-        member: Box<crate::binding::CutoverMember>,
-    },
     /// Resolve before creating an invitation. Carries no room or peer list.
     ContactIdentity {
         address: String,
@@ -437,10 +433,6 @@ pub struct OwnershipView {
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "event", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Event {
-    CutoverAccount {
-        request: Digest,
-        account: Account,
-    },
     CaseRoute {
         request: Digest,
         route: CaseRoute,
@@ -473,7 +465,6 @@ pub enum Event {
         generation: u64,
         revision: u64,
         control_revision: u64,
-        frozen: Option<Adoption>,
     },
     Retired {
         generation: u64,
@@ -640,36 +631,6 @@ impl Admissions {
                 .iter()
                 .all(|p| position.contains(p) && after.is_none_or(|leaf| p.leaf > leaf))
             && self.places.windows(2).all(|p| p[0].leaf < p[1].leaf)
-    }
-}
-
-pub const ADOPTION_SECONDS: i64 = 30 * 86400;
-/// The former sealed group id may be unknown to the host at cutover.
-#[derive(derive_more::Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[debug("Adoption(<redacted>)")]
-#[serde(deny_unknown_fields)]
-pub struct Adoption {
-    pub room: String,
-    pub generation: u64,
-    pub epoch: u64,
-    pub cutover: i64,
-    pub opened: Option<i64>,
-}
-impl Adoption {
-    pub fn deadline(&self) -> Option<i64> {
-        self.cutover.checked_add(ADOPTION_SECONDS)
-    }
-    pub fn retire(&self, now: i64) -> bool {
-        self.opened.is_none() && self.deadline().is_some_and(|end| now >= end)
-    }
-    /// Apply only after authenticated membership proof, under the same
-    /// lock as adoption and retirement. A stale but verified open counts.
-    pub fn admit_open(&mut self, now: i64) -> bool {
-        if now < self.cutover || self.deadline().is_none() || self.retire(now) {
-            return false;
-        }
-        self.opened.get_or_insert(now);
-        true
     }
 }
 
@@ -859,7 +820,7 @@ mod tests {
         let place = Admission {
             group: position.group.clone(),
             leaf: 5,
-            admitted: Some(3),
+            admitted: 3,
             account: Account {
                 address: "kim@example.org".into(),
                 incarnation: Id::fresh(),
@@ -869,6 +830,9 @@ mod tests {
             device_key: [4; 32],
             membership_key: [5; 32],
         };
+        let mut encoded = serde_json::to_value(&place).unwrap();
+        encoded["admitted"] = serde_json::Value::Null;
+        assert!(serde_json::from_value::<Admission>(encoded).is_err());
         let mut page = Admissions {
             position: position.clone(),
             snapshot,
@@ -906,56 +870,15 @@ mod tests {
     }
 
     #[test]
-    fn adoption_uses_the_original_deadline_and_verified_opens_survive_restart() {
-        let mut frozen = Adoption {
-            room: crate::to_b64(&[1; 32]),
-            generation: 1,
-            epoch: 21,
-            cutover: 100,
-            opened: None,
-        };
-        let end = 100 + 30 * 86400;
-        assert!(!frozen.retire(end - 1));
-        assert!(frozen.retire(end));
-        assert!(!frozen.admit_open(end));
-        assert!(frozen.admit_open(end - 1));
-        let reply = ServerMessage::Room {
-            event: RoomEvent::Group {
-                hub: None,
-                answer: Box::new(Event::Preparation {
-                    room: frozen.room.clone(),
-                    generation: frozen.generation,
-                    channel: None,
-                    revision: 3,
-                    control_revision: 0,
-                    frozen: Some(frozen),
-                }),
-            },
-        };
-        let encoded = reply.to_json();
-        assert_eq!(ServerMessage::from_json(&encoded).unwrap(), reply);
-        let ServerMessage::Room {
-            event: RoomEvent::Group { hub: None, answer },
-        } = ServerMessage::from_json(&encoded).unwrap()
-        else {
-            panic!()
-        };
-        let Event::Preparation {
-            frozen: Some(mut frozen),
-            generation,
-            revision,
-            room,
-            ..
-        } = *answer
-        else {
-            panic!()
-        };
-        assert_eq!((generation, revision), (1, 3));
-        assert_eq!(room, frozen.room);
-        assert!(!frozen.retire(end + 1));
-        assert!(frozen.admit_open(end + 1));
-        assert_eq!(frozen.opened, Some(end - 1));
+    fn preparation_has_no_legacy_state() {
+        assert!(serde_json::from_str::<crate::binding::Operation>(r#""adopt""#).is_err());
+        let mut event = serde_json::json!({"event":"preparation","room":"r","channel":null,
+            "generation":1,"revision":0,"control_revision":0});
+        assert!(serde_json::from_value::<Event>(event.clone()).is_ok());
+        event["frozen"] = serde_json::Value::Null;
+        assert!(serde_json::from_value::<Event>(event).is_err());
     }
+
     #[test]
     fn a_group_route_names_the_host_even_before_the_room_opens() {
         let login = crate::binding::RemoteLogin {

@@ -238,8 +238,7 @@ impl Device {
                 .is_some_and(|end| end.channel == *channel && end.generation == group.generation))
     }
 
-    /// Keep pending only on this connection. A never-adopted copy
-    /// lacks a creation pin, even if it has a trusted roster.
+    /// Keep pending only on this connection. An empty name lacks a creation pin.
     pub fn check_retirement(&mut self, host: &str, key: &RoomKey) -> Result<(Pending, Query)> {
         self.check_copy(host, key, false)
     }

@@ -445,7 +445,7 @@ async fn the_first_public_epoch_is_never_usable_and_only_the_exact_answer_advanc
         control_revision: 1,
     };
     let e = kim.enroll(&account, &at.group).unwrap();
-    let occupied = [e.admission(0, Some(0)).unwrap()];
+    let occupied = [e.admission(0, 0).unwrap()];
     let base = Base {
         at: &at,
         channel: &channel,

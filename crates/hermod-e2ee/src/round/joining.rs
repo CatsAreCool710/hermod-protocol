@@ -153,8 +153,7 @@ impl Device {
             (enrollment.credential.clone(), &enrollment.signer),
             &aad,
         )?;
-        let actor =
-            enrollment.admission(joined.own_leaf_index().u32(), Some(joined.epoch().as_u64()))?;
+        let actor = enrollment.admission(joined.own_leaf_index().u32(), joined.epoch().as_u64())?;
         ensure!(
             actor.device == self.id
                 && actor.device_key == self.device_key.verifying_key().to_bytes(),

@@ -109,7 +109,7 @@ impl Device {
             self.retirement_state(room)? == crate::retirement::Action::Keep,
             "channel copy is closed"
         );
-        let installed = base.installed.context("adoption required")?;
+        let installed = base.installed.context("missing installed proposer")?;
         let g = self.group(room).context("missing confirmed group")?;
         base.verify(g.mls.public_group())?;
         ensure!(g.mls.is_active() && base.at.epoch > 0, "inactive group");

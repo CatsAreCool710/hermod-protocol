@@ -37,7 +37,7 @@ impl Position {
     }
     pub fn contains(&self, a: &Admission) -> bool {
         self.group == a.group
-            && a.admitted.is_none_or(|at| at <= self.epoch)
+            && a.admitted <= self.epoch
             && valid_key_device(&a.device)
             && crate::split_address(&a.account.address)
                 .1
@@ -244,16 +244,8 @@ impl Cause {
                 l.address == account.address && !l.has(&place.device, &place.device_key)
             })
     }
-    /// For an adopted leaf with an unknown entry epoch the verifier
-    /// needs its own record of the same uninterrupted admission in a
-    /// verified tree at or before the kick. Never take the observation
-    /// from the proposer. An exact entry epoch takes precedence.
-    pub fn covers_kick(
-        &self,
-        place: &Admission,
-        position: &Position,
-        observed: Option<(&Admission, u64)>,
-    ) -> bool {
+    /// A kick cannot cover a later admission of the same account.
+    pub fn covers_kick(&self, place: &Admission, position: &Position) -> bool {
         let Self::Kick { action, .. } = self else {
             return false;
         };
@@ -263,10 +255,7 @@ impl Cause {
                     && same_address(&k.account, &place.account.address)
                     && k.group == place.group.group
                     && k.epoch <= position.epoch
-                    && place
-                        .admitted
-                        .or_else(|| observed.and_then(|(seen, at)| (seen == place).then_some(at)))
-                        .is_some_and(|at| at <= k.epoch)
+                    && place.admitted <= k.epoch
             })
     }
     pub fn covers_closure(&self, place: &Admission, home: &Origin<'_>, now: i64) -> bool {
@@ -411,7 +400,6 @@ impl Backing {
 #[serde(tag = "purpose", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Content {
     Create,
-    Adopt,
     Renew,
     Rotate,
     #[debug("StartOver(<redacted>)")]
@@ -453,9 +441,7 @@ impl Authenticated {
             && match (&self.content, self.attempt.operation) {
                 (Content::Create, Operation::Create)
                 | (Content::StartOver { .. }, Operation::StartOver) => at.epoch == 0,
-                (Content::Adopt, Operation::Adopt)
-                | (Content::Renew, Operation::Renew)
-                | (Content::Rotate, Operation::Rotate) => true,
+                (Content::Renew, Operation::Renew) | (Content::Rotate, Operation::Rotate) => true,
                 (Content::Join { sealed_note }, Operation::Join) => {
                     sealed_note.len() == SEALED_JOIN_NOTE
                 }

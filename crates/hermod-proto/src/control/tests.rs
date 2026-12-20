@@ -2097,7 +2097,7 @@ fn two_devices_do_not_make_a_second_account_or_a_successor() {
         group: group.clone(),
         account: owner().owner,
         leaf: 1,
-        admitted: Some(1),
+        admitted: 1,
         device: "phone_01".into(),
         device_key: [1; 32],
         membership_key: [2; 32],

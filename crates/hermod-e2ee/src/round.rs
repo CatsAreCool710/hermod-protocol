@@ -22,10 +22,8 @@ use hermod_proto::{
     wire::{Change, Mutation},
 };
 use openmls::prelude::tls_codec::Serialize as _;
-mod adoption;
 pub(crate) mod checkpoint;
 mod joining;
-pub use adoption::Candidate;
 pub use checkpoint::Checkpoint;
 pub(crate) use joining::forget_parked;
 pub mod restart;
@@ -309,10 +307,7 @@ impl Build<'_> {
             .encode(self.base.at)
             .context("invalid or oversized authenticated data")?;
         let mut objects = Vec::new();
-        if matches!(
-            op,
-            Operation::Create | Operation::Adopt | Operation::StartOver
-        ) {
+        if matches!(op, Operation::Create | Operation::StartOver) {
             let info = group.export_group_info(provider.crypto(), &enrollment.signer, false)?;
             objects.push(Bytes {
                 kind: Object::InitialInfo,
@@ -457,7 +452,7 @@ impl Device {
         self.check_creation(base.channel, at.group.generation)?;
         let id = GroupId::from_slice(&at.group.group);
         let key = base.installed.context("missing current proposer")?;
-        let actor = enrollment.admission(0, Some(0))?;
+        let actor = enrollment.admission(0, 0)?;
         let replaced = restart.map(|s| s.superseded(self)).transpose()?.flatten();
         ensure!(
             at.epoch == 0
@@ -542,22 +537,7 @@ impl Device {
         actor: &Admission,
         key: &Proposer,
     ) -> Result<Draft> {
-        ensure!(base.installed.is_some(), "adoption required");
-        self.change_settings(room, base, actor, key)
-    }
-
-    fn change_settings(
-        &mut self,
-        room: &RoomKey,
-        base: &Base<'_>,
-        actor: &Admission,
-        key: &Proposer,
-    ) -> Result<Draft> {
-        let (operation, content) = if base.installed.is_none() {
-            (Operation::Adopt, Content::Adopt)
-        } else {
-            (Operation::Rotate, Content::Rotate)
-        };
+        let (operation, content) = (Operation::Rotate, Content::Rotate);
         self.change_group(
             room,
             Build {
@@ -649,14 +629,12 @@ impl Device {
             "closed copy"
         );
         ensure!(!waiting(&mut self.conn, &id), "unsettled change");
-        if build.base.installed.is_some() {
-            crate::admission::confirmed(&mut self.conn, build.base)?;
-            if build.auth.attempt.operation == Operation::Renew {
-                ensure!(
-                    !crate::queue::current(&mut self.conn, build.base)?.held,
-                    "pending work"
-                );
-            }
+        crate::admission::confirmed(&mut self.conn, build.base)?;
+        if build.auth.attempt.operation == Operation::Renew {
+            ensure!(
+                !crate::queue::current(&mut self.conn, build.base)?.held,
+                "pending work"
+            );
         }
         let e = self.retained(build.actor)?;
         let current = current_group_id(&mut self.conn, &id).context("missing group")?;
@@ -860,7 +838,7 @@ impl Device {
                     group.delete(provider.storage())?;
                     crate::membership::erase(&mut tx, &draft.actor)?;
                 }
-                Operation::Adopt | Operation::Rotate | Operation::Renew | Operation::Remove => {
+                Operation::Rotate | Operation::Renew | Operation::Remove => {
                     group.clear_pending_commit(provider.storage())?;
                 }
                 _ => bail!("unexpected tentative operation"),
@@ -880,7 +858,7 @@ impl Device {
             g.mls.group_id() == &id
                 && matches!(
                     status.attempt.operation,
-                    Operation::Adopt | Operation::Rotate | Operation::Renew | Operation::Remove
+                    Operation::Rotate | Operation::Renew | Operation::Remove
                 )
         }) {
             local.mls = group;
@@ -917,8 +895,7 @@ pub(crate) fn arrival(
         .find(|m| m.index.u32() == actor.leaf)
         .context("missing new member")?;
     ensure!(
-        member.signature_key == actor.membership_key
-            && actor.admitted == Some(group.epoch().as_u64()),
+        member.signature_key == actor.membership_key && actor.admitted == group.epoch().as_u64(),
         "wrong admission"
     );
     let grp = base16ct::lower::encode_string(group.group_id().as_slice());

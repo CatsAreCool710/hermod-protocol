@@ -12,17 +12,6 @@
 
 use serde::{Deserialize, Serialize};
 
-/// Only over the authenticated server link in reply to the exact
-/// room credential. Never include this in a public directory entry.
-#[derive(derive_more::Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[debug("CutoverAccount(<redacted>)")]
-#[serde(deny_unknown_fields)]
-pub struct CutoverAccount {
-    pub request: crate::record::Digest,
-    pub account: crate::binding::Account,
-    pub ending: Option<crate::record::Signed<crate::control::AccountStanding>>,
-}
-
 /// The path of the server-to-server API under a server's own host.
 pub const S2S_PATH: &str = "/s2s/1";
 
