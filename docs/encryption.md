@@ -385,6 +385,36 @@ Use the verified domain key and the BasicCredential `hermod hub ` followed
 by the normalized domain. The directory signs a fresh statement of currency.
 An inclusion path proves the historical entry only.
 
+### Private restart state machine
+
+The existing generation stays closed to sends while a replacement
+is tentative. A first group has no predecessor and uses normal creation.
+A closed channel cannot start again. The host serializes decisions for
+the same frozen position. Devices retain the accepted predecessor until
+they verify the replacement.
+
+| State | Who can move it and what must check | Next state |
+| --- | --- | --- |
+| Active | The host verifies the reasons every occupied admission must leave, including all batches, and freezes the exact control revision and snapshot. | Frozen |
+| Frozen | An eligible device checks the signed snapshot, tree, sealed GroupInfo, original admissions, exclusions and its own continuing place. It proposes a fresh room and group at epoch one, generation plus one. | Waiting for Owner |
+| Waiting for Owner | Only the current home Owner can approve. Check the local holding, starter and place, old head, frozen digest, proposed head, exact request and attempt. Preserve the complete policy except the destination room. If the Owner is offline, keep waiting. | Approved |
+| Approved | The host independently checks the same current holding and the signed decision, conditionally transfers the channel and signs the result for that attempt. A competing change invalidates this candidate. | Activated or rejected |
+| Activated | The starter checks the host receipt and Owner decision before settling its saved draft. Another device checks the receipt against its independent anchor. Replay missing retired handshakes first, then any needed succession. Accept a proof only on a consistent continuation. | Verifying grants |
+| Verifying grants | The recipient checks the signed disposition, expiry, destination, place and sender of each grant. Use the verification grant and the room grant separately. Replay from the sealed first head in disposable storage as described below. | Ready to join |
+| Ready to join | The verified recipient joins normally. The host and device check admission at the resulting epoch before sending. | Active |
+
+On an interrupted upload, ask for the signed status of the same attempt.
+Only a confirmed rejection discards the pending starter's decision.
+Failed verification or an expired grant discards the unverified candidate.
+An Owner change needs a new review. Closure is terminal from every state.
+
+The review table in `crates/hermod-e2ee/src/tests/public/restart.rs`
+runs the same approval through both reviewers. The host and Owner have
+the current holding id. Another member chooses the Owner key through
+its prior roster pin and checks the signed holding as an opaque value.
+Neither reviewer can substitute another frozen snapshot. The subsequent
+cases check changes of Owner, policy, generation and admission.
+
 ### Restart grants
 
 Export the epoch-one tree from the staged OpenMLS commit. Use

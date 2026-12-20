@@ -4,6 +4,8 @@ What changed in each release of the Hermod protocol, the wire protocol and end-t
 
 ## [0.1.0] Unreleased
 
+- Document the private restart state machine and test Owner and member review of the same frozen snapshot.
+
 - Include the server's report retention settings in the welcome message for review before sending.
 
 - Identify each channel edit through acceptance, conflict, refusal and an uncertain delivery result.

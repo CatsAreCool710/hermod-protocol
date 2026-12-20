@@ -794,6 +794,61 @@ async fn private_restart(starter: &str, holder: &str, close: bool) {
         starter: &draft.actor().into(),
     };
     assert_eq!(inspect.verify(&approval), Some(next.clone()));
+    // The private restart review table in docs/encryption.md. An
+    // independent assignment and a member pin are different evidence.
+    let wrong_assignment = Assignment {
+        holding: Id::fresh(),
+        ..assignment.clone()
+    };
+    let mut wrong_pin = pin.clone();
+    wrong_pin.hash[0] ^= 1;
+    let mut another = signed.digest();
+    another.0[0] ^= 1;
+    for (case, assignment, frozen, accepted) in [
+        (
+            "current holding",
+            Reviewer::Owner(&assignment),
+            signed.digest(),
+            true,
+        ),
+        (
+            "earlier holding",
+            Reviewer::Owner(&wrong_assignment),
+            signed.digest(),
+            false,
+        ),
+        (
+            "pinned chain",
+            Reviewer::Member(&pin),
+            signed.digest(),
+            true,
+        ),
+        (
+            "different chain",
+            Reviewer::Member(&wrong_pin),
+            signed.digest(),
+            false,
+        ),
+        (
+            "owner sees another snapshot",
+            Reviewer::Owner(&assignment),
+            another,
+            false,
+        ),
+        (
+            "member sees another snapshot",
+            Reviewer::Member(&pin),
+            another,
+            false,
+        ),
+    ] {
+        let review = Inspection {
+            assignment,
+            frozen,
+            ..inspect
+        };
+        assert_eq!(review.verify(&approval).is_some(), accepted, "{case}");
+    }
     let reviewer = if holder == starter {
         Reviewer::Owner(&assignment)
     } else {
