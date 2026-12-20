@@ -111,7 +111,7 @@ pub use names::{
 };
 use serde::{Deserialize, Serialize};
 
-/// Bumped whenever the wire format changes incompatibly.
+/// Stays at 1 until the owner declares the freeze. Bump for each incompatible change thereafter.
 pub const PROTOCOL_VERSION: u32 = 1;
 
 /// How far apart two machines' clocks may be when one checks a time the

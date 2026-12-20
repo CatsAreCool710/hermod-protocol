@@ -84,8 +84,11 @@ commits, or `X.Y.Z` with `HERMOD_RELEASE=1`, with the commit and the
 protocol commit.
 
 The wire protocol has its own number, `PROTOCOL_VERSION` in
-`crates/hermod-proto`. Raise it for any change an older server or client
-would misread, and say so with a `!` in the commit.
+`crates/hermod-proto`. Keep it at 1 until the owner declares the version 1
+protocol freeze. Before that freeze change all implementations together
+without compatibility shims. After the freeze raise the number for any
+change an older server or client would misread or reject. Mark breaking
+commits with `!` both before and after the freeze.
 
 This repository is a submodule of hermod-server and hermod-client.
 Commit and push a change here first; then, in each of those, move the

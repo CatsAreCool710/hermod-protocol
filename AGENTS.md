@@ -49,8 +49,10 @@ what the server sees or what is encrypted, `privacy.md` and
   above all for cryptography, formats and protocols. Write code by hand
   only where no library fits, and say why in the commit. sqlx stays on
   0.8.
-- **One protocol version.** The protocol version stays 1 and there are no
-  compatibility shims: change the format and the code together.
+- **One protocol version.** Until the owner declares the version 1
+  protocol freeze, keep version 1 and change all implementations together
+  without compatibility shims. After the freeze, bump the version for
+  every incompatible change. Mark breaking commits with `!` throughout.
 - **Names in examples and tests.** Only `example.org`, `example.net`,
   `*.example`, `hermod.test` and other reserved names, and test people
   such as Kim, Sam and Ana. Never real domains, real people, personal

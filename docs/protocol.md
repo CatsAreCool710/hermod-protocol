@@ -2308,12 +2308,17 @@ before acting.
 
 ## Versioning
 
-`PROTOCOL_VERSION` goes up whenever the wire format changes
-incompatibly. The app sends its version when it logs in, and the server
-refuses a different one, saying which to update. The apps also check the
-discovery document's `protocol` before connecting. A field that is added
-later is optional, and a field that is left out takes its default, so a
-new field does not need a new version.
+Until the owner declares the version 1 protocol freeze, `PROTOCOL_VERSION`
+stays at 1. Change the protocol, server, client and Android together
+without compatibility shims. Mark each breaking commit with `!`.
+
+After the freeze, raise `PROTOCOL_VERSION` for every incompatible change,
+including a new required field, a removed message or a change in meaning
+that would make a peer misread previously valid traffic. Keep the number
+only if old and new peers can safely exchange messages in both directions.
+The app checks the discovery document and sends its version at login.
+The server refuses a different version and tells the user which side
+needs updating.
 
 A change to the protocol is committed in this repository first. The
 server and client repositories then each commit the new submodule
