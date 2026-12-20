@@ -608,7 +608,14 @@ messages, tagged with `"type"` in turn.
   creating channels, public (`channel_create`) or invite-only
   (`private_channel_create`), with their first signed staff list and
   rules so they start with them, and signed rules and staff lists
-  (`set_policy`, `set_admins`; `channel_changed`, `rules_outdated`).
+  (`set_policy`, `set_admins`, `channel_changed`, `rules_outdated`).
+  Each submission has a fresh 16-byte `edit` id. Carry it unchanged
+  through federation and return it on `channel_changed`, `rules_outdated`
+  and `error`. A move has no edit. A refusal identifies the room, edit
+  and request type. Use `edit_unknown` when transport failed and the
+  outcome cannot be known. Only a matching, verified policy confirms
+  success. Ignore stale replies. A new submission after a conflict
+  gets its own id.
   Also putting a connection out (`kick`, `kicked`), bans (`banned`),
   moving a channel to a new key (`move_channel`, `moved`), **Delete
   channel** by an Owner of the channel (`close_channel`, `closed`), and

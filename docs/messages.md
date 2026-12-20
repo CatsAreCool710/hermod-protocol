@@ -174,8 +174,8 @@ How to read the tables:
 | `due_refused` | `room`, `id`, `reason` | This device will not carry out the due `id`. `reason` is a `DueRefusal`. There is no answer. |
 | `post` | `room`, optional `to`, `data` (bytes) | A sealed note for the room's other connections, or for connection `to`. They get `posted`. |
 | `talk_start` | `press`, `room`, `note` (bytes), `quality`, optional `admin` (bytes), optional `owner` (bytes) | Asks for the floor. `note` is the sealed talk note. `quality` is the voice quality the talk is sent at: the server refuses a quality above the highest that it or the channel's rules allow, at any packet length, and holds the talk's sound to what that quality sends. `admin` is a staff signature that takes the floor. `owner` is the hash of the token that deletes the recording. Answer: `talk_granted`, `busy` or `listen_only`. |
-| `set_policy` | `room`, `policy` | New signed rules. The room gets `channel_changed`. Rules that are not newer are answered with `rules_outdated`. |
-| `set_admins` | `room`, `roster`, `policy` | The next signed staff list, with the rules signed again under it. The room gets `channel_changed`. |
+| `set_policy` | `edit`, `room`, `policy` | New signed rules. The room gets `channel_changed`. Rules that are not newer are answered with `rules_outdated`. |
+| `set_admins` | `edit`, `room`, `roster`, `policy` | The next signed staff list, with the rules signed again under it. The room gets `channel_changed`. |
 | `close_channel` | `room`, `request` (signed `OwnerChange`) | The remaining local Owner confirms deletion at the current head. The room gets `closed`. |
 | `kick` | `room`, `action` | A `SignedChannelAction` of kind `kick`. The account’s connections get `kicked`. The host proposes Removes for the admissions covered at the action’s epoch. |
 | `talk_cancel` | `press` | Withdraws this unanswered request. |
@@ -214,8 +214,8 @@ How to read the tables:
 | `delivered` | `to` | The note was left. |
 | `opened` | `room`, `sub`, `exists`, `others`, `talk_limit`, `quality`, `packet_ms`, optional `channel`, `retention`, `last`, optional `ticket`, optional `accept` | The room is open. `sub` is this connection's number in it and `others` the other connections' numbers. `exists` says whether it has a group. `talk_limit` is the talk time limit in seconds. `quality` is the highest voice quality the hosting server allows. `packet_ms` is the shortest voice packets the hosting server allows, in ms: 10, 20 or 40. `channel` holds a channel's staff lists and rules (`ChannelState`). `retention` is how much of the room's history is kept. `last` is the newest stored item's number, 0 for none. `ticket` (`TicketRecord`) and `accept` (`JoinAccept`) are for an account that joined with a join ticket. |
 | `limits` | `room`, `talk_limit`, `quality`, `packet_ms` | The hosting server changed what it allows in the room: the talk time limit, the highest voice quality, or `packet_ms`, the shortest voice packets the hosting server allows, in ms: 10, 20 or 40. |
-| `channel_changed` | `room`, `state`, `talk_limit` | The channel's staff or rules changed. `state` is a `ChannelState`. |
-| `rules_outdated` | `room`, `state`, `talk_limit` | Rules that this connection sent were not newer than the channel's. `state` is what the channel has now. |
+| `channel_changed` | `edit` for a submitted change, `room`, `state`, `talk_limit` | The channel's staff or rules changed. `state` is a `ChannelState`. |
+| `rules_outdated` | `edit`, `room`, `state`, `talk_limit` | Rules that this connection sent were not newer than the channel's. `state` is what the channel has now. |
 | `banned` | `room`, optional `state` (a `ChannelState`) | The rules do not allow this account. Sent in place of `opened`, with the channel's signed `state` so the device can check the ban itself, or when new rules rule it out, after the `channel_changed` that carries them. |
 | `restricted` | `room`, `server` | See [restrictions](protocol.md#warnings-suspensions-and-restrictions). |
 | `channel_suspended` | `room`, `server` | The staff of `server` suspended the channel. |
@@ -255,7 +255,7 @@ How to read the tables:
 | `unreachable` | `room`, `hub`, `problem` | See [Federation](federation.md#opening). |
 | `reachable` | `room` | The hosting server answers again. |
 | `gap` | `room`, `hub`, `from`, `to` | See [Federation](federation.md#deliveries). |
-| `error` | `message`, optional `room`, optional `request`, `press` for `talk_start` only | A refused room request. `request` is the `type` of the request, such as `move_channel`. |
+| `error` | `message`, optional `room`, optional `request`, `press` for `talk_start` only, `edit` for channel edits only | A refused room request. With `edit_unknown` the outcome is uncertain. `request` is the `type` of the request, such as `move_channel`. |
 
 ## Admin requests
 

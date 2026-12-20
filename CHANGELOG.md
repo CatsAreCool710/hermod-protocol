@@ -4,6 +4,8 @@ What changed in each release of the Hermod protocol, the wire protocol and end-t
 
 ## [0.1.0] Unreleased
 
+- Identify each channel edit through acceptance, conflict, refusal and an uncertain delivery result.
+
 - Use the device clock for membership evidence and key retention. A login time no longer changes it.
 
 - Carry a trusted staff roster pin in encrypted invitations and ticket links. Public lookups return the Owner-signed creation roster and its successors.

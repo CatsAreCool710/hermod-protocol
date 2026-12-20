@@ -57,10 +57,17 @@ pub(super) fn decode_link_release<'de, D: Deserializer<'de>>(
     Ok((e.conn, e.stream, e.frames, e.tail, e.recent))
 }
 
-type Refusal = (Option<u32>, String, Option<String>, Option<String>);
+type Refusal = (
+    Option<crate::binding::Id>,
+    Option<u32>,
+    String,
+    Option<String>,
+    Option<String>,
+);
 pub(super) fn decode_error<'de, D: Deserializer<'de>>(input: D) -> Result<Refusal, D::Error> {
     #[derive(Deserialize)]
     struct Error {
+        edit: Option<crate::binding::Id>,
         press: Option<u32>,
         message: String,
         room: Option<String>,
@@ -70,7 +77,16 @@ pub(super) fn decode_error<'de, D: Deserializer<'de>>(input: D) -> Result<Refusa
     if (e.request.as_deref() == Some("talk_start")) != e.press.is_some() {
         return Err(serde::de::Error::custom("a floor refusal needs its press"));
     }
-    Ok((e.press, e.message, e.room, e.request))
+    let editing = matches!(
+        e.request.as_deref(),
+        Some("set_policy" | "set_admins" | "edit_unknown")
+    );
+    if editing != e.edit.is_some() || (editing && e.room.is_none()) {
+        return Err(serde::de::Error::custom(
+            "a channel edit requires its id and room",
+        ));
+    }
+    Ok((e.edit, e.press, e.message, e.room, e.request))
 }
 
 // Both the device and federation envelopes go through this variant.

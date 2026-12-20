@@ -3894,6 +3894,8 @@ pub enum RoomRequest {
     /// identity key under the channel's newest roster. The version must
     /// go up.
     SetPolicy {
+        /// Fresh for each submission and echoed by the server.
+        edit: binding::Id,
         #[debug("<redacted>")]
         room: String,
         policy: moderation::SignedPolicy,
@@ -3904,6 +3906,8 @@ pub enum RoomRequest {
     /// rules signed again under it, by an admin it names, with the next
     /// version. The server checks both and keeps them together.
     SetAdmins {
+        /// Fresh for each submission and echoed by the server.
+        edit: binding::Id,
         #[debug("<redacted>")]
         room: String,
         roster: moderation::SignedRoster,
@@ -4340,6 +4344,9 @@ pub enum RoomEvent {
     },
     /// A channel's admins or rules changed.
     ChannelChanged {
+        /// The id of the edit this answers. A move has none.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        edit: Option<binding::Id>,
         #[debug("<redacted>")]
         room: String,
         state: moderation::ChannelState,
@@ -4349,6 +4356,8 @@ pub enum RoomEvent {
     /// likely because another admin changed them first. Here is what the
     /// channel has now, to make the change again on top of.
     RulesOutdated {
+        /// Fresh for each submission and echoed by the server.
+        edit: binding::Id,
         #[debug("<redacted>")]
         room: String,
         state: moderation::ChannelState,
@@ -4732,6 +4741,8 @@ pub enum RoomEvent {
     /// asked for.
     #[serde(deserialize_with = "voice::decode_error")]
     Error {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        edit: Option<binding::Id>,
         #[serde(skip_serializing_if = "Option::is_none")]
         #[debug("<redacted>")]
         press: Option<u32>,
@@ -8539,6 +8550,26 @@ mod tests {
                 log_size: None,
             }
         );
+    }
+
+    #[test]
+    fn an_edit_refusal_requires_the_exact_submission() {
+        for action in ["set_policy", "set_admins", "edit_unknown"] {
+            let id = binding::Id::fresh();
+            let event = RoomEvent::Error {
+                room: Some("room".into()),
+                request: Some(action.into()),
+                message: "Try again.".into(),
+                press: None,
+                edit: Some(id),
+            };
+            let mut value = serde_json::to_value(&event).unwrap();
+            assert!(
+                matches!(serde_json::from_value::<RoomEvent>(value.clone()),Ok(RoomEvent::Error{edit:Some(got),..}) if got==id)
+            );
+            value.as_object_mut().unwrap().remove("edit");
+            assert!(serde_json::from_value::<RoomEvent>(value).is_err());
+        }
     }
 
     #[test]
