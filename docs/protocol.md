@@ -2194,6 +2194,22 @@ binds the epoch, revisions, public context and tree hash. Replace only
 that snapshot, issue a fresh id and verify both parts again on fetch.
 Neither a lost response nor an accepted repair merges an MLS commit.
 
+## Device clocks and local waits
+
+A login time is diagnostic only. The device uses its own wall clock for
+signed membership evidence, guest expiry, key validity, replay and
+handshake retention. It never adjusts that clock from a peer. The fixed
+cross-machine allowance is `CLOCK_SKEW_SECONDS` (300 seconds). It limits
+future issuance and applies on the late side of guest expiry. It never
+extends a local retention interval. For idle removal, both the host
+and the device must have observed the entire interval ending at the
+signed issue time.
+
+Measure local waits on a monotonic clock. A room challenge must fall
+within its lifetime plus the fixed allowance, and a binding lasts at most
+one challenge lifetime from receipt. The host still rejects an expired
+challenge on its own clock.
+
 ## Versioning
 
 `PROTOCOL_VERSION` goes up whenever the wire format changes

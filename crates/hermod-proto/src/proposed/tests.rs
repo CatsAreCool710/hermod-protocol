@@ -364,6 +364,14 @@ fn a_signed_interval_alone_never_proves_idleness() {
     assert!(!earlier.covers_idle(place, &hub, policy, Some(11), now + 86400));
     assert!(!cause.covers_idle(place, &hub, Digest([2; 32]), Some(10), now));
     assert!(cause.covers_idle(place, &hub, policy, Some(10), now - 1));
+    assert!(cause.covers_idle(
+        place,
+        &hub,
+        policy,
+        Some(10),
+        now - crate::CLOCK_SKEW_SECONDS
+    ));
+    assert!(!cause.covers_idle(place, &hub, policy, Some(10), now - 60 * 86400));
     assert!(!cause.covers_idle(
         place,
         &hub,
