@@ -293,7 +293,7 @@ routing metadata.
 | A sign-up that waits for approval, and a request to be marked as a bot: what the person wrote for the staff, and when | For the staff who decide. |
 | Two-step verification, if turned on: the authenticator app's secret, passkeys' public keys and names, and hashes of unused backup codes | To ask for them at login. Off unless the person turns them on. |
 | Logins waiting to be approved with a short code: a hash of the waiting side's secret, the code and the app asking, for up to 15 minutes | So an app or a browser can be let in from another device. |
-| Each device that stays logged in: a hash of its token, the name it gave, when it logged in and when it was last used, and its push endpoint if it asked for notifications about the inbox | So you can see your devices and log one out, and to wake a device for the inbox. |
+| Each device that stays logged in: a hash of its token, the name it gave, when it logged in and when it was last used, and its push endpoint and keys if it asked for notifications | So you can see your devices and log one out, and to wake a device for the inbox. |
 | Each account's public identity key, its devices' certificates and its signed device list | So others can find a person's devices and check them. The list is kept as the account signed it; the server cannot change it. |
 | Each account's vault: one encrypted blob | Contacts, channels, the keys and join tickets of invite-only channels, verification, status, display name, profile key, and each conversation's **Mute notifications**, **Mute voice**, volume, pin and read-aloud settings. It also holds whom your devices turned down in each invite-only channel: the accounts whose join they refused, each by address and identity key, up to 256 for a channel, until the account is out of the channel's encrypted group. So a refused account stays out after a device reconnects. Only the account's own devices can read the vault. |
 | Each account's read marks: one encrypted blob, its version and when it was last saved | How far the account has read and heard each conversation, so that what you read or hear on one device is not unread or missed on the others. Only the account's devices can read them: the server cannot tell which conversations or items they cover, how many were read, or that something was marked unread. It sees their size, rounded up to 1 KiB, how often they are saved, and which connection saved them. They are deleted with the account. |
@@ -321,7 +321,7 @@ routing metadata.
 | Current admission proof | Keep the device-signed joining head, sealed note and sealed copy with the occupied admission so a new device can verify it after replay expires. The encrypted device store keeps the same evidence for offline review. Erase the copy on departure, replacement or local room erasure. The host can link the sealed note with a refusal. |
 | Public commits, signed external proposals, replay evidence, sealed join copies and attempt outcomes | Replay at most 64 accepted changes and at most 30 days. The byte limit can shorten that window. Prune complete changes together. Expire failed attempts within 30 days. Gaps are visible on recovery. |
 | Channel move | The sealed redirect can last 90 days. Drop the old tree and joining snapshot on the move. Keep room-specific digests of eligible old devices only while the bounded replay needs them. The hub can recognize these devices on return. |
-| Room watches: a random name and a push endpoint | To wake a phone when someone talks. Stored without the account. |
+| Room watches: a random name and a reference to a saved login's subscription | The home server can link the room to the login and account. Staff tools do not show watches or subscriptions. |
 | History bundles: for a device that joined, the public key it made for the hand-off and the keys of the history a member's device handed it, sealed so that only that device opens them, with the due they answer | So someone who joins can read and hear what the channel's rules let newcomers have. Kept 7 days, or until the device has had them. |
 | Stored history: each room's sealed text and voice messages, with when, how long, how big, the epoch, and the hash of a deletion token | So devices that were away can catch up. The server cannot open them, does not store who sent them, and cannot work it out from what it stores (see [Stored history](#stored-history)). Kept only as long as the server's, the conversation's and, for contacts, both people's settings allow, then deleted. |
 | How long each person wants contact conversations kept, if they chose: the account, the room and the setting | The shorter of the two people's choices counts. Stored only for someone who changed it, and it links them to that room. |
@@ -618,14 +618,17 @@ it stores cannot be used to work it out later.
 
 ## Push notifications
 
-A phone that is not connected can ask to be woken when someone talks in
-a room. It opens the room with a **watch**: a random name, tied to a push
-endpoint it registered under that name. The server stores the name and
-endpoint with the room, not the account. When someone talks, the server
-pushes to the room's watches whose devices are not listening already.
-The push is encrypted for the device (RFC 8291) and says only which room.
-Inbox pushes go to the account's devices, since the inbox is the
-account's own.
+The home server keeps one push subscription per saved login. A room
+watch refers to it, so the home server can link a watch to a login.
+Staff tools and account exports omit subscriptions and watches.
+Unsubscribing, logging out, removing the device or closing the account
+deletes the subscription and all its watches together.
+
+When someone talks, a remote host tells the home server which room to
+wake. It never receives the endpoint or push keys. The home server skips
+devices already listening. The push service sees the destination and
+timing. The notification is encrypted for the device (RFC 8291) and
+names only the room. Inbox notifications use the same subscription.
 
 ## Reports
 

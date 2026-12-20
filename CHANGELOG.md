@@ -4,6 +4,8 @@ What changed in each release of the Hermod protocol, the wire protocol and end-t
 
 ## [0.1.0] Unreleased
 
+- Room watches use the saved login's home subscription. Only the home server receives the push address and keys.
+
 - Breaking change for voice. Match upstream audio and release to the grant and cancellations to the press. Update servers and apps together between turns.
 
 - Tell each app the server's talk time limit at login (`talk_seconds` in `welcome`), so it offers no channel limit the server would cut short.

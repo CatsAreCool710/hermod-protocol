@@ -615,7 +615,11 @@ messages, tagged with `"type"` in turn.
   transparency](encryption.md#key-transparency). Also leaving a
   sealed note in its inbox (`deliver`, `delivered`), and closing a
   contact conversation (`close`).
-- **Push watches** on a room, under a random name (`watch`, `unwatch`).
+- **Push watches**. Send `push_subscribe` once per saved login to the home
+  server. Both `watch` and `unwatch` carry only `room` and a device-chosen
+  `watch` id. The home server consumes them locally, omits the id from
+  forwarded opens and handles a host's room wake locally. Removing the
+  login or sending `push_unsubscribe` removes all its watches.
 
 A refused room request gets a room `error` naming the room and the
 request's type, where the request named a room, so an app can tell its

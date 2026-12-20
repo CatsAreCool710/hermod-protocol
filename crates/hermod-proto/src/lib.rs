@@ -3768,6 +3768,7 @@ pub enum RoomRequest {
         /// This device's push watch on the room, if it has one, so it is
         /// not woken while it listens.
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[debug("<redacted>")]
         watch: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         accept: Option<JoinAccept>,
@@ -4063,22 +4064,19 @@ pub enum RoomRequest {
     },
     /// Get a push notification when someone talks in this room while this
     /// device is not connected. `watch` is a random id this device also
-    /// gives in `Open`, so it is not woken while it listens.
+    /// gives in `Open`, so it is not woken while it listens. The home
+    /// server uses this login's existing push subscription.
     Watch {
         #[debug("<redacted>")]
         room: String,
+        #[debug("<redacted>")]
         watch: String,
-        #[debug("<redacted>")]
-        endpoint: String,
-        #[debug("<redacted>")]
-        p256dh: String,
-        #[debug("<redacted>")]
-        auth: String,
     },
     /// Stop push notifications for a room.
     Unwatch {
         #[debug("<redacted>")]
         room: String,
+        #[debug("<redacted>")]
         watch: String,
     },
 }
@@ -9384,6 +9382,13 @@ mod tests {
     }
 
     #[test]
+    fn a_room_watch_carries_only_a_room_and_a_watch_id() {
+        let request = serde_json::json!({"type":"watch", "room":"r", "watch":"w"});
+        let watch: RoomRequest = serde_json::from_value(request.clone()).unwrap();
+        assert_eq!(serde_json::to_value(watch).unwrap(), request);
+    }
+
+    #[test]
     fn frame_size() {
         assert_eq!(FRAME_SAMPLES, 480);
     }
@@ -9402,10 +9407,7 @@ mod tests {
                 ClientMessage::Room {
                     request: RoomRequest::Watch {
                         room: "ROOM-SECRET".into(),
-                        watch: "watch".into(),
-                        endpoint: secret.into(),
-                        p256dh: "P256DH-SECRET".into(),
-                        auth: "AUTH-SECRET".into(),
+                        watch: "WATCH-SECRET".into(),
                     },
                 }
             ),
