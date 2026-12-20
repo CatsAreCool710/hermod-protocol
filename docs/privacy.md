@@ -636,7 +636,12 @@ conversation it happened in if any, what kind of thing happened, the
 reporter's note, and the items the reporter chose to copy in, as plain
 text or plain audio. It is never the signed message, so it proves
 nothing about who said what, to the server or to anyone else. The server
-shows reports to its staff (Moderators, Admins and Owners). It keeps at
+shows reports to its staff (Moderators, Admins and Owners).
+
+Staff can't read or hear your conversations. If someone reports a message, staff see what that person chose to send them.
+
+Before Send, review the recipients, each attachment and the server's
+retention policy. The server keeps at
 most the newest 1,000 with their contents, and keeps the contents only
 for a limited time after a report is resolved. The person reported is
 not told. Reports are not end-to-end encrypted: the reporter is showing

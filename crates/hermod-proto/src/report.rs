@@ -21,6 +21,15 @@ use serde::{Deserialize, Serialize};
 
 use crate::{B64, same_address, split_address};
 
+/// The receiving server's report retention policy, in days.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReportTimes {
+    pub keep_days: u32,
+    pub open_days: u32,
+    pub summary_days: u32,
+    pub audit_days: u32,
+}
+
 /// Most characters in a report's note.
 pub const MAX_REPORT_NOTE: usize = 1000;
 

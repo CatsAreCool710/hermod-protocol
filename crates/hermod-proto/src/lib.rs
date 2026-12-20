@@ -2433,6 +2433,7 @@ pub enum ServerMessage {
     /// `devices` its devices' certificates, and `device_list` the list of
     /// them the account itself signed.
     Welcome {
+        report_times: report::ReportTimes,
         name: String,
         address: String,
         domain: String,
@@ -3087,6 +3088,7 @@ impl std::fmt::Debug for ServerMessage {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             ServerMessage::Welcome {
+                report_times,
                 name,
                 address,
                 domain,
@@ -3107,6 +3109,7 @@ impl std::fmt::Debug for ServerMessage {
                 server_keys,
             } => f
                 .debug_struct("Welcome")
+                .field("report_times", report_times)
                 .field("name", name)
                 .field("address", address)
                 .field("domain", domain)
@@ -8870,6 +8873,12 @@ mod tests {
             "{login_token}"
         );
         let welcome = ServerMessage::Welcome {
+            report_times: report::ReportTimes {
+                open_days: 8,
+                keep_days: 2,
+                summary_days: 90,
+                audit_days: 180,
+            },
             name: "kim".into(),
             address: "kim@a.example".into(),
             domain: "a.example".into(),
@@ -8889,12 +8898,16 @@ mod tests {
             server_name: Some("Hilltop".into()),
             server_keys: Vec::new(),
         };
+        let mut reply = serde_json::to_value(&welcome).unwrap();
+        assert_eq!(reply["report_times"]["open_days"], 8);
+        reply.as_object_mut().unwrap().remove("report_times");
+        assert!(serde_json::from_value::<ServerMessage>(reply).is_err());
         let text = format!("{welcome:?}");
         assert!(
             text.contains("kim@a.example") && !text.contains(secret),
             "{text}"
         );
-        let kept = r#""history":{"text_days":0,"text_count":0,"voice_hours":0,"voice_count":0},"keep":{"text_days":0,"text_count":0,"voice_hours":0,"voice_count":0}"#;
+        let kept = r#""report_times":{"keep_days":2,"open_days":8,"summary_days":90,"audit_days":180},"history":{"text_days":0,"text_count":0,"voice_hours":0,"voice_count":0},"keep":{"text_days":0,"text_count":0,"voice_hours":0,"voice_count":0}"#;
         let welcome =
             ServerMessage::from_json(&format!(r#"{{"type":"welcome","name":"Kim","address":"Kim@a.example","domain":"a.example","server":"x","devices":[],{kept},"talk_seconds":60,"now":5}}"#))
                 .unwrap();

@@ -353,7 +353,14 @@ the device, such as "Kim's laptop"), the server returns a device token in
 encryption device id: 8 to 64 base64url characters. Passwords never
 leave the device. The steps are in [Logging in](login.md).
 
-The server answers a successful login with `welcome`. It holds the
+The server answers a successful login with `welcome`. Its required
+`report_times` object gives `open_days` until automatic resolution,
+`keep_days` for contents after resolution, `summary_days` after resolution
+or withdrawal and `audit_days` for staff actions. Include these in the
+review before Send, along with every recipient and attachment. A change
+of retention requires another review.
+
+The welcome also includes the
 account's name and address, its role on the server's staff if it has
 one (`role`), the device token if one was asked for, the account's
 published keys and devices, the message of the day, the history
