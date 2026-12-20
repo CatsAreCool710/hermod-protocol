@@ -4,6 +4,8 @@ What changed in each release of the Hermod protocol, the wire protocol and end-t
 
 ## [0.1.0] Unreleased
 
+- Bind federation signatures to the destination domain and sign lookup answers for the exact request. HTTPS and QUIC hosts stay on the account domain or a subdomain.
+
 - Remove the pre-v4 adoption messages and rounds. Group creation requires an installed proposer, and every admission has an epoch.
 
 - Room watches use the saved login's home subscription. Only the home server receives the push address and keys.

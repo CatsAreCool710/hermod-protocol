@@ -40,6 +40,13 @@ Null, or missing, where federation is off. Otherwise:
 | `contact` | Where to send abuse reports and operator mail: a `mailto:` or `https://` URL. |
 | `max_frame` | The largest message the server takes, in bytes. |
 
+The HTTPS host and the QUIC host must each be the account domain or
+one of its subdomains, at a whole label boundary. A transport host
+cannot speak for another domain. Use the same persistent pin for
+control records, requests and answers. A generation fixes its public
+key, identifier and validity interval. Reject a conflicting discovery
+document. Check the pin and revocations again even for cached keys.
+
 A key's `id` is fixed by the key (`key_id`): the first 16 bytes of the
 SHA-256 of the signed layout (`keys::signed`) with label `server key` and
 the public key, in base64url.
@@ -63,13 +70,15 @@ peer's `endpoint`, signed with HTTP Message Signatures (RFC 9421):
 
 - Algorithm `ed25519`, `keyid` the key's `id`, and `tag="hermod-s2s"`.
 - Covered components: `@method`, `@authority`, `@path`, `@query`, the
-  `hermod-origin` header (the sending server's domain) and, for a
+  `hermod-origin` (the sending account domain), `hermod-destination`
+  (the receiving account domain) and, for a
   request with a body, `content-digest` (RFC 9530, SHA-256).
 - Parameters `created` and `nonce`.
 
 The receiving server:
 
-1. Reads `hermod-origin` and refuses a domain it does not federate with
+1. Requires exactly one `hermod-destination` equal to its own account
+   domain. Reads `hermod-origin` and refuses a domain it does not federate with
    (403), before it fetches anything.
 2. Finds that domain's keys, cached or fetched, and checks the signature
    with the key `keyid` names.
@@ -141,6 +150,13 @@ That operator's server then sends `POST /pair` to the server the ticket
 names, with a `PairRequest`: the ticket and a random nonce. The request
 is signed as every request is, which proves the sender's domain.
 
+For `/directory`, `/key-log`, `/channel` and `/channels`, sign each
+successful answer with tag `hermod-s2s-lookup`. Cover `@status` and
+`content-digest` of the serialized body, with `created` and the exact
+request `nonce`. Verify the signature with the destination's pinned key,
+age, digest and nonce before reading or caching the result. An unsigned
+response cannot establish even a negative answer.
+
 The receiving server:
 
 1. Refuses a sender it blocks (403, `this server does not talk to
@@ -173,8 +189,10 @@ receiver's by the answer's.
 Pairing changes the allow lists and nothing else. A server whose
 `federation.mode` is `open` talks to every server that is not blocked,
 so for it the allow list entry matters only if the mode is changed to
-`allowlist` later. A block wins over an allow list entry, so pairing
-never lifts a block. A server whose federation is off has no
+`allowlist` later. An allow entry covers only that domain. A federation
+block covers the domain and all subdomains at whole label boundaries,
+including queued work and live links. A block wins over an allow list
+entry, so pairing never lifts a block. A server whose federation is off has no
 server-to-server API and makes no pairing tickets, so nothing pairs
 with it. Pairing tickets are never logged.
 

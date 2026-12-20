@@ -38,6 +38,28 @@ pub const VOICE_OK: u8 = 1;
 /// The signature covers it.
 pub const ORIGIN_HEADER: &str = "hermod-origin";
 
+/// The intended account domain, even if the transport uses a subdomain.
+pub const DESTINATION_HEADER: &str = "hermod-destination";
+
+/// A lookup response signs the request nonce and its own body and status.
+pub const LOOKUP_ANSWER_TAG: &str = "hermod-s2s-lookup";
+
+/// Canonical DNS names only. A delegated host must be below the account domain.
+pub fn hosted_by(domain: &str, host: &str) -> bool {
+    let Ok(account) = federation_domain(domain) else {
+        return false;
+    };
+    let domain = account.split(':').next().unwrap_or_default();
+    let Ok(name) = federation_domain(host) else {
+        return false;
+    };
+    !name.contains(':')
+        && (name == domain
+            || name
+                .strip_suffix(domain)
+                .is_some_and(|s| s.ends_with('.') && s.len() > 1))
+}
+
 /// The `tag` parameter of every server-to-server signature (RFC 9421,
 /// section 2.3), so a signature made for something else is never taken.
 pub const SIGNATURE_TAG: &str = "hermod-s2s";
@@ -961,6 +983,21 @@ mod tests {
         // 16 bytes as base64url.
         assert_eq!(a.len(), 22);
         assert_eq!(key_fingerprint(&[1; 32]).len(), 64);
+    }
+
+    #[test]
+    fn federation_hosts_are_the_account_domain_or_below_it() {
+        for host in ["example.net", "a.voice.example.net", "Voice.Example.Net"] {
+            assert!(hosted_by("example.net", host));
+        }
+        for host in [
+            "otherexample.net",
+            "example.net.example.org",
+            "example.org",
+            "127.0.0.1",
+        ] {
+            assert!(!hosted_by("example.net", host));
+        }
     }
 
     #[test]
