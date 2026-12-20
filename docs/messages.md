@@ -42,7 +42,8 @@ How to read the tables:
 | `push_unsubscribe` | none | Stops them. |
 | `admin` | `action`, and that action's fields | An [`admin` request](#admin-requests). The request's fields sit beside `type`. Answer: `admin_state`, `server_channels`, `pair_ticket_created` or `notice`. |
 | `set_identity` | `identity`, optional `device`, optional `device_list` | First publication only. Existing keys are returned unchanged in `identity_changed`. |
-| `account_control` | `review_identity`, `replace_identity`, `identity_receipt` | Review the effects, confirm with signed evidence, or recover the signed retirement by operation and consent digest. |
+| `deletion_receipt` | `protocol`, `proof` | On a fresh connection, recover the exact account deletion result. Keep the proof secret. |
+| `account_control` | `action` | A request tagged by `kind`. See [account operations](protocol.md#saved-logins-read-state-and-administration). |
 | `set_device` | `cert` | Publishes this device's certificate. |
 | `set_device_list` | `list` | Publishes the signed device list. The version must be newer. Answer: `devices`. |
 | `vault_get` | none | Answer: `vault`. |
@@ -111,6 +112,9 @@ How to read the tables:
 | `report_reviewed` | `id`, `about` | The staff looked at the report. `about` is a `ReportAbout`. |
 | `sent_reports` | `reports` | Each is a `SentReport`, newest first. |
 | `channel_limits` | `public`, `private` | Each is a `ChannelPool`. |
+| `account_control` | `answer` | The home replies to the requesting login with an account result tagged by `result`. |
+| `closure_review` | `name`, `operation`, `subject` | A private closure review for the requesting staff login. |
+| `public_deletion` | `operation`, `name`, `deletion` | The host confirms a public deletion with its deletion id. |
 | `server_channels` | `channels` | Answer to the `admin` request `channels`. Each is a `ServerChannel`. |
 | `announcement` | `id`, `at`, `text` | A message from the server's staff to everyone. It is not end-to-end encrypted. `id` goes up. |
 | `warning` | `id`, `at`, `text` | A warning to this account. |

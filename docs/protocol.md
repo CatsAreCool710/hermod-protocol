@@ -2224,6 +2224,88 @@ within its lifetime plus the fixed allowance, and a binding lasts at most
 one challenge lifetime from receipt. The host still rejects an expired
 challenge on its own clock.
 
+## Account, room and group message reference
+
+The four outer message enums use `type`. Direction matters. A `room`
+message carries a `request` from an app or an `event` from a server.
+The nested object has its own discriminator. Names below are the wire
+spellings. See the corresponding sections for validation and limits.
+
+### Saved logins, read state and administration
+
+| Message | Direction and meaning |
+| --- | --- |
+| `deletion_receipt` | An app on a fresh connection supplies `protocol` and the secret proof of the exact signed confirmation. The read-only result resolves a lost account deletion answer. Never log the proof. |
+| `account_control` | An app sends an `action` tagged by `kind`. The home replies with an `answer` tagged by `result`. See the operations below. |
+| `marks_note` | An app sends sealed `data` for the account's other connected devices. They receive it under the same name. The server does not keep it. Devices that were away catch up from saved marks. |
+| `account_connections` | The server reports `others` when another device connects or the last other device disconnects. It gives no count or list. Send read notes only while another device is present. |
+| `echo_cancel` | The app withdraws its unanswered Echo `press`. A cancellation also covers a grant crossing it. |
+| `echo_refused` | The server names the refused Echo `press` and supplies a `message`. That press cannot start audio. |
+| `closure_review` | Only the requesting staff login receives the name, operation and opaque subject needed to confirm a closure. The subject is bound to this review. |
+| `public_deletion` | The host confirms a successful public deletion with the operation, name and deletion record. |
+
+Account control exchanges use the following tags.
+
+- `review_identity` asks for an `identity_review` page. `stage_identity`
+  gets `identity_staged`. `replace_identity` submits the signed change.
+  `identity_receipt` recovers the result, `identity_retired`.
+- `check_retirement` returns a signed `retirement` answer. Check the
+  outstanding challenge, the target and the local copy before erasure.
+- `owned_channels` reads an `owned_page`. `deletion_plan` produces a
+  plan with the same name after fresh authentication. `cancel_deletion`
+  abandons it. `delete_account` confirms it and yields `deletion_result`.
+- A `change` or an `offer` is for the affected account.
+  `acknowledge` reports delivery. A `receipt` settles the matching work.
+
+### Room events and requests
+
+| Message | Direction and meaning |
+| --- | --- |
+| `group` | An app addresses a host with `hub`, a session where required and an `action` tagged by `kind`. The reply has `hub` and an `answer` tagged by `event`. |
+| `due` | The server sends a chosen device the room, local work id, carrier and task. The id alone grants no removal authority. |
+| `due_refused` | An app returns the room, id and reason if it cannot carry out a task. The server can select another carrier. |
+| `talk_cancel` | The app withdraws the exact pending `press` even when the grant crosses it. A granted turn ends by its stream id. |
+| `joined` and `left` | The server names the room and connection number `sub` when another connection opens or leaves it. Presence does not establish cryptographic membership. |
+| `seen` and `seen_get` | An app sends a sealed receipt as `item` for a contact room. The server retains the newest per account, forwards `seen` with acceptance time `at` and answers `seen_get` with the other account's latest receipt. Channels refuse receipts. |
+| `history_key` | A joining device supplies a public handoff key for the room. The host keeps the key with the history task for the handoff window. |
+| `unreachable` | A home reports the room, host and problem. The room is closed to traffic until the host can be reached again. |
+| `reachable` | The home tells the app which room can be reopened. Open it with a fresh proof. |
+| `gap` | The home names a missing interval with `room`, `hub`, `from` and `to`. Show the gap. It is repeated on open while that interval falls within retained history. |
+
+### Encrypted group exchanges
+
+`contact_identity`, `proposer`, `challenge`, `bind` and signed `leave`
+can be sent without a session. All other group requests require one.
+A refusal or a stale snapshot is never proof that a change committed.
+
+| Request | Result or action |
+| --- | --- |
+| `contact_identity`, `confirm_contact`, `contact_status` | Resolve the account lifetime, confirm both parties' consent and retrieve the signed `contact_confirmed` record. |
+| `ownership` | Return the requester's private `ownership` view. Never disclose other assignments. |
+| `proposer` | Return `proposer` with evidence from the host key log. |
+| `challenge`, `bind` | The host returns a one-use `challenge`, then verifies the device proof and returns `bound` with the matching session and expiry. |
+| `state` | Read signed `state` and `evidence` or get `preparation` before the first creation. A closed or moved generation can yield `retired` or `move_replay`. |
+| `snapshot`, `admissions`, `admission_proof` | Read the authenticated snapshot, ordered admission pages and the evidence for one exact admission. |
+| `leave_info`, `leave` | Read the departure choices and give up the exact signed place. |
+| `remove_wanted`, `volunteer`, `due_refused` | Ask for a removal, volunteer to carry one or decline the task. `nominated` selects a carrier. |
+| `upload`, `submit`, `status` | Stage bounded parts, submit the signed operation and resolve the exact attempt and digest. `received` acknowledges receipt, `refused` names the reason, `status` reports the outcome. `commit` delivers an accepted change. |
+| `fetch`, `replay`, `snapshot_failed` | Read a `part` or committed changes through `replay_end`. Report an unusable snapshot to request `refresh_info`. |
+| `restart_state`, `stage_restart`, `restart_review`, `restart_result` | Read `restart_state` and the continuing place, stage the replacement and review it. `waiting_for_owner` signals the outstanding review. `restarted` carries the result. |
+| `restart_follow`, `succession`, `restart_proof` | Follow the creation, verify any `succession` and retrieve `restart_proof` for the named attempt and anchor. |
+| `retired_handshake`, `restart_invitation` | Retrieve a bounded old handshake or the requesting member's restart invitation. |
+| `next_restart_key`, `approve_restart`, `restart_key` | Read `restart_key_requested`, approve the replacement and collect `restart_key_granted` for the exact recipient. |
+
+A submission's `change` distinguishes `advance`, `repair` and
+`start_over` from ownership operations `owner`, `conditional`,
+`transfer_complete` and `continue_roster`. A `grant` binds the recipient
+and request. A `case_route` answer binds the private report route.
+
+Forwarded control records use `message`. `standing`, `devices` and
+`closure` carry account evidence. `case` and `withdrawal` carry a
+report or its withdrawal. `restart` carries a restart receipt and
+`notice` a channel notice. Check the signed origin and destination
+before acting.
+
 ## Versioning
 
 `PROTOCOL_VERSION` goes up whenever the wire format changes
