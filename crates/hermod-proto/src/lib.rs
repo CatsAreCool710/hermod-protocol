@@ -2373,9 +2373,19 @@ pub enum ClientMessage {
     /// and how many it may have. Answered with `ChannelLimits`.
     ChannelLimits,
     /// Talk to Echo.
-    EchoStart,
-    /// Stop talking to Echo; the playback follows.
-    EchoEnd,
+    EchoStart {
+        press: u32,
+    },
+    /// Withdraw a request before the answer arrives.
+    EchoCancel {
+        press: u32,
+    },
+    /// Return this Echo grant after flushing its audio.
+    #[serde(deserialize_with = "voice::decode_release")]
+    EchoEnd {
+        stream: u32,
+        tail: voice::TalkTail,
+    },
     /// A request about rooms: conversations.
     Room {
         request: RoomRequest,
@@ -2559,8 +2569,14 @@ pub enum ServerMessage {
         #[serde(with = "serde_with::As::<crate::B64>")]
         sealed: Vec<u8>,
     },
-    /// You may talk to Echo; start sending audio.
+    /// The request to talk to Echo was turned down.
+    EchoRefused {
+        press: u32,
+        message: String,
+    },
+    /// The private answer to a request to talk to Echo.
     EchoGranted {
+        press: u32,
         stream: u32,
     },
     /// Echo plays your last turn back on `stream`.
@@ -3034,8 +3050,9 @@ impl std::fmt::Debug for ClientMessage {
                 .field("bot", bot)
                 .field("about", &Redacted)
                 .finish(),
-            ClientMessage::EchoStart => f.write_str("EchoStart"),
-            ClientMessage::EchoEnd => f.write_str("EchoEnd"),
+            ClientMessage::EchoStart { .. } => f.write_str("EchoStart"),
+            ClientMessage::EchoCancel { .. } => f.write_str("EchoCancel"),
+            ClientMessage::EchoEnd { .. } => f.write_str("EchoEnd"),
             ClientMessage::DeletionReceipt { .. } => f.write_str("DeletionReceipt"),
             ClientMessage::AccountControl { .. } => f.write_str("AccountControl"),
             ClientMessage::Room { request } => {
@@ -3161,10 +3178,8 @@ impl std::fmt::Debug for ServerMessage {
                 .field("message", message)
                 .field("sealed", &Redacted)
                 .finish(),
-            ServerMessage::EchoGranted { stream } => f
-                .debug_struct("EchoGranted")
-                .field("stream", stream)
-                .finish(),
+            ServerMessage::EchoRefused { .. } => f.write_str("EchoRefused"),
+            ServerMessage::EchoGranted { .. } => f.write_str("EchoGranted"),
             ServerMessage::EchoStarted { stream } => f
                 .debug_struct("EchoStarted")
                 .field("stream", stream)
@@ -3831,6 +3846,8 @@ pub enum RoomRequest {
     /// length, and holds the talk's sound to what that quality sends.
     TalkStart {
         #[debug("<redacted>")]
+        press: u32,
+        #[debug("<redacted>")]
         room: String,
         #[serde(with = "serde_with::As::<crate::B64>")]
         note: Vec<u8>,
@@ -3894,8 +3911,13 @@ pub enum RoomRequest {
         room: String,
         action: due::SignedChannelAction,
     },
-    /// Give the floor back.
-    TalkEnd,
+    /// Cancel the exact unanswered press, even if the grant crossed it.
+    #[debug("TalkCancel")]
+    TalkCancel { press: u32 },
+    /// Give back the floor for this grant only.
+    #[debug("TalkEnd")]
+    #[serde(deserialize_with = "voice::decode_release")]
+    TalkEnd { stream: u32, tail: voice::TalkTail },
     /// Get the attention of the others in a room, live: `data` is a sealed
     /// nudge note. Not stored. In a channel only its admins may, with
     /// `admin` signed by one of them (action `nudge`), and at most one
@@ -4417,6 +4439,9 @@ pub enum RoomEvent {
     /// This account is a Listener in the channel: its request for the
     /// floor, its message or its nudge was refused.
     ListenOnly {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[debug("<redacted>")]
+        press: Option<u32>,
         #[debug("<redacted>")]
         room: String,
     },
@@ -4471,11 +4496,15 @@ pub enum RoomEvent {
     /// You hold the floor; start sending audio.
     TalkGranted {
         #[debug("<redacted>")]
+        press: u32,
+        #[debug("<redacted>")]
         room: String,
         stream: u32,
     },
     /// The floor is taken; `note` is the talker's.
     Busy {
+        #[debug("<redacted>")]
+        press: u32,
         #[debug("<redacted>")]
         room: String,
         #[serde(with = "serde_with::As::<crate::B64>")]
@@ -4679,7 +4708,11 @@ pub enum RoomEvent {
     /// `move_channel`) say which one, where the request named a room, so
     /// a device can tell its own background requests from what the user
     /// asked for.
+    #[serde(deserialize_with = "voice::decode_error")]
     Error {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[debug("<redacted>")]
+        press: Option<u32>,
         message: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[debug("<redacted>")]
@@ -5882,14 +5915,17 @@ impl From<serde_json::Error> for ProtoError {
     }
 }
 
-const KIND_AUDIO_UP: u8 = 0x01;
+const KIND_AUDIO_UP: u8 = 0x03;
 const KIND_AUDIO_DOWN: u8 = 0x02;
 
 /// One audio frame from the talker to the server.
 ///
-/// Layout: `[0x01][seq: u32 BE][payload]`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Layout: `[0x03][stream: u32 BE][seq: u32 BE][payload]`.
+#[derive(derive_more::Debug, Clone, PartialEq, Eq)]
+#[debug("AudioUp")]
 pub struct AudioUp {
+    /// The number granted on this connection, local to this hop.
+    pub stream: u32,
     /// Frame number within the talk turn, starting at 0. Not
     /// authenticated; see [`AudioDown::seq`].
     pub seq: u32,
@@ -5911,8 +5947,9 @@ pub struct AudioDown {
 
 impl AudioUp {
     pub fn encode(&self) -> Vec<u8> {
-        let mut out = Vec::with_capacity(5 + self.payload.len());
+        let mut out = Vec::with_capacity(9 + self.payload.len());
         out.push(KIND_AUDIO_UP);
+        out.extend_from_slice(&self.stream.to_be_bytes());
         out.extend_from_slice(&self.seq.to_be_bytes());
         out.extend_from_slice(&self.payload);
         out
@@ -5923,9 +5960,11 @@ impl AudioUp {
         if kind != KIND_AUDIO_UP {
             return Err(ProtoError::UnknownKind(kind));
         }
+        let (stream, rest) = take_u32(rest)?;
         let (seq, payload) = take_u32(rest)?;
         check_payload(payload)?;
         Ok(AudioUp {
+            stream,
             seq,
             payload: payload.to_vec(),
         })
@@ -7499,7 +7538,11 @@ mod tests {
             r#"{"type":"passes","room":"r","listeners":[{"address":"sam@example.net","ticket":"__8","listener":true,"at":5,"signature":"__8","proof":"_v4"}]}"#
         );
         assert_eq!(
-            serde_json::to_string(&RoomEvent::ListenOnly { room: "r".into() }).unwrap(),
+            serde_json::to_string(&RoomEvent::ListenOnly {
+                room: "r".into(),
+                press: None
+            })
+            .unwrap(),
             r#"{"type":"listen_only","room":"r"}"#
         );
     }
@@ -8266,8 +8309,8 @@ mod tests {
     #[test]
     fn client_message_json_shape() {
         assert_eq!(
-            ClientMessage::EchoStart.to_json(),
-            r#"{"type":"echo_start"}"#
+            ClientMessage::EchoStart { press: 4 }.to_json(),
+            r#"{"type":"echo_start","press":4}"#
         );
         let put = ClientMessage::VaultPut {
             version: 3,
@@ -9203,11 +9246,12 @@ mod tests {
     #[test]
     fn audio_up_roundtrip() {
         let a = AudioUp {
+            stream: 7,
             seq: 0x0102_0304,
             payload: vec![9, 8, 7],
         };
         let bytes = a.encode();
-        assert_eq!(bytes, [1, 1, 2, 3, 4, 9, 8, 7]);
+        assert_eq!(bytes, [3, 0, 0, 0, 7, 1, 2, 3, 4, 9, 8, 7]);
         assert_eq!(AudioUp::decode(&bytes).unwrap(), a);
     }
 
@@ -9230,7 +9274,13 @@ mod tests {
     #[test]
     fn audio_decode_rejects_garbage() {
         assert_eq!(AudioUp::decode(&[]), Err(ProtoError::Truncated));
-        assert_eq!(AudioUp::decode(&[1, 0, 0]), Err(ProtoError::Truncated));
+        assert_eq!(
+            AudioUp::decode(&[1, 0, 0, 0, 0, 1, 2, 3, 4, 5]),
+            Err(ProtoError::UnknownKind(1))
+        );
+        for n in 1..9 {
+            assert_eq!(AudioUp::decode(&[3; 9][..n]), Err(ProtoError::Truncated));
+        }
         assert_eq!(
             AudioUp::decode(&[2, 0, 0, 0, 0]),
             Err(ProtoError::UnknownKind(2))
@@ -9240,6 +9290,7 @@ mod tests {
             Err(ProtoError::Truncated)
         );
         let big = AudioUp {
+            stream: 7,
             seq: 0,
             payload: vec![0; MAX_AUDIO_PAYLOAD + 1],
         }

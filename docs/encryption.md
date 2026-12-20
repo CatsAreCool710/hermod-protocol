@@ -620,6 +620,11 @@ encryption is still being set up.
 
 ## Voice messages
 
+The outer stream and sequence are visible on both hops. They match
+packets to grants and bound the wait at release. They give no proof
+of speaker or delivery. Always use the opened frame's counter for
+playback and keep only the sealed payload in server history.
+
 The final packet number is an unauthenticated timing hint. Count only
 packets opened for the verified speaker and turn. The sealed counter
 still determines playback order and gaps.

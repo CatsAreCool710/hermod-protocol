@@ -66,8 +66,9 @@ How to read the tables:
 | `report_withdraw` | `id` | Answer: `report_withdrawn`. |
 | `sent_reports` | none | Answer: `sent_reports`. |
 | `channel_limits` | none | Answer: `channel_limits`. |
-| `echo_start` | none | Asks to talk to Echo. Answer: `echo_granted`. |
-| `echo_end` | none | Stops talking to Echo. The playback follows: `echo_started`, then `echo_ended`. |
+| `echo_start` | `press` | Asks to talk to Echo. Answer: `echo_granted` or `echo_refused`. |
+| `echo_cancel` | `press` | Withdraws that request. |
+| `echo_end` | `stream`, `tail` | Stops talking to Echo. The playback follows: `echo_started`, then `echo_ended`. |
 | `room` | `request` | A [room request](#room-requests). |
 
 ## Server to client
@@ -94,7 +95,8 @@ How to read the tables:
 | `link_waiting` | none | A new device waits to be linked. |
 | `link_pending` | `message` (bytes) | Answer to `link_fetch`. |
 | `link_answered` | `message` (bytes), `sealed` (bytes) | The linking device's answer, for the new device. |
-| `echo_granted` | `stream` | You may talk to Echo. |
+| `echo_granted` | `press`, `stream` | You may talk to Echo. |
+| `echo_refused` | `press`, `message` | This request to talk to Echo was turned down. |
 | `echo_started` | `stream` | Echo plays back what you said on `stream`. |
 | `echo_ended` | `stream`, optional `reason` | Talking to Echo, or its playback, ended. With `reason`, the server ended it. |
 | `notice` | `message` | A line for the user that is not an error. |
@@ -171,12 +173,13 @@ How to read the tables:
 | `group` | optional `hub`, optional `session`, `action` | Name the remote host even before opening. An absent host selects the local server. Select a bound device on this connection. The action's `kind` picks the request. Use `challenge` and `bind` to establish a session. Use `state`, `snapshot`, `replay` and `fetch` for verified reads. Send bounded `upload` parts, then `submit` a [signed mutation](protocol.md#checking-staged-commits). Recover the same attempt with `status`. [Contact confirmation](protocol.md#confirming-a-contact) uses `contact_identity` with an address, `confirm_contact` with the signed agreement and `contact_status` with the invitation digest. Answers are `contact_identity` with the account or `contact_confirmed` with the agreement and signed receipt. A `contact_ended` account notice carries both host and home proofs. |
 | `due_refused` | `room`, `id`, `reason` | This device will not carry out the due `id`. `reason` is a `DueRefusal`. There is no answer. |
 | `post` | `room`, optional `to`, `data` (bytes) | A sealed note for the room's other connections, or for connection `to`. They get `posted`. |
-| `talk_start` | `room`, `note` (bytes), `quality`, optional `admin` (bytes), optional `owner` (bytes) | Asks for the floor. `note` is the sealed talk note. `quality` is the voice quality the talk is sent at: the server refuses a quality above the highest that it or the channel's rules allow, at any packet length, and holds the talk's sound to what that quality sends. `admin` is a staff signature that takes the floor. `owner` is the hash of the token that deletes the recording. Answer: `talk_granted`, `busy` or `listen_only`. |
+| `talk_start` | `press`, `room`, `note` (bytes), `quality`, optional `admin` (bytes), optional `owner` (bytes) | Asks for the floor. `note` is the sealed talk note. `quality` is the voice quality the talk is sent at: the server refuses a quality above the highest that it or the channel's rules allow, at any packet length, and holds the talk's sound to what that quality sends. `admin` is a staff signature that takes the floor. `owner` is the hash of the token that deletes the recording. Answer: `talk_granted`, `busy` or `listen_only`. |
 | `set_policy` | `room`, `policy` | New signed rules. The room gets `channel_changed`. Rules that are not newer are answered with `rules_outdated`. |
 | `set_admins` | `room`, `roster`, `policy` | The next signed staff list, with the rules signed again under it. The room gets `channel_changed`. |
 | `close_channel` | `room`, `request` (signed `OwnerChange`) | The remaining local Owner confirms deletion at the current head. The room gets `closed`. |
 | `kick` | `room`, `action` | A `SignedChannelAction` of kind `kick`. The account’s connections get `kicked`. The host proposes Removes for the admissions covered at the action’s epoch. |
-| `talk_end` | none | Gives the floor back. |
+| `talk_cancel` | `press` | Withdraws this unanswered request. |
+| `talk_end` | `stream`, `tail` | Returns this grant. As for `echo_end`, use `"empty"`, `{"final_seq":42}` for the last number sent (inclusive), or `"cut"` to stop immediately. |
 | `seen` | `room`, `item` (`epoch`, `data` bytes) | A read receipt, in a contact conversation only: how far this account read and heard it, sealed as a history item, at most 1024 bytes (`MAX_SEEN_ITEM`). The room's other connections get `seen`, and the server keeps the newest per room and account in place of the one before. Refused in a channel. |
 | `seen_get` | `room` | The read receipts kept for the room, each as `seen`: the newest of each account but this one. |
 | `nudge` | `room`, `data` (bytes), optional `admin` (bytes) | A sealed nudge, not stored. In a channel only its staff send one, with the signature `admin`. The others get `nudged`. |
@@ -222,7 +225,7 @@ How to read the tables:
 | `tickets` | `room`, `tickets` | Each is a `TicketInfo`. |
 | `tickets_revoked` | `room`, `count` | How many tickets were revoked. |
 | `passes` | `room`, `guests`, `listeners` | Each guest is a `GuestInfo`. Each Listener is what the account signed to join (`JoinAccept`). |
-| `listen_only` | `room` | This account is a Listener here: its request for the floor, its message or its nudge was refused. |
+| `listen_only` | `room`, `press` for a floor request | This account is a Listener here: its request for the floor, its message or its nudge was refused. |
 | `due` | `room`, `id`, `carry`, `due` | A change to the room's group is due. `id` numbers it in the room. With `carry` this device is asked to carry it out. `due` is a `Due`. |
 | `guest_ended` | `room` | This account's guest pass ended. |
 | `kicked` | `room` | The channel's staff put this connection out of the room. |
@@ -231,8 +234,8 @@ How to read the tables:
 | `closed` | `room` | The room was deleted, or does not exist any more. |
 | `group` | optional `hub`, `answer` | The receiving home supplies the authenticated remote host. Check it against the expected host. The answer's `event` selects the payload. Check the signed position before joining. Use `snapshot` and `part` for bounded downloads, `commit` for live changes and replay, and `status` for a specific attempt. A receipt applies only to that submission. |
 | `posted` | `room`, `from`, `data` (bytes) | A note that connection `from` posted. |
-| `talk_granted` | `room`, `stream` | This connection holds the floor. |
-| `busy` | `room`, `note` (bytes) | The floor is taken. `note` is the talker's sealed talk note. |
+| `talk_granted` | `press`, `room`, `stream` | This connection holds the floor. |
+| `busy` | `press`, `room`, `note` (bytes) | The floor is taken. `note` is the talker's sealed talk note. |
 | `talk_started` | `room`, `stream`, `from`, `note` (bytes) | Connection `from` started talking. |
 | `talk_ended` | `room`, `stream`, `tail`, optional `reason` | `tail` is `{"final_seq":42}` for the highest relayed frame number, `"empty"` for no frames or `"cut"` for an immediate stop. Only a cut may have a reason. |
 | `seen` | `room`, `at`, `item` (`epoch`, `data` bytes) | A read receipt as sent, or as kept, with when the server took it. |
@@ -252,7 +255,7 @@ How to read the tables:
 | `unreachable` | `room`, `hub`, `problem` | See [Federation](federation.md#opening). |
 | `reachable` | `room` | The hosting server answers again. |
 | `gap` | `room`, `hub`, `from`, `to` | See [Federation](federation.md#deliveries). |
-| `error` | `message`, optional `room`, optional `request` | A refused room request. `request` is the `type` of the request, such as `move_channel`. |
+| `error` | `message`, optional `room`, optional `request`, `press` for `talk_start` only | A refused room request. `request` is the `type` of the request, such as `move_channel`. |
 
 ## Admin requests
 

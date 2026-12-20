@@ -532,7 +532,8 @@ not taken: the link is closed.
 |------|--------|--------|---------|
 | Follower | `conn` | `conn`, `account`, `login`, `challenge`, `hidden` | One device's connection, before its first request: the follower's number for it, the account's address, its enrolled device and account lifetime if available, the challenge the follower gave it, and whether the account is invisible. |
 | Follower | `request` | `conn`, `request` | A room request from that device, as the device sent it. |
-| Follower | `talk_end` | `conn`, `frames` | That device let go of the floor, or gave up asking for it. `frames` is how many audio frames of the turn the follower sent on the voice link ([voice](#voice-between-servers)). |
+| Follower | `talk_cancel` | `conn`, `press` | Gives up an unanswered request. |
+| Follower | `talk_end` | `conn`, `stream`, `frames`, `tail`, `recent` | Releases a grant by its hub number with the count and recent packet window sent on the voice link. |
 | Follower | `gone` | `conn` | The connection closed, or has no room open here any more. |
 | Hub | `events` | `to`, `event` | A room event for each of these connections. |
 | Hub | `deliver` | `deliveries` | As `/deliver`. |
@@ -561,9 +562,8 @@ not taken: the link is closed.
   never crosses this link. Everything else is answered with
   an error. History requests and push watches never reach the hub: the
   device's own server answers them, and a channel is made only on its
-  maker's own server. A device's `talk_end` goes to the hub as the
-  link's own `talk_end`, never as a `request`: a `request` with it
-  closes the link.
+  maker's own server. Use the link's own `talk_end` and `talk_cancel`.
+  Putting either in a `request` closes the link.
 - The hub holds each account to the limits its own accounts have, and
   the follower as a whole to its own.
 - Ordinary room events require an open room on that link. Group
@@ -768,7 +768,7 @@ deliveries.
 **Audio.** Each frame is one datagram:
 
 - From the follower: its number for the talking device's connection, 8
-  bytes big-endian, then the `AudioUp` frame as the device sent it
+  bytes big-endian, then the `AudioUp` frame with the hub's stream ID
   (`federation::link_audio_up`). The hub drops frames from a connection
   that does not hold the floor, and holds each connection to the frame
   rate its own devices have, and the follower to its bytes per second.
@@ -792,24 +792,22 @@ for original listeners still entitled to them. The talker's own server
 uses the final number it relayed locally on normal release, including
 when the hub received fewer frames. Every server honors a cut.
 
-**Letting go.** A talker's audio and its letting go reach the hub on
-two connections, the voice link and the live link, and nothing orders
-one after the other: the end could come before the last frames, which
-would then be dropped, as audio from a connection without the floor.
-So the follower's `talk_end` says how many frames of the turn it sent
-on the voice link, `frames`, counting those that went on its stream.
-The hub counts the frames it reads for the connection from its
-`talk_start` on, and ends the turn when it has had `frames` of them.
+**Letting go.** The follower assigns a separate sequence of presses
+per virtual connection at each hub. It translates replies and cancels
+in both directions. A device sends the local stream number back.
+After handling its device's end, the follower names the hub stream
+and counts only successful handoffs to the voice link, including
+reliable fallback. The tail names the highest number sent. In
+`recent`, bit zero represents that number and bit seven the number
+seven earlier. Missing bits need no wait. Empty and cut use zero
+frames and zero bits.
 
-- A frame lost on the way never comes. The hub waits for the rest 250
-  milliseconds at most (`federation::TALK_END_WAIT_MS`) and then ends
-  the turn all the same: a lost frame costs the end of the turn no more
-  than that.
-- Until the turn ends, the hub takes nothing else from that
-  connection out of order: another frame on the live link from it ends
-  the turn first.
-- A follower that gave up asking for the floor before the answer came
-  sends `talk_end` with `frames` 0.
+The hub counts matching frames only after processing them. On a
+normal release wait for both the count and the advertised bits,
+at most 250 ms from the first link end. A different request never
+ends this wait. A cut ends it immediately. Old packets, callbacks and
+timers cannot count toward a later grant. The hub's downstream tail
+describes only audio it accepted.
 
 When someone starts talking, the hub tells every follower of the room:
 `wake` on the link, or `/wake` for a follower with no link. The

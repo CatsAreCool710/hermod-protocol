@@ -237,10 +237,10 @@ pub enum VoiceQuality {
 ///
 /// A short packet leaves the microphone sooner, so what is said is
 /// heard sooner: at 10 ms, 10 ms less waits in the talker's app than at
-/// 20. It costs more packets, and each packet carries about 107 bytes
-/// besides the voice, so 10 ms packets cost about 43 kbit/s more than
+/// 20. It costs more packets, and each packet carries about 111 bytes
+/// besides the voice, so 10 ms packets cost about 44 kbit/s more than
 /// 20 ms ones for the talker and for each listener, and 20 ms ones
-/// about 21 more than 40 ms ones.
+/// about 22 more than 40 ms ones.
 ///
 /// A person chooses a length, or leaves it to their app, which then
 /// goes by how the connection does and may change the length in the
@@ -358,7 +358,7 @@ impl VoiceQuality {
 
     /// The shortest packets this quality goes in, in ms: for all but
     /// standard and high, the only ones. The less voice a second, the
-    /// longer its packets, as each packet costs about 107 bytes
+    /// longer its packets, as each packet costs about 111 bytes
     /// besides the voice.
     pub const fn shortest_ms(self) -> u32 {
         match self {

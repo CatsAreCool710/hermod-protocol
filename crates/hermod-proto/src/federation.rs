@@ -610,13 +610,24 @@ pub enum LinkFrame {
         request: crate::RoomRequest,
     },
     /// From the follower: the device on `conn` let go of the floor, or
-    /// gave up asking for it. `frames` is how many of the turn's audio
+    /// cut that exact stream. `frames` is how many of the turn's audio
     /// frames the follower sent on the voice link, all of them. The
     /// audio and this take two connections, so this can come first: the
-    /// hub ends the turn when it has had that many frames, or
+    /// hub ends the turn when it has that count and the recent bits, or
     /// [`TALK_END_WAIT_MS`] after this, whichever is sooner. A device's
     /// own `talk_end` request is not taken on the link.
-    TalkEnd { conn: u64, frames: u32 },
+    #[debug("TalkEnd")]
+    #[serde(deserialize_with = "crate::voice::decode_link_release")]
+    TalkEnd {
+        conn: u64,
+        stream: u32,
+        frames: u32,
+        tail: crate::voice::TalkTail,
+        recent: u8,
+    },
+    /// Withdraw a specific request on a virtual connection.
+    #[debug("TalkCancel")]
+    TalkCancel { conn: u64, press: u32 },
     /// From the follower: the connection closed.
     Gone { conn: u64 },
     /// From the hub: an event for each of these connections.
@@ -660,8 +671,8 @@ pub const WAKE_SECONDS: u64 = 60;
 /// Audio between two servers is a QUIC datagram on their voice link
 /// ([`S2S_ALPN`]), never a frame on the live link. From the follower it
 /// is the follower's number for the talking device's connection, 8
-/// bytes big-endian, then the [`crate::AudioUp`] frame as the device
-/// sent it. From the hub it is an [`crate::AudioDown`] frame, with the
+/// bytes big-endian, then the [`crate::AudioUp`] frame with the
+/// hub's stream number. From the hub it is an [`crate::AudioDown`] frame, with the
 /// hub's stream number: the follower gives the stream a number of its
 /// own before it passes the frame, and the events that name the stream,
 /// to its devices. A frame too large for a datagram goes on the voice
@@ -1025,8 +1036,12 @@ mod tests {
             },
             LinkFrame::TalkEnd {
                 conn: 7,
+                stream: 17,
                 frames: 12,
+                tail: crate::voice::TalkTail::FinalSeq(11),
+                recent: 255,
             },
+            LinkFrame::TalkCancel { conn: 7, press: 8 },
             LinkFrame::Gone { conn: 7 },
             LinkFrame::Events {
                 to: vec![7, 9],
@@ -1092,10 +1107,17 @@ mod tests {
         // The kind of frame is named, as a device's requests are.
         let json = serde_json::to_value(LinkFrame::Gone { conn: 7 }).unwrap();
         assert_eq!(json, serde_json::json!({"type": "gone", "conn": 7}));
-        let json = serde_json::to_value(LinkFrame::TalkEnd { conn: 7, frames: 3 }).unwrap();
+        let json = serde_json::to_value(LinkFrame::TalkEnd {
+            conn: 7,
+            stream: 5,
+            frames: 3,
+            tail: crate::voice::TalkTail::FinalSeq(2),
+            recent: 7,
+        })
+        .unwrap();
         assert_eq!(
             json,
-            serde_json::json!({"type": "talk_end", "conn": 7, "frames": 3})
+            serde_json::json!({"type":"talk_end","conn":7,"stream":5,"frames":3,"tail":{"final_seq":2},"recent":7})
         );
         // How many frames were sent is not left out.
         assert!(serde_json::from_str::<LinkFrame>(r#"{"type":"talk_end","conn":7}"#).is_err());

@@ -600,6 +600,12 @@ server can do its job with:
   which epoch. It does not show who said what, nor whether two items
   came from the same person.
 
+The first server sees a connection-local press, its cancellation,
+the intended grant of each packet and the sender's final sequence.
+A follower translates presses separately for each hub. The hub also
+receives eight bits describing the follower's last packet handoffs.
+These transient routing fields stay out of logs and saved turns.
+
 The live end event repeats the highest packet number the server relayed.
 An existing listener can learn it even if the last packets were lost.
 It adds no field to stored history.

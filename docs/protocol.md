@@ -250,9 +250,8 @@ document gives, with ALPN `hermod/1` (`QUIC_ALPN`) and TLS 1.3.
 - Audio goes as QUIC datagrams (RFC 9221) both ways, so a lost frame is
   skipped, not waited for. Audio too large for a datagram goes on the
   stream. Datagrams may arrive before the stream message that starts
-  their voice message, so a receiver keeps them a moment. The talker's
-  app briefly delays stream traffic after sending a datagram. The
-  server sends room events without waiting for datagrams.
+  their voice message, so a receiver keeps them a moment. The sender
+  writes control messages promptly even after sending audio.
 - The server sends a QUIC Retry to a new connection whose address it has
   not checked yet. A connection must log in within 15 seconds.
 - The server sends a QUIC keep-alive every 25 seconds and drops a
@@ -283,7 +282,7 @@ Audio is binary:
 
 | Direction | Layout |
 |-----------|--------|
-| App to server (`AudioUp`) | `0x01`, a 4-byte big-endian frame number, then the payload. |
+| App to server (`AudioUp`) | `0x03`, the granted 4-byte big-endian stream number, a 4-byte big-endian frame number, then the payload. |
 | Server to app (`AudioDown`) | `0x02`, a 4-byte big-endian stream number, a 4-byte big-endian frame number, then the payload. |
 
 Each payload is one sealed audio packet: SFrame (RFC 9605) wrapped once
@@ -311,8 +310,25 @@ only. `opus` packets carry Opus's own smaller copy of the packet before
 why the lower qualities carry the whole packet. The qualities themselves
 are under [Rooms](#rooms).
 
+The stream number is local to each hop. Keep the top bit for Echo.
+The connection and grant must match before a frame can be forwarded.
 The frame numbers are not authenticated. Receivers order frames by the
 sealed frame's own counter.
+
+Start each room or Echo request with a fresh increasing `press`
+(u32 shared across both on this connection). The grant or refusal
+names that press. Cancel an unanswered request by its press. End a
+known grant by its stream. Do not reuse a press or a stream on a
+connection. Never open the microphone on a late grant.
+
+After the encoder flush, `talk_end` and `echo_end` give the stream
+and the inclusive last sequence sent, or an empty or cut indication.
+These have the same JSON shapes as the downstream tail, without a
+reason. On QUIC, wait only for missing packets in the last eight,
+at most 30 ms from the first end, on the original grant only.
+Release immediately when complete, on an empty or contradictory end,
+on WebSocket and on a cut. Interruption and revocation take precedence.
+An unrelated request cannot consume or extend this wait.
 
 ## Logging in
 
@@ -1265,7 +1281,7 @@ A device and a server find out whether an address is listed by making
 its mark. A thousand marks take about 25 KiB of the 64 KiB a channel's
 rules may have (`MAX_POLICY_BYTES`). The server that hosts the channel
 refuses a Listener's `talk_start`, `message` and `nudge` with
-`listen_only` (`room`).
+`listen_only` (`room`, and `press` for a floor request).
 
 Each member's device takes nothing new from a Listener: no audio, no
 message and no reaction, whether it comes live or a server kept it.
