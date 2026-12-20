@@ -1743,11 +1743,13 @@ impl JoinDeclined {
 /// nobody new in: the server that hosts the channel takes a new member
 /// only with a ticket it knows ([`RoomRequest::CreateTicket`]).
 ///
-/// Written `hermod://channel/DOMAIN/NAME`, with `#KEY.TICKET` (each
-/// base64url) for an invite-only channel. Both are in the fragment, which
+/// Written `hermod://channel/DOMAIN/NAME`, with `#KEY.TICKET.PIN` (each
+/// base64url) for an invite-only channel. All three are in the fragment, which
 /// browsers and servers do not send on.
 #[derive(Clone, PartialEq, Eq)]
 pub struct ChannelLink {
+    /// The issuer's trusted staff list, in the private fragment only.
+    pub pin: Option<moderation::RosterPin>,
     pub domain: String,
     pub name: String,
     pub key: Option<[u8; 32]>,
@@ -1833,6 +1835,13 @@ impl std::fmt::Display for ChannelLink {
             write!(f, "#{}", to_b64(key))?;
             if let Some(ticket) = &self.ticket {
                 write!(f, ".{}", ticket.to_text())?;
+                if let Some(pin) = &self.pin {
+                    write!(
+                        f,
+                        ".{}",
+                        to_b64(&serde_json::to_vec(pin).map_err(|_| std::fmt::Error)?)
+                    )?;
+                }
             }
         }
         Ok(())
@@ -1895,6 +1904,7 @@ impl std::str::FromStr for ChannelLink {
                 validate_username(name).is_ok()
                     && domain.is_some_and(|d| validate_domain(d).is_ok())
             });
+        let mut pin = None;
         let (key, ticket) = match url.fragment() {
             None | Some("") => (None, None),
             Some(f) => {
@@ -1906,7 +1916,17 @@ impl std::str::FromStr for ChannelLink {
                     .and_then(|k| <[u8; 32]>::try_from(k).ok())
                     .ok_or_else(bad)?;
                 let ticket = match ticket {
-                    Some(ticket) => Some(JoinTicket::from_text(ticket).ok_or_else(bad)?),
+                    Some(ticket) => {
+                        let (ticket, encoded) = ticket.split_once('.').ok_or_else(bad)?;
+                        let expected: moderation::RosterPin =
+                            serde_json::from_slice(&from_b64(encoded).ok_or_else(bad)?)
+                                .map_err(|_| bad())?;
+                        if !expected.valid() {
+                            return Err(bad());
+                        }
+                        pin = Some(expected);
+                        Some(JoinTicket::from_text(ticket).ok_or_else(bad)?)
+                    }
                     None => None,
                 };
                 (Some(key), ticket)
@@ -1935,6 +1955,7 @@ impl std::str::FromStr for ChannelLink {
             Some(_) => return Err(bad()),
         };
         Ok(ChannelLink {
+            pin,
             domain,
             name,
             key,
@@ -4203,6 +4224,9 @@ pub enum RoomEvent {
     /// For a channel on another server that could not be asked,
     /// `problem` says why.
     Channel {
+        /// Public lookup only. The signed start and its successors.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        rosters: Vec<moderation::SignedRoster>,
         query: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         name: Option<String>,
@@ -7679,6 +7703,7 @@ mod tests {
     #[test]
     fn channel_links_round_trip() {
         let public = ChannelLink {
+            pin: None,
             domain: "example.org".into(),
             name: "Book club / news".into(),
             key: None,
@@ -7738,13 +7763,29 @@ mod tests {
 
         // With a join ticket, after the key in the fragment.
         let ticket = JoinTicket::random();
+        let expected = moderation::RosterPin {
+            origin: "room".into(),
+            index: 7,
+            hash: vec![4; 32],
+        };
+        let encoded = to_b64(&serde_json::to_vec(&expected).unwrap());
+        assert!(
+            format!("{private}.{}", ticket.to_text())
+                .parse::<ChannelLink>()
+                .is_err()
+        );
         let invited = ChannelLink {
+            pin: Some(expected),
             ticket: Some(ticket.clone()),
             ..private.clone()
         };
         let text = invited.to_string();
         assert!(
-            text.ends_with(&format!("#{}.{}", to_b64(&[7; 32]), ticket.to_text())),
+            text.ends_with(&format!(
+                "#{}.{}.{encoded}",
+                to_b64(&[7; 32]),
+                ticket.to_text()
+            )),
             "{text}"
         );
         assert_eq!(text.parse::<ChannelLink>().unwrap(), invited);
@@ -7794,7 +7835,7 @@ mod tests {
             "listen=yes",
         ] {
             let text = format!(
-                "hermod://channel/example.org/Lab?{query}#{}.{}",
+                "hermod://channel/example.org/Lab?{query}#{}.{}.{encoded}",
                 to_b64(&[7; 32]),
                 ticket.to_text()
             );
@@ -7826,6 +7867,7 @@ mod tests {
             &"long nam".repeat(MAX_LINK_NAME_CHARS / 8),
         ] {
             let link = ChannelLink {
+                pin: None,
                 domain: "example.org".into(),
                 name: name.trim().to_string(),
                 key: Some([3; 32]),
@@ -7844,6 +7886,7 @@ mod tests {
         // channel has such a name.
         for name in ["two\nlines".to_string(), "long name ".repeat(40)] {
             let text = ChannelLink {
+                pin: None,
                 domain: "example.org".into(),
                 name: name.trim().to_string(),
                 key: Some([3; 32]),
@@ -9051,6 +9094,7 @@ mod tests {
         assert_eq!(ServerMessage::from_json(&list.to_json()).unwrap(), list);
         // A channel on a server that could not be asked says why.
         let channel = RoomEvent::Channel {
+            rosters: vec![],
             query: "#General@example.net".into(),
             name: None,
             created: false,
@@ -9061,6 +9105,7 @@ mod tests {
         // A channel on one server only says so, and nothing is written
         // for one that other servers can reach.
         let local = RoomEvent::Channel {
+            rosters: vec![],
             query: "General".into(),
             name: Some("General".into()),
             created: true,

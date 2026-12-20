@@ -260,6 +260,11 @@ does not take people from the asking server is answered as no channel
 (see "Which servers a channel takes people from"). So is a channel that
 lives on its server only (see "Channels on one server only").
 
+The signed `/channel` answer includes `rosters` for public channels,
+starting with the Owner's signed first roster for this name and domain.
+A listed invite-only channel carries no staff list. Return no chain
+when the starting record is absent. A newcomer waits in that case.
+
 `channel_list` with `domain` works through `/channels`. The request has
 no fields and does not say who asks. The answer is the list as the
 asking server may see it: a channel that does not take people from the

@@ -549,7 +549,7 @@ devices.
 |------|---------|
 | Public channel | `hermod://channel/DOMAIN/NAME` |
 | Channel on one server only | `hermod://local-channel/DOMAIN/NAME` |
-| Invite-only channel | `hermod://channel/DOMAIN/NAME#KEY.TICKET`. Before the fragment it may have `?by=ADDRESS`, `guest=SECONDS` and `listen=1`, joined with `&`. |
+| Invite-only channel | `hermod://channel/DOMAIN/NAME#KEY.TICKET.PIN`. Before the fragment it may have `?by=ADDRESS`, `guest=SECONDS` and `listen=1`, joined with `&`. |
 | Contact | `hermod://contact/DOMAIN/NAME#TICKET` |
 | Server invitation | `hermod://invite?domain=DOMAIN&server=URL&code=CODE`. `server` is the WebSocket URL. It is there only when the discovery document of `DOMAIN` does not lead to the server. |
 | One-time login | `hermod://login?address=ADDRESS&server=URL&token=TOKEN` |

@@ -943,6 +943,13 @@ pub struct RosterPin {
     pub hash: Vec<u8>,
 }
 
+impl RosterPin {
+    /// A usable reference. Only an authenticated chain establishes its authority.
+    pub fn valid(&self) -> bool {
+        self.index != 0 && !self.origin.is_empty() && self.hash.len() == 32
+    }
+}
+
 /// Where the next roster of a channel goes in its chain: what an admin
 /// puts in it and signs.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1084,6 +1091,20 @@ impl ChannelState {
         Some(chain)
     }
 
+    /// Trust a public lookup only from the Owner-signed record at creation.
+    /// A returning member instead follows the pin already in the vault.
+    pub fn public_start(&self, origin: &str, host: &str) -> Option<Admins> {
+        let first = self.rosters.first()?.read()?;
+        if first.origin != origin
+            || first.index != 1
+            || self.rosters.len() > MAX_ROSTERS
+            || !crate::control::valid_owners(&first.admins, host, false)
+        {
+            return None;
+        }
+        self.admins_at(None, host, false)
+    }
+
     /// The address of the account that made the channel: the owner who
     /// signed its first staff list. `None` when the chain kept does not
     /// check out, or no longer starts at the first list
@@ -1135,9 +1156,8 @@ impl ChannelState {
     /// for another channel, it ends before the pinned roster (an old state
     /// handed back), or it starts after it (too many rosters since).
     ///
-    /// With no pin the chain is taken as it stands: by a member seeing the
-    /// channel for the first time, and by the server, which checked every
-    /// roster itself as it came ([`ChannelState::extend`]).
+    /// With no pin only internal consistency is checked. A new member
+    /// must use an invitation pin or [`ChannelState::public_start`].
     pub fn admins(&self, pin: Option<&RosterPin>) -> Option<Admins> {
         let chain = self.chain()?;
         if let Some(pin) = pin {
@@ -1953,6 +1973,27 @@ mod tests {
         // Without rules, as before.
         let plain = ChannelState::start_with("r", sign_roster(&kim, &first), None, false);
         assert!(plain.is_some_and(|s| s.policy.is_none()));
+    }
+
+    #[test]
+    fn a_public_start_needs_the_owner_record_for_this_room() {
+        let kim = key(1);
+        let first = NextRoster::first("r").roster(vec![Admin {
+            address: "kim@example.org".into(),
+            ..admin("kim", &kim)
+        }]);
+        let mut state = ChannelState::start("r", sign_roster(&kim, &first)).unwrap();
+        let start = state.public_start("r", "example.org").unwrap();
+        let more = next(&state, &kim, start.roster.admins.clone());
+        assert!(state.extend(more));
+        assert!(state.public_start("r", "example.org").is_some());
+        assert!(state.public_start("other", "example.org").is_none());
+        assert!(state.public_start("r", "example.net").is_none());
+        let pin = state.admins(Some(&start.pin)).unwrap().pin;
+        state.rosters.remove(0);
+        assert!(state.public_start("r", "example.org").is_none());
+        assert!(state.admins(Some(&pin)).is_some());
+        assert!(state.admins(Some(&start.pin)).is_none());
     }
 
     #[test]

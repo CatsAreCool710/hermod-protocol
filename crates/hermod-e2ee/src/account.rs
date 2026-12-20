@@ -313,6 +313,7 @@ impl AccountSecret {
             &pair.channel.host,
             None,
             None,
+            None,
             profile,
             ticket,
             None,
@@ -629,15 +630,20 @@ impl AccountSecret {
         their_keys: &IdentityInfo,
         room_key: &[u8; 32],
         hub: &str,
+        pin: Option<&hermod_proto::moderation::RosterPin>,
         channel: Option<&str>,
         maker: Option<&str>,
         profile: Option<&ProfileShare>,
         ticket: Option<&hermod_proto::JoinTicket>,
         request: Option<&hermod_proto::RequestToken>,
     ) -> anyhow::Result<Vec<u8>> {
+        if channel.is_some() != pin.is_some() || pin.is_some_and(|p| !p.valid()) {
+            bail!("A channel invitation needs its staff list pin.");
+        }
         // Channel invitations and profile updates never authorize a contact.
         self.seal_invite(
-            from, to, their_keys, room_key, hub, channel, maker, profile, ticket, request, None,
+            from, to, their_keys, room_key, hub, pin, channel, maker, profile, ticket, request,
+            None,
         )
     }
 
@@ -649,6 +655,7 @@ impl AccountSecret {
         their_keys: &IdentityInfo,
         room_key: &[u8; 32],
         hub: &str,
+        pin: Option<&hermod_proto::moderation::RosterPin>,
         channel: Option<&str>,
         maker: Option<&str>,
         profile: Option<&ProfileShare>,
@@ -663,7 +670,8 @@ impl AccountSecret {
         let signature = self
             .identity()
             .sign(&Invite::signed_message(
-                from, to, time, room_key, hub, channel, maker, profile, ticket, request, contact,
+                from, to, time, room_key, hub, pin, channel, maker, profile, ticket, request,
+                contact,
             ))
             .to_bytes()
             .to_vec();
@@ -674,6 +682,7 @@ impl AccountSecret {
             identity: self.identity_info(),
             room_key: to_b64(room_key),
             hub: hub.to_ascii_lowercase(),
+            pin: pin.cloned(),
             channel: channel.map(str::to_string),
             maker: maker.map(str::to_string),
             profile: profile.cloned(),
@@ -739,6 +748,7 @@ impl AccountSecret {
                     invite.time,
                     &*room_key,
                     &invite.hub,
+                    invite.pin.as_ref(),
                     invite.channel.as_deref(),
                     invite.maker.as_deref(),
                     invite.profile.as_ref(),
@@ -761,6 +771,11 @@ impl AccountSecret {
         // reader to a third server.
         let (from, to) = (address_form(&invite.from), address_form(&invite.to));
         let hub = Some(invite.hub.as_str());
+        if invite.channel.is_some() != invite.pin.is_some()
+            || invite.pin.as_ref().is_some_and(|p| !p.valid())
+        {
+            bail!("A channel invitation needs its staff list pin.");
+        }
         if invite.channel.is_none()
             && hermod_proto::split_address(&from).1 != hub
             && hermod_proto::split_address(&to).1 != hub
@@ -793,6 +808,9 @@ impl AccountSecret {
 /// leaves out the room key.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Invite {
+    /// The channel's staff list as independently checked by the sender.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pin: Option<hermod_proto::moderation::RosterPin>,
     /// The sender's address, `name@domain`.
     pub from: String,
     pub to: String,
@@ -848,6 +866,7 @@ impl Invite {
         time: u64,
         room_key: &[u8],
         hub: &str,
+        pin: Option<&hermod_proto::moderation::RosterPin>,
         channel: Option<&str>,
         maker: Option<&str>,
         profile: Option<&ProfileShare>,
@@ -875,6 +894,7 @@ impl Invite {
                 &time,
                 room_key,
                 hub.as_bytes(),
+                &serde_json::to_vec(&pin).expect("a roster pin is JSON"),
                 channel.unwrap_or_default().as_bytes(),
                 &profile,
                 ticket.as_bytes(),
@@ -1288,6 +1308,7 @@ mod tests {
                 None,
                 None,
                 None,
+                None,
             )
             .unwrap();
         let invite = sam.open_invite("sam@a.example", &sealed).unwrap();
@@ -1300,6 +1321,11 @@ mod tests {
 
         // An invitation to an invite-only channel names it, signed: the
         // name cannot be changed on the way.
+        let pin = hermod_proto::moderation::RosterPin {
+            origin: "room".into(),
+            index: 2,
+            hash: vec![9; 32],
+        };
         let sealed = kim
             .invite(
                 "kim@a.example",
@@ -1307,6 +1333,7 @@ mod tests {
                 &sam.identity_info(),
                 &room,
                 "a.example",
+                Some(&pin),
                 Some("Book club"),
                 None,
                 None,
@@ -1319,6 +1346,15 @@ mod tests {
         assert_eq!(invite.room_key(), Some(room));
         assert_eq!(invite.profile, None);
         assert_eq!(invite.ticket, None);
+        assert_eq!(invite.pin.as_ref(), Some(&pin));
+        let mut changed = invite;
+        changed.pin.as_mut().unwrap().index += 1;
+        let altered = seal_to_inbox(
+            &sam.identity_info().inbox_key,
+            &serde_json::to_vec(&changed).unwrap(),
+        )
+        .unwrap();
+        assert!(sam.open_invite("sam@a.example", &altered).is_err());
 
         // One to an invite-only channel carries a join ticket, signed,
         // and no `Debug` shows it.
@@ -1330,6 +1366,7 @@ mod tests {
                 &sam.identity_info(),
                 &room,
                 "a.example",
+                Some(&pin),
                 Some("Book club"),
                 None,
                 None,
@@ -1351,6 +1388,7 @@ mod tests {
                 &sam.identity_info(),
                 &room,
                 "a.example",
+                Some(&pin),
                 Some("Book club"),
                 Some("ana@a.example"),
                 None,
@@ -1367,6 +1405,7 @@ mod tests {
                 invite.time,
                 &room,
                 "a.example",
+                Some(&pin),
                 Some("Book club"),
                 maker,
                 None,
@@ -1392,6 +1431,7 @@ mod tests {
                 "a.example",
                 None,
                 None,
+                None,
                 Some(&share),
                 None,
                 None,
@@ -1408,6 +1448,11 @@ mod tests {
         let kim = AccountSecret::generate();
         let sam = AccountSecret::generate();
         let room = random32();
+        let pin = hermod_proto::moderation::RosterPin {
+            origin: "room".into(),
+            index: 1,
+            hash: vec![1; 32],
+        };
         let invite = |to_talk: bool, hub: &str| {
             kim.invite(
                 "Kim@A.example",
@@ -1415,6 +1460,7 @@ mod tests {
                 &sam.identity_info(),
                 &room,
                 hub,
+                (!to_talk).then_some(&pin),
                 (!to_talk).then_some("Book club"),
                 None,
                 None,
@@ -1466,6 +1512,11 @@ mod tests {
         let kim = AccountSecret::generate();
         let sam = AccountSecret::generate();
         let room = random32();
+        let pin = hermod_proto::moderation::RosterPin {
+            origin: "room".into(),
+            index: 1,
+            hash: vec![1; 32],
+        };
         let invite = |channel: Option<&str>| {
             kim.invite(
                 "kim@a.example",
@@ -1473,6 +1524,7 @@ mod tests {
                 &sam.identity_info(),
                 &room,
                 "a.example",
+                channel.map(|_| &pin),
                 channel,
                 None,
                 None,
@@ -1524,6 +1576,7 @@ mod tests {
                 "a.example",
                 None,
                 None,
+                None,
                 Some(&ProfileShare::generate(1)),
                 None,
                 None,
@@ -1560,9 +1613,11 @@ mod tests {
                 None,
                 None,
                 None,
+                None,
             ))
             .to_bytes();
         let invite = Invite {
+            pin: None,
             from: "kim@a.example".into(),
             to: "sam@a.example".into(),
             time,
@@ -1793,6 +1848,7 @@ mod tests {
                 &sam.identity_info(),
                 &[7; 32],
                 "a.example",
+                None,
                 None,
                 None,
                 None,

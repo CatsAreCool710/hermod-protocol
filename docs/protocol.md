@@ -135,6 +135,13 @@ its maker, says who made it once the channel is open. The
 [message reference](messages.md#links) lists every kind of link, with
 the server invitation link and the one-time login link.
 
+A channel invitation signs the issuer's `RosterPin` inside the sealed
+note. A ticket link includes the pin in its fragment. When joining a
+public channel by name, require `rosters` in `channel` from `channel_find`.
+Verify the Owner-signed creation record for the expected room, then
+every successor. Check the opened chain against that pin before taking
+any authority. A listed invite-only channel returns no rosters.
+
 - Account names are 1 to 32 characters (`MAX_NAME_CHARS`), with the
   PRECIS username profiles (RFC 8265): letters and digits of any script
   and the usual ASCII punctuation, with no spaces. A name has no `@` in

@@ -420,6 +420,9 @@ pub struct ChannelQuery {
 /// channel on the public list by that name.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChannelAnswer {
+    /// The Owner's signed creation record and all successors, public only.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rosters: Vec<crate::moderation::SignedRoster>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
     /// The name is an invite-only channel's, on the public list: joined
@@ -1225,6 +1228,7 @@ mod tests {
         assert_eq!(serde_json::from_str::<Note>(&json).unwrap(), note);
         assert_eq!(
             serde_json::to_string(&ChannelAnswer {
+                rosters: vec![],
                 name: None,
                 invite_only: false,
             })

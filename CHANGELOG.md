@@ -4,6 +4,8 @@ What changed in each release of the Hermod protocol, the wire protocol and end-t
 
 ## [0.1.0] Unreleased
 
+- Carry a trusted staff roster pin in encrypted invitations and ticket links. Public lookups return the Owner-signed creation roster and its successors.
+
 - Bind federation signatures to the destination domain and sign lookup answers for the exact request. HTTPS and QUIC hosts stay on the account domain or a subdomain.
 
 - Remove the pre-v4 adoption messages and rounds. Group creation requires an installed proposer, and every admission has an epoch.

@@ -1197,10 +1197,11 @@ and the key with the room's id, who made the ticket, the label as
 written, the expiry and the uses left.
 
 Members invite others with a link,
-`hermod://channel/DOMAIN/NAME#KEY.TICKET`, with the key and the ticket
-both in the fragment, which browsers and servers do not send on. Or
-they send a sealed inbox invitation carrying the key, the channel's
-name and a ticket for one account, all signed.
+`hermod://channel/DOMAIN/NAME#KEY.TICKET.PIN`. All three fields go
+in the fragment. PIN is base64url JSON for the sender's `RosterPin`
+(origin, index and hash). A sealed invitation signs the pin together
+with the room key, name and account ticket. Without the pin a ticket
+cannot establish staff authority.
 
 When an account that is not a member opens the room, its device signs
 for the ticket twice: with the account's identity key, and with the
@@ -1616,9 +1617,11 @@ signer's own server cannot use it for anyone or anything else (see
 ### Pinning the staff list
 
 Members pin the staff list (`RosterPin`), so a server cannot slip in
-staff of its own. The first chain a member sees for a channel is
-trusted, as a contact's key is the first time. After that, only lists
-that follow from the pinned one in an unbroken chain count. The pin and
+staff of its own. Invitation recipients require the chain to reach
+the supplied pin. A public name lookup must start at index one with
+an Owner signature over the creation room derived from the name, host
+and reach. Every successor must follow that record. A missing record
+means wait. A lookup never replaces an existing pin. The pin and
 the staff's keys are kept in the account's saved lists, so all its
 devices follow the same chain and know the staff before the server says
 anything. A chain that does not follow is ignored, with its rules, and
@@ -1893,9 +1896,9 @@ the app opens them.
 - The server can always claim a room has no group, so that the next
   device makes a new one, as starting a channel over does. Devices then
   take out anyone who should not be there, as for any group.
-- A member who sees a channel for the first time takes the chain of
-  staff lists the server gives. A hostile server could give a new member
-  a chain of its own then. Members who saw the real one refuse it.
+- Public discovery relies on the channel host for the initial association
+  between a name and its signed creation record. It cannot independently
+  establish that a particular person was the expected creator.
 - A public channel is open to anyone who knows its name, the server's
   operator included: its room key comes from the name. Bans keep people
   out, but not the server itself.
