@@ -246,6 +246,28 @@ async fn three_changes_during_a_voice_message_lose_no_frame() {
     }
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn a_text_before_its_commit_is_recognized_and_opens_once_afterward() {
+    let (mut accounts, mut server) = (Accounts::default(), Server::default());
+    let mut sam = started(&mut accounts, &mut server, "sam@example.org").await;
+    let mut kim = accounts.device("kim@example.net").await;
+    join(&mut server, &mut kim);
+    server.catch_up(&mut sam);
+    renewed(&mut server, &mut sam);
+    let next = sam.seal_text(&room(), b"after").unwrap();
+    assert!(kim.open_text(&room(), &next).is_err());
+    assert!(kim.text_ahead(&room(), &next));
+    assert!(!kim.text_ahead(&room(), &next[..next.len() - 1]));
+    assert!(!kim.text_ahead("elsewhere", &next));
+    server.catch_up(&mut kim);
+    assert!(!kim.text_ahead(&room(), &next));
+    assert_eq!(kim.open_text(&room(), &next).unwrap().payload, b"after");
+    assert!(matches!(
+        kim.open_text(&room(), &next),
+        Err(OpenError::Replayed)
+    ));
+}
+
 /// A talker that took in a change before a listener did seals in the
 /// epoch after the listener's: the listener's device can tell, so the
 /// app keeps the frame until it has taken in the change, and then it

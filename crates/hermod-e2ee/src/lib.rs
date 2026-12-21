@@ -2575,6 +2575,25 @@ impl Device {
         Ok(message.tls_serialize_detached()?)
     }
 
+    /// Whether this live application message names a later epoch of
+    /// this room's group. Use this unauthenticated hint only to defer a
+    /// failed open. Only [`Device::open_text`] can accept the message.
+    pub fn text_ahead(&mut self, room: &str, data: &[u8]) -> bool {
+        let Some(message) = MlsMessageIn::tls_deserialize_exact(data)
+            .ok()
+            .and_then(|m| m.try_into_protocol_message().ok())
+        else {
+            return false;
+        };
+        matches!(message, ProtocolMessage::PrivateMessage(_))
+            && message.content_type() == ContentType::Application
+            && self.group(room).is_some_and(|g| {
+                g.mls.is_active()
+                    && message.group_id() == g.mls.group_id()
+                    && message.epoch() > g.mls.epoch()
+            })
+    }
+
     /// Opens a text message sealed with [`Device::seal_text`], live: from
     /// this epoch or one of the last [`MLS_PAST_EPOCHS`] this device was
     /// in. Stored text opens with [`Device::open_history_item`]. MLS

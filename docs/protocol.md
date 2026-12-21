@@ -604,6 +604,10 @@ messages, tagged with `"type"` in turn.
   `history_bundle_bad`; `history_bundle`),
   deleting stored items (`remove`, `removed`), and a contact
   conversation's history setting (`set_retention`, `retention_changed`).
+  A live message can arrive before its group change. Its public MLS
+  header can tell a device to wait for verification. It never proves
+  membership or authorizes delivery. Keep pending ciphertext bounded
+  and do not advance history past a pending message.
   One answer holds at most 200 items (`MAX_HISTORY_BATCH`) and 512 KiB
   (`MAX_HISTORY_BYTES`). The server keeps a voice message whole up to
   about 6 MiB (`MAX_STORED_TURN`): a talk as long as the longest talk

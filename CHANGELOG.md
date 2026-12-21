@@ -4,6 +4,8 @@ What changed in each release of the Hermod protocol, the wire protocol and end-t
 
 ## [0.1.0] Unreleased
 
+- Let a device recognize live text that names a later epoch of its group so it can retry after verification.
+
 - Keep version 1 until the owner declares the protocol freeze. After that, bump the wire version for incompatible changes.
 
 - Document the account, room and group message names and check coverage against the Rust enums.
