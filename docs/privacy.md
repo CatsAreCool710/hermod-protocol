@@ -369,6 +369,12 @@ database and the server's key, each guess still costs Argon2id (19 MiB,
 exist gets an answer that looks like a real one, so the server's answers
 do not say which names exist. [Logging in](login.md) covers the steps.
 
+In the built-in form the password stays in the app. The browser also
+checks it locally, but its script comes from the server. An operator who
+changes that script could collect a password. A password alone cannot open
+messages on a new device. Linking still needs another device or the
+recovery key.
+
 ## One connection
 
 Each device keeps one connection to the server, logged in: QUIC first,

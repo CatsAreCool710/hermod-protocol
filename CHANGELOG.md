@@ -4,6 +4,8 @@ What changed in each release of the Hermod protocol, the wire protocol and end-t
 
 ## [0.1.0] Unreleased
 
+- Document the native browser callbacks, the password page trust decision and device linking.
+
 - Share invites, contacts and channels through an HTTPS page. Keep login links in the app scheme.
 
 - Let a device recognize live text that names a later epoch of its group so it can retry after verification.
