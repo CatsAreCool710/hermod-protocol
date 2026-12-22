@@ -2383,3 +2383,21 @@ execution. No early approval applies to closure. App deletion keeps its
 existing signed checklist.
 
 See [the message reference](messages.md#email) for the exchanges.
+
+## Sharing with web links
+
+The discovery field `web` supplies the HTTPS origin. Otherwise use an app link.
+Only `/open` travels in the request. The fragment contains the part after
+`hermod://`, with a contact ticket in `t` and a private channel's entire
+key, ticket and pin field in `k` instead of a second hash. Keep `by`,
+`listen` and `guest` in the same fragment. The supported kinds are
+`invite`, `contact`, `channel` and `local-channel`. For example,
+`https://example.org/open#channel/example.net/Book%20club?by=kim%40example.net`
+names a channel on example.net. Parse it locally and confirm the destination
+from the fragment. Login uses only `hermod://login`.
+
+A private channel web link puts its key, ticket and pin in the fragment.
+The supplied page keeps them on the device. An operator could change the
+script to take them and join the channel. The new member would be visible
+and could read and hear subsequent messages. Choose **Copy app link** to
+keep the link away from a web page.

@@ -75,6 +75,7 @@ pub mod handoff;
 pub mod identity;
 pub mod keylog;
 pub mod keys;
+pub mod links;
 pub mod moderation;
 pub mod names;
 pub mod objects;
@@ -1459,7 +1460,7 @@ impl std::str::FromStr for ContactLink {
 
     fn from_str(s: &str) -> Result<ContactLink, String> {
         let bad = || "That is not a Hermod contact link.".to_string();
-        let url = url::Url::parse(s.trim()).map_err(|_| bad())?;
+        let url = links::read(s).ok_or_else(bad)?;
         if url.scheme() != "hermod" || url.host_str() != Some(CONTACT_LINK) {
             return Err(bad());
         }
@@ -1857,7 +1858,7 @@ impl std::str::FromStr for ChannelLink {
 
     fn from_str(s: &str) -> Result<ChannelLink, String> {
         let bad = || "That is not a Hermod channel link.".to_string();
-        let url = url::Url::parse(s.trim()).map_err(|_| bad())?;
+        let url = links::read(s).ok_or_else(bad)?;
         let local = match url.host_str() {
             Some(CHANNEL_LINK) => false,
             Some(LOCAL_CHANNEL_LINK) => true,
@@ -5884,7 +5885,7 @@ impl std::str::FromStr for InviteLink {
 
     fn from_str(s: &str) -> Result<InviteLink, String> {
         let bad = || "That is not a Hermod invitation link.".to_string();
-        let url = url::Url::parse(s.trim()).map_err(|_| bad())?;
+        let url = links::read(s).ok_or_else(bad)?;
         if url.scheme() != "hermod" || url.host_str() != Some("invite") {
             return Err(bad());
         }

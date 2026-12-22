@@ -843,3 +843,15 @@ copy and the separate key file can check a guessed address. Removing the
 address or deleting the account removes its hash. Codes expire after
 15 minutes or five failures. The server records the version and time
 of a rules agreement.
+
+## Sharing with web links
+
+Opening a web link reveals the visitor's IP address to the sharer's
+server. Previews get a general page. The browser may keep the fragment,
+and whoever carries the full link can read it.
+
+A private channel web link puts its key, ticket and pin in the fragment.
+The supplied page keeps them on the device. An operator could change the
+script to take them and join the channel. The new member would be visible
+and could read and hear subsequent messages. Choose **Copy app link** to
+keep the link away from a web page.

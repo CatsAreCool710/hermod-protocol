@@ -2014,3 +2014,14 @@ device key or recovery words. Existing passkeys and two-step settings
 survive. After a reset, link a device or recover with the words.
 Starting over without either follows the ordinary key-change rules.
 Mail carries only a code and has no access to conversation data.
+
+## Sharing with web links
+
+A link holder can use a private channel's ticket and key to join.
+The app reads either form locally and asks before joining.
+
+A private channel web link puts its key, ticket and pin in the fragment.
+The supplied page keeps them on the device. An operator could change the
+script to take them and join the channel. The new member would be visible
+and could read and hear subsequent messages. Choose **Copy app link** to
+keep the link away from a web page.
