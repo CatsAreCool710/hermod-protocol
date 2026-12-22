@@ -4,6 +4,8 @@ What changed in each release of the Hermod protocol, the wire protocol and end-t
 
 ## [0.1.0] Unreleased
 
+- Add UHQ at 72 kbit/s. Raise Medium, Standard and High to 18, 36 and 52 kbit/s. Count the new packet sizes and allow a ten-minute recording at UHQ.
+
 - Let a device recognize live text that names a later epoch of its group so it can retry after verification.
 
 - Keep version 1 until the owner declares the protocol freeze. After that, bump the wire version for incompatible changes.

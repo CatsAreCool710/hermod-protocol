@@ -1794,7 +1794,8 @@ the app opens them.
     hard constant bitrate (not variable, not constrained variable), and
     Codec2 frames are 8 bytes each, or 6 at minimal quality. A packet's
     sound is as many bytes as its quality and its length make, whatever
-    is said in it: 30 bytes for 10 ms at standard quality, 60 for 20 ms.
+    is said in it: 45 bytes for 10 ms at standard quality, 90 for 20 ms.
+    At UHQ those packets hold 90 and 180 bytes.
     Where a packet carries the packet before it too (every quality below
     standard), that copy is the same size, and the first packet of a
     voice message carries itself twice. Sealing adds 41 to 45 bytes, by

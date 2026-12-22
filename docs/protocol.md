@@ -299,7 +299,7 @@ cannot tell what the packet holds, since it is sealed. The talk's sealed
 note names it, as `codec`:
 
 - `opus` (left out of the note): one Opus packet, 48 kHz mono, 10 to
-  40 ms long. This is `standard` and `high` quality.
+  40 ms long. This is `standard`, `high` and `uhq` quality.
 - `opus_twice`: one Opus packet of 40 or 60 ms, then the packet before
   it. Each is half the payload. This is `medium`, `low` and `very_low`
   quality.
@@ -523,13 +523,15 @@ messages, tagged with `"type"` in turn.
   (or all numbers if fewer) arrived or 60 ms elapsed from the first
   end. A cut, invalidation or new turn in that conversation cancels
   the wait. Never extend it on duplicate events. End before wrapping.
-- **Voice quality.** There are seven qualities, each a constant
+- **Voice quality.** There are eight qualities, each a constant
   bitrate: `minimal` (Codec2, 1,200 bit/s), `ultra_low` (Codec2,
   1,600 bit/s), `very_low` (Opus, 8 kbit/s, narrow band), `low`
-  (12 kbit/s), `medium` (16 kbit/s, wide band), `standard` (24 kbit/s)
-  and `high` (48 kbit/s, full band). The five lowest send each packet's
-  sound twice (see [Messages](#messages)), so `medium` sends more bytes
-  of sound a second than `standard`: 4,000 and 3,000.
+  (12 kbit/s), `medium` (18 kbit/s, wideband), `standard` (36 kbit/s),
+  `high` (52 kbit/s) and `uhq` (ultra high quality, 72 kbit/s). The five
+  lowest send each packet's sound twice (see [Messages](#messages)),
+  so `medium` and `standard` each send 4,500 bytes of sound a second.
+  Automatic quality starts at Standard. A person can choose High or UHQ
+  where allowed.
   Three settings choose a quality, each within the one before. The
   server's Owners set the highest the server allows in the rooms it
   hosts (`voice_quality` in its settings, `high` as a server starts). A
@@ -538,9 +540,9 @@ messages, tagged with `"type"` in turn.
   brought within the channel's range and then down to the server's
   limit.
 - **Voice packets.** A packet of `standard` quality voice is 10, 20 or
-  40 ms long, and a packet of `high` quality voice 10 or 20 ms. A short
+  40 ms long, and a packet of `high` or `uhq` quality voice 10 or 20 ms. A short
   packet is heard sooner. It costs more data, as every packet carries
-  about 107 bytes besides the voice. The lower qualities have one
+  about 111 bytes besides the voice. The lower qualities have one
   length each: 40 ms for `medium`, 60 for `low` and `very_low`, 120
   for `ultra_low` and 240 for `minimal`. At the lowest qualities it is
   the packets that cost, not the sound: `minimal` sends half as many
@@ -548,7 +550,7 @@ messages, tagged with `"type"` in turn.
   where `ultra_low` is about 10. What is said is heard about a quarter
   of a second later for it.
   You choose 10, 20 or 40 ms, or leave it to the app. Each quality goes
-  in the length nearest the choice that it has, so `high` goes in 20 ms
+  in the length nearest the choice that it has, so `high` and `uhq` go in 20 ms
   packets where 40 is chosen. Left to itself, the app measures how the
   connection does: packets lost, the round trip and how much it varies,
   and how fast the connection takes data. It sends longer packets when
@@ -560,8 +562,9 @@ messages, tagged with `"type"` in turn.
   [Limits](encryption.md#limits)).
   The lengths are these for a reason. The copy that rebuilds a lost
   packet from the next one covers one Opus frame. A 40 ms packet of
-  `standard` is one frame. A 40 ms packet of `high` would be two, and
-  half of each lost packet would be gone.
+  `standard` uses wideband to keep one frame. In 10 and 20 ms packets
+  it can use fullband. A 40 ms fullband packet would be two frames and
+  the copy could cover just the last 20 ms.
   The server's Owners may set the shortest packets the server allows
   (`voice_packet_ms` in its settings, 10 as a server starts), and an
   app sends none shorter in a room that server hosts.
@@ -579,9 +582,9 @@ messages, tagged with `"type"` in turn.
   the 45 bytes that sealing adds at most (it adds 41 to 45). It holds
   each talk to the most sound a second that the quality it says, or
   any below it, sends, and a quarter as much again. In bytes a second
-  the qualities send 300, 400, 2,000, 3,000, 4,000, 3,000 and 6,000,
-  from `minimal` to `high`, so the limits are 375, 500, 2,500, 3,750,
-  5,000, 5,000 and 7,500. That is the same in packets of any length, so
+  the qualities send 300, 400, 2,000, 3,000, 4,500, 4,500, 6,500 and
+  9,000, from `minimal` to `uhq`. The limits are 375, 500, 2,500,
+  3,750, 5,625, 5,625, 8,125 and 11,250. That is the same in packets of any length, so
   a talk may change its packets as it goes.
   The count is a backstop. A changed app could say one quality and
   send another that is no more data, such as `standard` in 40 ms
@@ -589,7 +592,7 @@ messages, tagged with `"type"` in turn.
   the quality it sends.
   The server also counts packets: what the shortest packets it allows
   come to in a second, and half as many again (150 for 10 ms packets,
-  75 for 20 ms ones, and for 40 ms ones 75 where `high` is allowed and
+  75 for 20 ms ones, and for 40 ms ones 75 where `high` or `uhq` is allowed and
   37 where it is not). It lets two seconds' worth through at once, for
   what a device held while it waited for the floor, and drops the
   sound past that. The count is kept from one talk of an account to
@@ -610,7 +613,7 @@ messages, tagged with `"type"` in turn.
   and do not advance history past a pending message.
   One answer holds at most 200 items (`MAX_HISTORY_BATCH`) and 512 KiB
   (`MAX_HISTORY_BYTES`). The server keeps a voice message whole up to
-  about 6 MiB (`MAX_STORED_TURN`): a talk as long as the longest talk
+  about 8 MiB (`MAX_STORED_TURN`): a talk as long as the longest talk
   time limit, ten minutes, at the highest quality in 10 ms packets.
   Frames past that are relayed live but not kept. A stored voice
   message is downloaded in parts that each fit one frame of the

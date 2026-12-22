@@ -222,17 +222,19 @@ pub enum VoiceQuality {
     VeryLow,
     /// Opus at 12 kbit/s, in 60 ms packets.
     Low,
-    /// Opus at 16 kbit/s, wide band, in 40 ms packets.
+    /// Opus at 18 kbit/s, wide band, in 40 ms packets.
     Medium,
-    /// Opus at 24 kbit/s, in packets of 10, 20 or 40 ms
+    /// Opus at 36 kbit/s, in packets of 10, 20 or 40 ms
     /// ([`PacketLength`]).
     #[default]
     Standard,
-    /// Opus at 48 kbit/s, full band, in packets of 10 ms or 20.
+    /// Opus at 52 kbit/s, full band, in packets of 10 ms or 20.
     High,
+    /// Ultra high quality. Full-band Opus at 72 kbit/s, in 10 or 20 ms.
+    Uhq,
 }
 
-/// How much sound one packet of standard or high quality voice
+/// How much sound one packet of standard, high or UHQ voice
 /// carries, in ms.
 ///
 /// A short packet leaves the microphone sooner, so what is said is
@@ -249,7 +251,7 @@ pub enum VoiceQuality {
 /// one talk: an Opus packet says its own length.
 ///
 /// Each quality goes in the length nearest the one asked for that it
-/// has ([`VoiceQuality::packet_ms`]). Standard has all three. High has
+/// has ([`VoiceQuality::packet_ms`]). Standard has all three. High and UHQ have
 /// 10 and 20 ms: a 40 ms packet of it would be two Opus frames, and the
 /// copy that rebuilds a lost packet from the next one (Opus's in-band
 /// FEC) covers one frame only, so half of each lost packet would be
@@ -268,7 +270,7 @@ pub enum PacketLength {
     Ms10,
     /// 20 ms.
     Ms20,
-    /// 40 ms: least data. Standard quality only; high goes in 20 ms.
+    /// 40 ms: least data. Standard quality only; high and UHQ go in 20 ms.
     Ms40,
 }
 
@@ -311,7 +313,7 @@ impl From<PacketLength> for u32 {
 }
 
 impl VoiceQuality {
-    pub const ALL: [VoiceQuality; 7] = [
+    pub const ALL: [VoiceQuality; 8] = [
         VoiceQuality::Minimal,
         VoiceQuality::UltraLow,
         VoiceQuality::VeryLow,
@@ -319,10 +321,11 @@ impl VoiceQuality {
         VoiceQuality::Medium,
         VoiceQuality::Standard,
         VoiceQuality::High,
+        VoiceQuality::Uhq,
     ];
 
     /// Its name, as written: `minimal`, `ultra-low`, `very-low`, `low`,
-    /// `medium`, `standard` or `high`.
+    /// `medium`, `standard`, `high` or `uhq`.
     pub fn name(self) -> &'static str {
         match self {
             VoiceQuality::Minimal => "minimal",
@@ -332,6 +335,7 @@ impl VoiceQuality {
             VoiceQuality::Medium => "medium",
             VoiceQuality::Standard => "standard",
             VoiceQuality::High => "high",
+            VoiceQuality::Uhq => "uhq",
         }
     }
 
@@ -350,14 +354,15 @@ impl VoiceQuality {
             VoiceQuality::UltraLow => 1_600,
             VoiceQuality::VeryLow => 8_000,
             VoiceQuality::Low => 12_000,
-            VoiceQuality::Medium => 16_000,
-            VoiceQuality::Standard => 24_000,
-            VoiceQuality::High => 48_000,
+            VoiceQuality::Medium => 18_000,
+            VoiceQuality::Standard => 36_000,
+            VoiceQuality::High => 52_000,
+            VoiceQuality::Uhq => 72_000,
         }
     }
 
     /// The shortest packets this quality goes in, in ms: for all but
-    /// standard and high, the only ones. The less voice a second, the
+    /// standard, high and UHQ, the only ones. The less voice a second, the
     /// longer its packets, as each packet costs about 111 bytes
     /// besides the voice.
     pub const fn shortest_ms(self) -> u32 {
@@ -366,17 +371,17 @@ impl VoiceQuality {
             VoiceQuality::UltraLow => 120,
             VoiceQuality::VeryLow | VoiceQuality::Low => 60,
             VoiceQuality::Medium => 40,
-            VoiceQuality::Standard | VoiceQuality::High => 10,
+            VoiceQuality::Standard | VoiceQuality::High | VoiceQuality::Uhq => 10,
         }
     }
 
     /// The longest packets this quality goes in, in ms: 40 at standard
-    /// and 20 at high ([`PacketLength`] says why), and otherwise the
+    /// and 20 at high and UHQ ([`PacketLength`] says why), and otherwise the
     /// one length it has.
     pub const fn longest_ms(self) -> u32 {
         match self {
             VoiceQuality::Standard => 40,
-            VoiceQuality::High => 20,
+            VoiceQuality::High | VoiceQuality::Uhq => 20,
             _ => self.shortest_ms(),
         }
     }
@@ -395,14 +400,17 @@ impl VoiceQuality {
     }
 
     /// Whether each packet carries the packet before it too, so that
-    /// one lost packet plays whole from the next. Standard and high
+    /// one lost packet plays whole from the next. Standard, high and UHQ
     /// do not: Opus puts a smaller copy of its own in each of their
     /// packets (in-band FEC). Below about 18 kbit/s Opus leaves that
     /// copy out, so at medium, low and very low the app adds the whole
     /// packet, as it does at ultra low and minimal for Codec2, which
     /// has none.
     pub const fn sent_twice(self) -> bool {
-        !matches!(self, VoiceQuality::Standard | VoiceQuality::High)
+        !matches!(
+            self,
+            VoiceQuality::Standard | VoiceQuality::High | VoiceQuality::Uhq
+        )
     }
 
     /// The sound in one packet, in bytes, before it is sealed. Where
@@ -432,7 +440,7 @@ impl VoiceQuality {
     /// before it is sealed. The same in packets of any length: every
     /// quality is a constant bitrate. Twice the bitrate where each
     /// packet carries the one before it ([`VoiceQuality::sent_twice`]),
-    /// so medium sends more than standard does: 4,000 and 3,000.
+    /// so medium and standard each send 4,500 bytes per second.
     pub const fn sound_a_second(self) -> u32 {
         match self {
             // 72 bytes in each 240 ms packet.
@@ -454,7 +462,7 @@ impl VoiceQuality {
     /// talk may change their length as it goes.
     ///
     /// So the limit is on data, which is what a server pays for. Where
-    /// the highest quality is low or medium, a changed app could send
+    /// the highest quality is medium, a changed app could send
     /// standard quality sound within it: that is no more data than
     /// the limit allows. A server sees high quality above any lower
     /// limit, and medium above low.
@@ -1229,6 +1237,26 @@ impl ChannelState {
 mod tests {
 
     #[test]
+    fn fullband_voice_rates_and_uhq_are_explicit() {
+        const RATES: [u32; 8] = [1200, 1600, 8000, 12000, 18000, 36000, 52000, 72000];
+        assert_eq!(
+            VoiceQuality::ALL
+                .iter()
+                .map(|q| q.bitrate())
+                .collect::<Vec<_>>(),
+            RATES
+        );
+        let top = VoiceQuality::named("UHQ").unwrap();
+        assert_eq!(top.name(), "uhq");
+        assert_eq!(serde_json::to_string(&top).unwrap(), r#""uhq""#);
+        assert!(!top.sent_twice());
+        assert_eq!(top.most_packets_a_second(PacketLength::Ms10), 150);
+        assert_eq!(top.most_packets_a_second(PacketLength::Ms40), 75);
+        assert_eq!(top.lower(), Some(VoiceQuality::High));
+        assert_eq!(VoiceQuality::default(), VoiceQuality::Standard);
+    }
+
+    #[test]
     fn every_voice_quality_is_listed_in_order_and_reads_back_from_its_name() {
         use super::VoiceQuality;
         // Naming every one here: a new one does not build until it is
@@ -1241,8 +1269,9 @@ mod tests {
             VoiceQuality::Medium => 4,
             VoiceQuality::Standard => 5,
             VoiceQuality::High => 6,
+            VoiceQuality::Uhq => 7,
         };
-        assert_eq!(VoiceQuality::ALL.len(), 7);
+        assert_eq!(VoiceQuality::ALL.len(), 8);
         for q in VoiceQuality::ALL {
             assert_eq!(VoiceQuality::ALL[place(q)], q);
             assert_eq!(VoiceQuality::named(q.name()), Some(q), "{}", q.name());
@@ -1263,11 +1292,11 @@ mod tests {
         // Opus puts no copy of its own in: twice the bitrate.
         assert_eq!(
             VoiceQuality::ALL.map(sends),
-            [300, 400, 2_000, 3_000, 4_000, 3_000, 6_000]
+            [300, 400, 2_000, 3_000, 4_500, 4_500, 6_500, 9_000]
         );
         assert_eq!(
             VoiceQuality::ALL.map(most),
-            [375, 500, 2_500, 3_750, 5_000, 5_000, 7_500]
+            [375, 500, 2_500, 3_750, 5_625, 5_625, 8_125, 11_250]
         );
         for (n, highest) in VoiceQuality::ALL.into_iter().enumerate() {
             // Every quality a server allows goes through, and a fifth
@@ -1292,9 +1321,10 @@ mod tests {
                 }
             }
         }
-        // What is not seen is standard where low or medium is the
-        // highest: it sends no more than they do.
-        assert!(sends(VoiceQuality::Standard) < most(VoiceQuality::Low));
+        // Medium duplicates its packet, so its data rate equals Standard.
+        assert_eq!(sends(VoiceQuality::Standard), sends(VoiceQuality::Medium));
+        assert!(sends(VoiceQuality::Standard) > most(VoiceQuality::Low));
+        assert!(sends(VoiceQuality::Uhq) > most(VoiceQuality::High));
         assert!(sends(VoiceQuality::High) > most(VoiceQuality::Standard));
         // Ultra low sends each Codec2 frame twice: 48 bytes a packet.
         assert_eq!(VoiceQuality::UltraLow.packet_bytes(PacketLength::Ms10), 48);
@@ -1309,7 +1339,7 @@ mod tests {
             775
         );
         assert_eq!(VoiceQuality::Low.packet_bytes(PacketLength::Ms10), 180);
-        assert_eq!(VoiceQuality::Medium.packet_bytes(PacketLength::Ms10), 160);
+        assert_eq!(VoiceQuality::Medium.packet_bytes(PacketLength::Ms10), 180);
         assert!(VoiceQuality::Medium.sent_twice() && !VoiceQuality::Standard.sent_twice());
         assert_eq!(sound_in(75), 30);
         assert_eq!(sound_in(40), 0);
@@ -1320,6 +1350,7 @@ mod tests {
         use PacketLength::{Ms10, Ms20, Ms40};
         let ms = |q: VoiceQuality| PacketLength::ALL.map(|l| q.packet_ms(l));
         // High has no 40 ms packets: it goes in 20 ms ones.
+        assert_eq!(ms(VoiceQuality::Uhq), [10, 20, 20]);
         assert_eq!(ms(VoiceQuality::High), [10, 20, 20]);
         assert_eq!(ms(VoiceQuality::Standard), [10, 20, 40]);
         assert_eq!(ms(VoiceQuality::Medium), [40, 40, 40]);
@@ -1338,18 +1369,23 @@ mod tests {
                 );
             }
         }
-        assert_eq!(VoiceQuality::Standard.packet_bytes(Ms10), 30);
-        assert_eq!(VoiceQuality::Standard.packet_bytes(Ms20), 60);
-        assert_eq!(VoiceQuality::Standard.packet_bytes(Ms40), 120);
-        assert_eq!(VoiceQuality::High.packet_bytes(Ms20), 120);
-        assert_eq!(VoiceQuality::High.packet_bytes(Ms40), 120);
+        assert_eq!(VoiceQuality::Standard.packet_bytes(Ms10), 45);
+        assert_eq!(VoiceQuality::Standard.packet_bytes(Ms20), 90);
+        assert_eq!(VoiceQuality::Standard.packet_bytes(Ms40), 180);
+        assert_eq!(VoiceQuality::High.packet_bytes(Ms20), 130);
+        assert_eq!(VoiceQuality::High.packet_bytes(Ms40), 130);
+        assert_eq!(VoiceQuality::High.packet_bytes(Ms10), 65);
+        assert_eq!(VoiceQuality::Uhq.packet_bytes(Ms10), 90);
+        assert_eq!(VoiceQuality::Uhq.packet_bytes(Ms20), 180);
+        assert_eq!(VoiceQuality::Uhq.packet_bytes(Ms40), 180);
         assert_eq!(VoiceQuality::Low.packet_bytes(Ms10), 180);
         // Short packets cost more: the sealing of each.
-        assert_eq!(VoiceQuality::Standard.bytes_a_second(Ms10), 7_500);
-        assert_eq!(VoiceQuality::Standard.bytes_a_second(Ms20), 5_250);
-        assert_eq!(VoiceQuality::Standard.bytes_a_second(Ms40), 4_125);
-        assert_eq!(VoiceQuality::Medium.bytes_a_second(Ms10), 5_125);
-        assert_eq!(VoiceQuality::High.bytes_a_second(Ms10), 10_500);
+        assert_eq!(VoiceQuality::Standard.bytes_a_second(Ms10), 9_000);
+        assert_eq!(VoiceQuality::Standard.bytes_a_second(Ms20), 6_750);
+        assert_eq!(VoiceQuality::Standard.bytes_a_second(Ms40), 5_625);
+        assert_eq!(VoiceQuality::Medium.bytes_a_second(Ms10), 5_625);
+        assert_eq!(VoiceQuality::High.bytes_a_second(Ms10), 11_000);
+        assert_eq!(VoiceQuality::Uhq.bytes_a_second(Ms10), 13_500);
         // Packets a second, and half as many again.
         assert_eq!(VoiceQuality::High.most_packets_a_second(Ms10), 150);
         assert_eq!(VoiceQuality::High.most_packets_a_second(Ms20), 75);
@@ -1403,7 +1439,8 @@ mod tests {
         let json = serde_json::to_string(&policy).unwrap();
         assert!(json.contains(r#""quality":{"lowest":"low","highest":"standard"}"#));
         assert_eq!(VoiceQuality::named("Very low"), Some(VoiceQuality::VeryLow));
-        assert_eq!(VoiceQuality::High.higher(), None);
+        assert_eq!(VoiceQuality::High.higher(), Some(VoiceQuality::Uhq));
+        assert_eq!(VoiceQuality::Uhq.higher(), None);
         assert_eq!(VoiceQuality::Low.lower(), Some(VoiceQuality::VeryLow));
         assert_eq!(VoiceQuality::UltraLow.lower(), Some(VoiceQuality::Minimal));
         assert_eq!(VoiceQuality::Minimal.lower(), None);

@@ -592,7 +592,9 @@ server can do its job with:
   packets. The sender wraps each packet once more, so the part that names
   the sender's place in the group is hidden. What can be read is one
   byte of the epoch number in front of each packet, the packets' sizes
-  (all the same), how many there are and when they came.
+  (constant for a given quality and packet length, including UHQ),
+  how many there are and when they came. Changing packet length as
+  the connection changes can change these sizes during a turn.
 - So stored history shows when things were said in a room, how long a
   voice message was and roughly how long a text message was, and in
   which epoch. It does not show who said what, nor whether two items

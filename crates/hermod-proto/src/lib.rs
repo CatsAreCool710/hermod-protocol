@@ -681,11 +681,11 @@ pub const MAX_HISTORY_BYTES: usize = 512 * 1024;
 /// Most bytes of sealed frames the server keeps of one talk: a talk as
 /// long as the longest talk time limit ([`MOST_TALK_SECONDS`]), and a
 /// second to spare, at the highest quality in the shortest packets, so a
-/// talk that the limit allows is always kept whole. About 6 MiB. Frames
+/// talk that the limit allows is always kept whole. About 8 MiB. Frames
 /// past it are relayed live but not kept. A stored talk travels in parts
 /// that each fit one frame of the connection ([`turn_parts`]).
 pub const MAX_STORED_TURN: usize = (MOST_TALK_SECONDS as usize + 1)
-    * moderation::VoiceQuality::High.bytes_a_second(moderation::PacketLength::Ms10) as usize;
+    * moderation::VoiceQuality::Uhq.bytes_a_second(moderation::PacketLength::Ms10) as usize;
 
 /// Most bytes the frames of one part of a stored talk take as sent
 /// ([`RoomEvent::Turn`], [`federation::DeliveryItem::Turn`]): in base64,
@@ -6503,7 +6503,7 @@ mod tests {
         // The largest stored talk goes in parts that each fit one frame
         // of the connection, with the largest talk note, and come back
         // whole.
-        let packet = (VoiceQuality::High.packet_bytes(PacketLength::Ms10)
+        let packet = (VoiceQuality::Uhq.packet_bytes(PacketLength::Ms10)
             + moderation::AUDIO_SEAL_ROOM) as usize;
         let frames: Vec<Vec<u8>> = (0..MAX_STORED_TURN / packet)
             .map(|i| vec![i as u8; packet])

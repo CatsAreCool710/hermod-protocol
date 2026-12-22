@@ -454,7 +454,7 @@ See [reports](protocol.md#reports) for what each field means.
 | `ServerRole` | `role` | `moderator`, `admin`, `owner`. |
 | `Level` | `level` in a staff list | `moderator`, `admin`, `owner`. |
 | `ChannelMakers` | `public`, `private`, `public_channels`, `private_channels` | `everyone`, `staff` (the server's Moderators, Admins and Owners), `admins` (its Admins and Owners), `nobody`. |
-| `VoiceQuality` | `quality`, `voice_quality`, `lowest`, `highest` | `minimal`, `ultra_low`, `very_low`, `low`, `medium`, `standard`, `high`. Where a person types a quality, the second and third are written `ultra-low` and `very-low`. |
+| `VoiceQuality` | `quality`, `voice_quality`, `lowest`, `highest` | `minimal`, `ultra_low`, `very_low`, `low`, `medium`, `standard`, `high`, `uhq`. Where a person types a quality, the second and third are written `ultra-low` and `very-low`. |
 | `PacketLength` | `packet_ms`, `voice_packet_ms` | The number 10, 20 or 40. |
 | `LookupProblem` | `problem` | `not_federating`, `refused`, `unreachable`, `local_account`. |
 | `AskResult` | `result` | `sent`, `waiting`, `not_listed`, `closed`, `member`, `too_many`. |
