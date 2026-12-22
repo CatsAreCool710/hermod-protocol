@@ -76,6 +76,12 @@ it with Subresource Integrity, under a Content-Security-Policy that
 allows only that script and only on those pages. Without JavaScript,
 the pages say so and offer logging in with the app instead.
 
+In the built-in form the password stays in the app. The browser also
+checks it locally, but its script comes from the server. An operator who
+changes that script could collect a password. A password alone cannot open
+messages on a new device. Linking still needs another device or the
+recovery key.
+
 ## Second factors
 
 Both are off until the person turns them on, on the account page or in
@@ -107,7 +113,14 @@ OAuth 2. The server's authorization server metadata is at
   PKCE, coming back to `http://127.0.0.1:PORT/callback` on a port it
   picks (RFC 8252, section 7.3). The server refuses the old
   copy-the-code address, `urn:ietf:wg:oauth:2.0:oob`.
-- Anywhere else, the app uses the device authorization grant (RFC 8628).
+- Android uses the same authorization code flow with PKCE S256 and
+  `fail.terrible.dev.hermod:/callback`. The account scope requires a
+  public client. Another app claiming this scheme lacks the verifier.
+- The desktop and Android apps discover whether the server has web
+  pages. If so, log-in and sign-up start there. A new active account
+  continues to consent. A request awaiting approval returns to the
+  app without a token.
+- For approval on another device, use the device authorization grant (RFC 8628).
   It gets an 8-letter code, such as `BCDF-GHJK`, and the address
   `/device`. The letters are consonants that cannot spell words or be
   mistaken for each other. The person opens the address on any device,
