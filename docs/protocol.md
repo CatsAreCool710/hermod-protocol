@@ -364,8 +364,12 @@ The welcome also includes the
 account's name and address, its role on the server's staff if it has
 one (`role`), the device token if one was asked for, the account's
 published keys and devices, the message of the day, the history
-limits, and the server's talk time limit (`talk_seconds`), so an app
-offers no longer choice for a channel. The device token logs in as the account, so the app keeps it
+limits, and the home server's voice limits. These are the maximum
+turn time (`talk_seconds`), highest quality (`voice_quality`) and shortest
+packet length (`voice_packet_ms`). A `voice_limits` message updates all
+three if any changes, even with no rooms open. For a conversation on
+another server, use that host's `opened` and `limits` events.
+The device token logs in as the account, so the app keeps it
 secret. The [message reference](messages.md#server-to-client) lists
 every field. Right after `welcome`, the server sends the room event
 `ready`, with the
@@ -447,7 +451,7 @@ lists each one with its fields.
 | Contact links | Tickets that let their holder send the account a contact request (`contact_tickets`, answered by `contact_tickets`). See [Contact links](#contact-links). |
 | Local accounts | Keeping the account on its own server (`set_local_account`, answered by `local_account`). See [Local accounts](#local-accounts). |
 | Server staff | `admin` requests, tagged with `"action"`. Each is answered by `admin_state`, `case_detail`, `server_channels`, `pair_ticket_created`, `notice` or `error`. Each request needs a least role (`AdminRequest::needs`), and each role may do what the roles below it may. The server refuses a request from an account whose role is below the one the request needs. Moderators: the state (`state`), public channels (`public_channels`), channel decisions (`public_channel_action` or `report_channel_action`), reports (`case_detail`, `resolve_report`, `delete_report`, `forward_report`), and warning an account or keeping it out of public channels (`warn`, `restrict`, `unrestrict`). Admins: sign-ups (`approve`, `reject`), bots (`approve_bot`, `reject_bot`), `disable` and `enable`, suspending an account (`suspend`, `unsuspend`), `announce`, `set_motd`, blocked channel names (`block_name`, `unblock_name`), one account's number of invite-only channels (`set_private_channels`), one public channel's number of members (`set_channel_members`), and making an account local (`set_local_account`). Owners: the server's settings (`set_settings`), its staff (`set_role`, for Moderators and Admins), restarts (`plan_restart`, `cancel_restart`), and pairing tickets (`pair_ticket`, see [Pairing two servers](federation.md#pairing-two-servers)). Owners themselves are made on the server, never from the apps. Warnings, suspensions and restrictions are [below](#warnings-suspensions-and-restrictions). |
-| From the server | `announcement`, `motd`, `server_name`, `notice`, `error`, `admin_changed` (the account's role changed), `warning` (a warning to this account), `suspended`, `restart_planned`, `restart_cancelled` and `restarting`. |
+| From the server | `announcement`, `motd`, `server_name`, `voice_limits`, `notice`, `error`, `admin_changed` (the account's role changed), `warning` (a warning to this account), `suspended`, `restart_planned`, `restart_cancelled` and `restarting`. |
 
 ### Server settings
 

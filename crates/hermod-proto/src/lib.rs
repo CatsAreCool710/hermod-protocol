@@ -2463,10 +2463,9 @@ pub enum ServerMessage {
         /// The most history the server keeps. Devices keep past epochs'
         /// keys this long at most.
         history: Retention,
-        /// The longest anyone may talk in one go on this server, in
-        /// seconds ([`ServerSettings::talk_seconds`]). A channel can only
-        /// set a shorter one, so apps offer no longer choice.
-        talk_seconds: u32,
+        /// The home server's limits, even before the first room opens.
+        #[serde(flatten)]
+        voice_limits: VoiceLimits,
         /// What this account asked its server to keep for it
         /// ([`ClientMessage::SetKeep`]).
         keep: Retention,
@@ -2740,6 +2739,8 @@ pub enum ServerMessage {
         #[serde(default, skip_serializing_if = "String::is_empty")]
         reason: String,
     },
+    /// The home server changed a voice limit while logged in.
+    VoiceLimits(VoiceLimits),
     /// The server's owners renamed it while logged in, or took its name
     /// away (`None`).
     ServerName {
@@ -3103,7 +3104,7 @@ impl std::fmt::Debug for ServerMessage {
                 device_list,
                 motd,
                 history,
-                talk_seconds,
+                voice_limits,
                 keep,
                 now,
                 server_name,
@@ -3124,7 +3125,7 @@ impl std::fmt::Debug for ServerMessage {
                 .field("device_list", &device_list.is_some())
                 .field("motd", motd)
                 .field("history", history)
-                .field("talk_seconds", talk_seconds)
+                .field("voice_limits", voice_limits)
                 .field("keep", keep)
                 .field("now", now)
                 .field("server_name", server_name)
@@ -3290,6 +3291,7 @@ impl std::fmt::Debug for ServerMessage {
                 .field("reason", &reason.len())
                 .finish(),
             ServerMessage::Motd { motd } => f.debug_struct("Motd").field("motd", motd).finish(),
+            ServerMessage::VoiceLimits(limits) => limits.fmt(f),
             ServerMessage::ServerName { name } => {
                 f.debug_struct("ServerName").field("name", name).finish()
             }
@@ -5394,6 +5396,15 @@ impl AdminRequest {
     }
 }
 
+/// The public voice limits of the home server. A conversation hosted
+/// elsewhere follows the limits from that host's room events.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VoiceLimits {
+    pub talk_seconds: u32,
+    pub voice_quality: moderation::VoiceQuality,
+    pub voice_packet_ms: moderation::PacketLength,
+}
+
 /// What a server's owners set from the apps, kept in its database. The
 /// config file gives the first values. What could break the server or
 /// expose it (its domain, addresses, certificates, storage, limits,
@@ -5476,6 +5487,14 @@ pub const MOST_TEXT_COUNT: u32 = 1_000_000;
 pub const MOST_VOICE_COUNT: u32 = 100_000;
 
 impl ServerSettings {
+    pub fn voice_limits(&self) -> VoiceLimits {
+        VoiceLimits {
+            talk_seconds: self.talk_seconds,
+            voice_quality: self.voice_quality,
+            voice_packet_ms: self.voice_packet_ms,
+        }
+    }
+
     /// Whether every value is within its bounds; if not, which is not.
     pub fn check(&self) -> Result<(), String> {
         if !(1..=MOST_TALK_SECONDS as u32).contains(&self.talk_seconds) {
@@ -6321,6 +6340,34 @@ mod settings_tests {
             ..SettingsChange::default()
         };
         assert!(settings().changed(&long).is_err());
+    }
+
+    #[test]
+    fn live_voice_limits_use_the_same_fields_as_login() {
+        let limits = VoiceLimits {
+            talk_seconds: 90,
+            voice_quality: moderation::VoiceQuality::Uhq,
+            voice_packet_ms: moderation::PacketLength::Ms20,
+        };
+        let json = ServerMessage::VoiceLimits(limits).to_json();
+        let value: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(
+            value,
+            serde_json::json!({
+                "type":"voice_limits", "talk_seconds":90, "voice_quality":"uhq", "voice_packet_ms":20
+            })
+        );
+        assert!(
+            matches!(ServerMessage::from_json(&json), Ok(ServerMessage::VoiceLimits(got)) if got == limits)
+        );
+        for (field, bad) in [
+            ("voice_quality", serde_json::json!("other")),
+            ("voice_packet_ms", serde_json::json!(15)),
+        ] {
+            let mut invalid = value.clone();
+            invalid[field] = bad;
+            assert!(serde_json::from_value::<ServerMessage>(invalid).is_err());
+        }
     }
 
     fn settings() -> ServerSettings {
@@ -8893,7 +8940,11 @@ mod tests {
             device_list: None,
             motd: None,
             history: Retention::ANY,
-            talk_seconds: 60,
+            voice_limits: VoiceLimits {
+                talk_seconds: 60,
+                voice_quality: moderation::VoiceQuality::High,
+                voice_packet_ms: moderation::PacketLength::Ms10,
+            },
             keep: Retention::ANY,
             now: 1_800_000_000,
             server_name: Some("Hilltop".into()),
@@ -8901,6 +8952,16 @@ mod tests {
         };
         let mut reply = serde_json::to_value(&welcome).unwrap();
         assert_eq!(reply["report_times"]["open_days"], 8);
+        assert_eq!(reply["voice_quality"], "high");
+        assert_eq!(reply["voice_packet_ms"], 10);
+        for key in ["talk_seconds", "voice_quality", "voice_packet_ms"] {
+            let mut missing = reply.clone();
+            missing.as_object_mut().unwrap().remove(key);
+            assert!(
+                serde_json::from_value::<ServerMessage>(missing).is_err(),
+                "{key}"
+            );
+        }
         reply.as_object_mut().unwrap().remove("report_times");
         assert!(serde_json::from_value::<ServerMessage>(reply).is_err());
         let text = format!("{welcome:?}");
@@ -8908,7 +8969,7 @@ mod tests {
             text.contains("kim@a.example") && !text.contains(secret),
             "{text}"
         );
-        let kept = r#""report_times":{"keep_days":2,"open_days":8,"summary_days":90,"audit_days":180},"history":{"text_days":0,"text_count":0,"voice_hours":0,"voice_count":0},"keep":{"text_days":0,"text_count":0,"voice_hours":0,"voice_count":0}"#;
+        let kept = r#""voice_quality":"high","voice_packet_ms":10,"report_times":{"keep_days":2,"open_days":8,"summary_days":90,"audit_days":180},"history":{"text_days":0,"text_count":0,"voice_hours":0,"voice_count":0},"keep":{"text_days":0,"text_count":0,"voice_hours":0,"voice_count":0}"#;
         let welcome =
             ServerMessage::from_json(&format!(r#"{{"type":"welcome","name":"Kim","address":"Kim@a.example","domain":"a.example","server":"x","devices":[],{kept},"talk_seconds":60,"now":5}}"#))
                 .unwrap();
